@@ -1,6 +1,6 @@
 This page takes you from an empty Flutter app to a running, code-generated Zuraffa feature in a single sitting. It covers the three things every beginner needs on day one: **installing** the `zuraffa_flutter` package, **setting up** the engine and the `zfa` code-generation CLI, and running the **canonical v6 workflow** (`zfa entity create` → `zfa make` → `zfa build`) that produces both your core architecture and the Flutter UI layer this package wraps. By the end you will have a mental model of what each command owns and a verified checklist to confirm your environment is healthy.
 
-Sources: [README.md](README.md#L56-L127), [pubspec.yaml](pubspec.yaml#L1-L33)
+Sources: [README.md](../../../../README.md#L56-L127), [pubspec.yaml](../../../../pubspec.yaml#L1-L33)
 
 ## What You Are Installing (and Why One Package Is Enough)
 
@@ -13,7 +13,7 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 The re-export is explicit and intentional: the barrel comments note that the core no longer ships its own widget copies, so `zuraffa_flutter`'s Flutter implementations are the single canonical set and the re-export needs no `hide` clauses. This is why the install step stays a one-liner.
 
-Sources: [lib/zuraffa_flutter.dart](lib/zuraffa_flutter.dart#L1-L15), [README.md](README.md#L46-L69)
+Sources: [lib/zuraffa_flutter.dart](../../../../lib/zuraffa_flutter.dart#L1-L15), [README.md](../../../../README.md#L46-L69)
 
 ## Prerequisites
 
@@ -27,7 +27,7 @@ Before installing anything, confirm your toolchain meets the package's declared 
 
 If `flutter --version` reports a Flutter older than 3.41, upgrade before continuing — the presentation layer relies on modern Flutter APIs. The `zfa` CLI is **not** bundled in `zuraffa_flutter`; it lives in the core `zuraffa` package and must be activated separately.
 
-Sources: [pubspec.yaml](pubspec.yaml#L14-L33), [README.md](README.md#L71-L75)
+Sources: [pubspec.yaml](../../../../pubspec.yaml#L14-L33), [README.md](../../../../README.md#L71-L75)
 
 ## Step 1 — Install the Package
 
@@ -40,7 +40,7 @@ dependencies:
 
 The current published line is **7.6.1** (the version in this repo's `pubspec.yaml` and the top of the changelog). The README's install snippet still shows `^7.5.1` as a floor, but pinning to `^7.6.1` matches the lockstep release the package ships under.
 
-Sources: [pubspec.yaml](pubspec.yaml#L1-L33), [CHANGELOG.md](CHANGELOG.md#L1-L3), [README.md](README.md#L56-L69)
+Sources: [pubspec.yaml](../../../../pubspec.yaml#L1-L33), [CHANGELOG.md](../../../../CHANGELOG.md#L1-L3), [README.md](../../../../README.md#L56-L69)
 
 ## Step 2 — Activate the `zfa` CLI and Add Codegen Dev Dependencies
 
@@ -61,7 +61,7 @@ dev_dependencies:
 
 `zorphy_annotation` provides the entity annotations, and `build_runner` is what `zfa build` drives under the hood. Note the apparent duplication — `zuraffa` appears as a runtime dependency transitively (via `zuraffa_flutter`) and again here as a direct dev dependency. That is deliberate: declaring it directly guarantees the CLI and its annotations resolve at the version you expect rather than depending on a transitive edge.
 
-Sources: [README.md](README.md#L71-L84), [pubspec.yaml](pubspec.yaml#L24-L33)
+Sources: [README.md](../../../../README.md#L71-L84), [pubspec.yaml](../../../../pubspec.yaml#L24-L33)
 
 ## Step 3 — Understand the Fixed Project Layout
 
@@ -80,7 +80,7 @@ lib/src/
 
 Entity files must live at `lib/src/domain/entities/{entity_snake}/{entity_snake}.dart` — for example `lib/src/domain/entities/product/product.dart`. The `{entity_snake}` directory and file name are both the snake_case form of the entity name, and the generator relies on that convention to locate and wire the entity.
 
-Sources: [README.md](README.md#L146-L171)
+Sources: [README.md](../../../../README.md#L146-L171)
 
 ## Step 4 — The Canonical v6 Code Generation Workflow
 
@@ -105,8 +105,10 @@ zfa entity create -n Product \
   --field id:String \
   --field name:String \
   --field price:double \
-  --field description:String?
+  --field 'description:String?'
 ```
+
+Quote any field whose type ends in `?`. An unquoted `description:String?` is a filename pattern to zsh (noglob off): a fresh project has no matching file, so the shell aborts the command before `zfa` even starts.
 
 ### 4b. Generate the architecture with `make`
 
@@ -132,7 +134,7 @@ zfa build
 
 Always use `zfa build` rather than calling `build_runner` directly — the wrapper is the documented contract in both docs and agent workflows, and it finalizes the annotations and generated outputs from the previous two steps.
 
-Sources: [README.md](README.md#L88-L143)
+Sources: [README.md](../../../../README.md#L88-L143)
 
 ## Step 5 — Bootstrap the App at Runtime
 
@@ -158,7 +160,7 @@ void main() {
 }
 ```
 
-Sources: [lib/src/zuraffa_flutter_plugin.dart](lib/src/zuraffa_flutter_plugin.dart#L11-L54), [lib/src/module/app_runner.dart](lib/src/module/app_runner.dart#L27-L59)
+Sources: [lib/src/zuraffa_flutter_plugin.dart](../../../../lib/src/zuraffa_flutter_plugin.dart#L11-L54), [lib/src/module/app_runner.dart](../../../../lib/src/module/app_runner.dart#L27-L59)
 
 ## Step 6 — Project Defaults vs. Project Memory
 
@@ -181,7 +183,7 @@ v6 separates **what a project prefers** from **what has happened in it**. Keep t
 
 During the v6 migration some internal surfaces may still reference older storage paths; treat the layout above as the public contract going forward.
 
-Sources: [README.md](README.md#L175-L201)
+Sources: [README.md](../../../../README.md#L175-L201)
 
 ## Command Reference
 
@@ -199,7 +201,7 @@ These commands are provided by the core `zuraffa` CLI. Keep this table as your d
 
 **`make` first, `feature` second.** When both appear, prefer `zfa make` for explicit control and reach for `zfa feature scaffold` only when you intentionally want the preset wrapper. The two are equivalent — `zfa make Product --preset=feature --plan` and `zfa feature scaffold Product --plan` produce the same plan.
 
-Sources: [README.md](README.md#L130-L143), [README.md](README.md#L205-L220)
+Sources: [README.md](../../../../README.md#L130-L143), [README.md](../../../../README.md#L205-L220)
 
 ## Verify Your Setup
 
@@ -215,7 +217,7 @@ Run `zfa doctor` to inspect local tooling and project health — it is the faste
 
 The Flutter-flavor detection detail is not incidental: the VPC generators run only when the target project's `pubspec.yaml` declares a `flutter:` SDK dependency, which is precisely how the test fixtures flip generation on.
 
-Sources: [README.md](README.md#L130-L143), [test/vpc/vpc_test_utils.dart](test/vpc/vpc_test_utils.dart#L128-L152), [dart_test.yaml](dart_test.yaml#L1-L10), [lib/src/module/app_runner.dart](lib/src/module/app_runner.dart#L33-L44)
+Sources: [README.md](../../../../README.md#L130-L143), [test/vpc/vpc_test_utils.dart](../../../../test/vpc/vpc_test_utils.dart#L128-L152), [dart_test.yaml](../../../../dart_test.yaml#L1-L10), [lib/src/module/app_runner.dart](../../../../lib/src/module/app_runner.dart#L33-L44)
 
 ## Where to Go Next
 

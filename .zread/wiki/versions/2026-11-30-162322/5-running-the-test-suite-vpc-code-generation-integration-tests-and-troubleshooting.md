@@ -2,7 +2,7 @@ This page is the operational manual for the `zuraffa_flutter` test suite: how th
 
 The suite is not a single undifferentiated `flutter test` run. It is a layered structure in which **Flutter-only generator output is asserted exclusively in this package**, because the pure-Dart core deliberately skips presentation-layer generation. Understanding that split is the prerequisite for reading any test failure in this repo correctly.
 
-Sources: [dart_test.yaml](dart_test.yaml#L1-L10), [full_entity_workflow_vpc_test.dart](test/vpc/full_entity_workflow_vpc_test.dart#L1-L13)
+Sources: [dart_test.yaml](../../../../dart_test.yaml#L1-L10), [full_entity_workflow_vpc_test.dart](../../../../test/vpc/full_entity_workflow_vpc_test.dart#L1-L13)
 
 ## Test Suite Architecture and Tiers
 
@@ -37,7 +37,7 @@ The critical property of this diagram is that **nothing is excluded**. The heade
 | Plugin unit | `test/vpc/plugins/` | none | One generator plugin in isolation (`ViewPlugin`, `PresenterPlugin`, records, xray) |
 | Regression | `test/vpc/regression/` | `regression`, `slow` | A specific historical defect, keyed by issue number |
 
-Sources: [dart_test.yaml](dart_test.yaml#L1-L10), [file_structure_test.dart](test/vpc/regression/file_structure_test.dart#L1-L7), [pattern_compliance_test.dart](test/vpc/regression/pattern_compliance_test.dart#L1-L7), [full_entity_workflow_test.dart](test/vpc/integration/full_entity_workflow_test.dart#L1-L2)
+Sources: [dart_test.yaml](../../../../dart_test.yaml#L1-L10), [file_structure_test.dart](../../../../test/vpc/regression/file_structure_test.dart#L1-L7), [pattern_compliance_test.dart](../../../../test/vpc/regression/pattern_compliance_test.dart#L1-L7), [full_entity_workflow_test.dart](../../../../test/vpc/integration/full_entity_workflow_test.dart#L1-L2)
 
 ### The concurrency guard
 
@@ -50,7 +50,7 @@ dart test -j 2
 
 A repo whose `dart_test.yaml` carries `concurrency: 2` already defaults to it for `dart test`; pass the flag anyway when overriding, and never raise the number on a host that also runs the forklift pool.
 
-Sources: [AGENTS.md](AGENTS.md#L153-L173)
+Sources: [AGENTS.md](../../../../AGENTS.md#L153-L173)
 
 ## The VPC Fixture Workspace Model
 
@@ -82,7 +82,7 @@ sequenceDiagram
     T->>FS: readAsStringSync + expect(contains/existsSync)
 ```
 
-Sources: [vpc_test_utils.dart](test/vpc/vpc_test_utils.dart#L5-L36), [vpc_test_utils.dart](test/vpc/helpers/vpc_test_utils.dart#L8-L33), [full_entity_workflow_vpc_test.dart](test/vpc/full_entity_workflow_vpc_test.dart#L1-L13)
+Sources: [vpc_test_utils.dart](../../../../test/vpc/vpc_test_utils.dart#L5-L36), [vpc_test_utils.dart](../../../../test/vpc/helpers/vpc_test_utils.dart#L8-L33), [full_entity_workflow_vpc_test.dart](../../../../test/vpc/full_entity_workflow_vpc_test.dart#L1-L13)
 
 ### Two parallel utility copies
 
@@ -98,13 +98,13 @@ There are **two** `vpc_test_utils.dart` files, and they are not accidental dupli
 
 The root-resolution difference matters operationally. `_packageRoot` is the more robust of the two: it tries the CWD first (skipping temp paths, since some suites run with a contaminated CWD), then falls back to parsing the absolute `file://` source URI out of the current stack trace, and finally throws a `StateError` naming the package it could not find. The `helpers/` variant instead derives the path from the *parent* of the `zuraffa_flutter` directory, which bakes in the monorepo layout.
 
-Sources: [vpc_test_utils.dart](test/vpc/vpc_test_utils.dart#L38-L71), [vpc_test_utils.dart](test/vpc/helpers/vpc_test_utils.dart#L35-L60), [fix.md](.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L22-L38)
+Sources: [vpc_test_utils.dart](../../../../test/vpc/vpc_test_utils.dart#L38-L71), [vpc_test_utils.dart](../../../../test/vpc/helpers/vpc_test_utils.dart#L35-L60), [fix.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L22-L38)
 
 ### Fixture entity stubs
 
 Two stub shapes cover the entity space. `writeEntityStub` emits a concrete class with an `id` field plus `<Name>Patch` and `<Name>Fields` companions — the canonical v6 shape. `writeEntityStubWithoutId` emits an **abstract** class with `Type get fieldName;` getters and a matching `<Name>Fields` class, mimicking what `zfa entity create -n X --field depotId:String` produces. The second shape is what makes the issue #294 and #302 regressions reproducible: the generator must resolve the id-like field from the declared fields rather than hardcoding `id`.
 
-Sources: [vpc_test_utils.dart](test/vpc/vpc_test_utils.dart#L154-L231), [vpc_test_utils.dart](test/vpc/helpers/vpc_test_utils.dart#L142-L178)
+Sources: [vpc_test_utils.dart](../../../../test/vpc/vpc_test_utils.dart#L154-L231), [vpc_test_utils.dart](../../../../test/vpc/helpers/vpc_test_utils.dart#L142-L178)
 
 ## Running the Tests
 
@@ -113,16 +113,16 @@ Sources: [vpc_test_utils.dart](test/vpc/vpc_test_utils.dart#L154-L231), [vpc_tes
 | Goal | Command |
 |------|---------|
 | Full suite (all tiers, concurrency-capped) | `flutter test --concurrency=2` |
-| One VPC file | `flutter test test/vpc/toggle_method_vpc_test.dart` |
-| One plugin test | `flutter test test/vpc/plugins/presenter_plugin_test.dart` |
-| One regression test | `flutter test test/vpc/regression/issue_343_custom_view_route_observer_test.dart` |
+| One VPC file | `flutter test test/vpc/toggle_method_vpc_test.dart --concurrency=2` |
+| One plugin test | `flutter test test/vpc/plugins/presenter_plugin_test.dart --concurrency=2` |
+| One regression test | `flutter test test/vpc/regression/issue_343_custom_view_route_observer_test.dart --concurrency=2` |
 | Integration tier only | `flutter test --tags=integration --concurrency=2` |
 | Regression tier only | `flutter test --tags=regression --concurrency=2` |
 | Everything except slow | `flutter test --exclude-tags=slow --concurrency=2` |
 
-The `--concurrency=2` flag is not optional on a shared host. The tagged tiers (`integration`, `regression`) carry `slow` alongside them, so `--exclude-tags=slow` is the fastest way to get a green signal before committing to a full generation run.
+The `--concurrency=2` flag is not optional on a shared host. The tagged tiers (`integration`, `regression`) carry `slow` alongside them, so `--exclude-tags=slow` is the cheapest way to get a quick signal — but it excludes **only** tests carrying the `slow` tag. The untagged top-level VPC files (`full_entity_workflow_vpc_test.dart`, `toggle_method_vpc_test.dart`, `presentation_only_workflow_vpc_test.dart`, …) are not tagged, so they still run and can take several minutes. To skip generation-heavy files entirely, name the files you want instead of relying on the tag.
 
-Sources: [AGENTS.md](AGENTS.md#L153-L173), [dart_test.yaml](dart_test.yaml#L1-L10)
+Sources: [AGENTS.md](../../../../AGENTS.md#L153-L173), [dart_test.yaml](../../../../dart_test.yaml#L1-L10)
 
 ### What a passing run looks like
 
@@ -130,7 +130,7 @@ A healthy VPC test emits no output beyond the standard `flutter test` reporter. 
 
 The integration-tier variants go further and assert the *entire* clean-architecture layout — domain repository, usecase, datasources, data repository, the presentation trio, and the DI files — in a single loop over an expected-path list.
 
-Sources: [full_entity_workflow_vpc_test.dart](test/vpc/full_entity_workflow_vpc_test.dart#L38-L105), [file_structure_test.dart](test/vpc/regression/file_structure_test.dart#L15-L39)
+Sources: [full_entity_workflow_vpc_test.dart](../../../../test/vpc/full_entity_workflow_vpc_test.dart#L38-L105), [file_structure_test.dart](../../../../test/vpc/regression/file_structure_test.dart#L15-L39)
 
 ## VPC Code Generation Integration Tests
 
@@ -144,13 +144,13 @@ The VPC suite is best understood as four distinct assertion styles, each answeri
 
 **Plugin-isolation assertions** construct a single plugin (`ViewPlugin`, `PresenterPlugin`, `RouteBuilder`) with a minimal config and assert on the returned `GeneratedFile` content rather than on disk. `vpc_records_test.dart` is the notable exception that drives the real `CliRunner` end-to-end to prove Dart 3.0 records are destructured correctly across the presenter/controller boundary.
 
-Sources: [presentation_only_workflow_vpc_test.dart](test/vpc/presentation_only_workflow_vpc_test.dart#L50-L192), [toggle_method_vpc_test.dart](test/vpc/toggle_method_vpc_test.dart#L38-L91), [issue_294_entity_without_id_vpc_test.dart](test/vpc/issue_294_entity_without_id_vpc_test.dart#L43-L121), [issue_302_toggle_param_collision_vpc_test.dart](test/vpc/issue_302_toggle_param_collision_vpc_test.dart#L57-L200), [vpc_records_test.dart](test/vpc/plugins/vpc_records_test.dart#L59-L120)
+Sources: [presentation_only_workflow_vpc_test.dart](../../../../test/vpc/presentation_only_workflow_vpc_test.dart#L50-L192), [toggle_method_vpc_test.dart](../../../../test/vpc/toggle_method_vpc_test.dart#L38-L91), [issue_294_entity_without_id_vpc_test.dart](../../../../test/vpc/issue_294_entity_without_id_vpc_test.dart#L43-L121), [issue_302_toggle_param_collision_vpc_test.dart](../../../../test/vpc/issue_302_toggle_param_collision_vpc_test.dart#L57-L200), [vpc_records_test.dart](../../../../test/vpc/plugins/vpc_records_test.dart#L59-L120)
 
 ### The `useZorphy` contract test
 
 `presenter_usecase_test.dart` is worth calling out because it is a **two-sided** contract test: with `useZorphy: true` (the default) the presenter must emit `UpdateParams<String, ProductPatch>` and must **not** emit `Partial<Product>`; with `useZorphy: false` the inverse must hold. This test is currently the in-repo guard for a core-side gap — the `false` branch is not implemented in the published `zuraffa`, so the second sub-test is legitimately red until upstream ships the fix.
 
-Sources: [presenter_usecase_test.dart](test/vpc/plugins/presenter_usecase_test.dart#L23-L97), [assessment.md](.specify/bugs/presenter-usecase-usezorphy-partial-emit/assessment.md#L36-L56)
+Sources: [presenter_usecase_test.dart](../../../../test/vpc/plugins/presenter_usecase_test.dart#L23-L97), [assessment.md](../../../../.specify/bugs/presenter-usecase-usezorphy-partial-emit/assessment.md#L36-L56)
 
 ## Troubleshooting
 
@@ -182,7 +182,7 @@ flowchart TD
 | `Error when reading '.../future_extensions.dart'` | Corrupt/partial pub-cache download of `zuraffa` | `dart pub cache repair` or delete the cached dir and re-run `flutter pub get` |
 | `useZorphy=false should emit Partial<Entity>` fails | Core `PresenterPlugin` does not implement the `false` branch | Out of scope here — requires an upstream `zuraffa` fix and republish |
 
-Sources: [assessment.md](.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/assessment.md#L11-L54), [fix.md](.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L9-L49), [assessment.md](.specify/bugs/presenter-usecase-test-unresolved-package-test/assessment.md#L11-L61), [assessment.md](.specify/bugs/vpc-orchestrator-stale-pure-dart-assertion/assessment.md#L11-L50), [assessment.md](.specify/bugs/vpc-presentation-only-stale-pure-dart-assertion/assessment.md#L11-L50)
+Sources: [assessment.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/assessment.md#L11-L54), [fix.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L9-L49), [assessment.md](../../../../.specify/bugs/presenter-usecase-test-unresolved-package-test/assessment.md#L11-L61), [assessment.md](../../../../.specify/bugs/vpc-orchestrator-stale-pure-dart-assertion/assessment.md#L11-L50), [assessment.md](../../../../.specify/bugs/vpc-presentation-only-stale-pure-dart-assertion/assessment.md#L11-L50)
 
 ### The root-resolution failure in detail
 
@@ -190,13 +190,15 @@ This is the highest-value entry in the catalogue because it affects nine files a
 
 The fix removes the lookup entirely rather than making it smarter. The assessment originally proposed resolving the package root from `.dart_tool/package_config.json`; that approach was dropped in favour of declaring `zuraffa` as a hosted dependency everywhere — the same way the app's own `pubspec.yaml` does. The diff is small but the consequence is architectural: **no filesystem root lookup is needed for `zuraffa` at all**, and `zuraffa_flutter` remains a local path so local changes to this package are still exercised.
 
+One consequence is worth stating explicitly: the legacy helper (`test/vpc/helpers/vpc_test_utils.dart`) locates the package by walking up for a `pubspec.yaml` whose `name:` is `zuraffa_flutter`, then treats its **parent** directory as the monorepo root and wires the fixture's dependency to `<parent>/zuraffa_flutter`. That means the checkout directory must be named `zuraffa_flutter` and must sit beside a `zuraffa` sibling, or the fixture's path dependency points at a directory that does not exist. In a standalone checkout with a different directory name, either rename/clone the directory to `zuraffa_flutter` or point the fixture at the discovered package directory.
+
 | Before | After |
 |--------|-------|
 | `zuraffa: path: <package-root>` | `zuraffa: ^6.0.0` (hosted) |
 | `_packageRoot('zuraffa')` called during setup | lookup dropped |
 | Fails in standalone checkout | Passes in monorepo **and** standalone |
 
-Sources: [assessment.md](.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/assessment.md#L22-L66), [fix.md](.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L9-L59)
+Sources: [assessment.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/assessment.md#L22-L66), [fix.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L9-L59)
 
 ### The stale pure-Dart assertion pair
 
@@ -204,7 +206,7 @@ Two integration tests failed with `Expected: false / Actual: <true>` for the sam
 
 The remediation is a straight inversion — flip the presenter/controller/view existence assertions to `isTrue` and correct the comments — while **keeping** the usecase-skip and no-domain-leak checks. The rejected alternative (switching back to a pure-Dart pubspec helper) was rejected precisely because these tests verify *generation*, which requires a Flutter target; the pure-Dart skip coverage already lives in the core package.
 
-Sources: [assessment.md](.specify/bugs/vpc-orchestrator-stale-pure-dart-assertion/assessment.md#L20-L50), [assessment.md](.specify/bugs/vpc-presentation-only-stale-pure-dart-assertion/assessment.md#L20-L50), [orchestrator_no_usecase_vpc_test.dart](test/vpc/orchestrator_no_usecase_vpc_test.dart#L1-L16)
+Sources: [assessment.md](../../../../.specify/bugs/vpc-orchestrator-stale-pure-dart-assertion/assessment.md#L20-L50), [assessment.md](../../../../.specify/bugs/vpc-presentation-only-stale-pure-dart-assertion/assessment.md#L20-L50), [orchestrator_no_usecase_vpc_test.dart](../../../../test/vpc/orchestrator_no_usecase_vpc_test.dart#L1-L16)
 
 ### The missing-CLI guard
 
@@ -212,19 +214,19 @@ The issue #343 regression test has three sub-tests. The first invokes `dart bin/
 
 The fix guards the CLI sub-test with `markTestSkipped` when the binary is absent. The regression itself remains fully covered: custom views must emit `const <Name>View({super.key})` only, and the entity-backed `CleanView` template must **keep** `super.routeObserver`. The test compiles both against a minimal stub of `package:flutter/material.dart` whose `StatelessWidget`/`StatefulWidget` declare only a `key` parameter, so a regressed `super.routeObserver` surfaces as exactly `super_formal_parameter_without_associated_named`.
 
-Sources: [assessment.md](.specify/bugs/vpc-issue343-zfa-cli-missing/assessment.md#L20-L50), [fix.md](.specify/bugs/vpc-issue343-zfa-cli-missing/fix.md#L8-L33), [issue_343_custom_view_route_observer_test.dart](test/vpc/regression/issue_343_custom_view_route_observer_test.dart#L40-L95)
+Sources: [assessment.md](../../../../.specify/bugs/vpc-issue343-zfa-cli-missing/assessment.md#L20-L50), [fix.md](../../../../.specify/bugs/vpc-issue343-zfa-cli-missing/fix.md#L8-L33), [issue_343_custom_view_route_observer_test.dart](../../../../test/vpc/regression/issue_343_custom_view_route_observer_test.dart#L40-L95)
 
 ### The corrupt-cache failure
 
 A different class of failure entirely: `flutter test` fails to *compile* any test importing `package:zuraffa/zuraffa.dart` because the installed `zuraffa-6.0.0` in the pub cache is missing `lib/src/extensions/` altogether, while `zuraffa.dart:333` still exports `src/extensions/future_extensions.dart`. This is not a defect in this repository's source. The remediation is `dart pub cache repair`, or deleting the cached `zuraffa-6.0.0` directory and re-running `flutter pub get`. If the published artifact is genuinely broken, pin `zuraffa` to a known-good version or add a `dependency_overrides` entry until upstream ships a fix.
 
-Sources: [assessment.md](.specify/bugs/zuraffa-export-missing-future-extensions/assessment.md#L11-L66)
+Sources: [assessment.md](../../../../.specify/bugs/zuraffa-export-missing-future-extensions/assessment.md#L11-L66)
 
 ### Escalation protocol
 
 When a test fails and the cause is not in this table, the repository's misfire rule applies without exception: **stop on the first misfire**, report it to the owning GitHub repository with the failing command, expected vs. actual output, and root cause, continue with a documented workaround so the task can proceed, and add a code comment explaining the workaround and linking the issue. A defect in a shared package is fixed **in the package**, once — never patched around in each consumer. When a fix spans repos, declare the dependency with a `Depends on: owner/repo#123` line so the consumer's task is born `locked` until the package's PR merges.
 
-Sources: [AGENTS.md](AGENTS.md#L19-L37), [AGENTS.md](AGENTS.md#L117-L133)
+Sources: [AGENTS.md](../../../../AGENTS.md#L19-L37), [AGENTS.md](../../../../AGENTS.md#L117-L133)
 
 ## Where to Go Next
 
