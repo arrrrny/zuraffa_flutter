@@ -65,14 +65,14 @@ The flags you pass to `zfa make` directly control what the presentation generato
 
 Sources: [README.md](../../../../README.md#L104-L118), [full_entity_workflow_vpc_test.dart](../../../../test/vpc/full_entity_workflow_vpc_test.dart#L42-L58)
 
-A note on `make` versus `feature`: prefer `zfa make` for explicit control; `zfa feature scaffold` is a wrapper over the normalized `feature` preset. Their **defaults differ**, so the two are not interchangeable as written: `zfa feature scaffold` excludes `test` (and `repository`, `datasource`, `view`, `presenter`, `controller`, `state`, and `di` unless the matching `--repository`, `--datasource`, `--vpcs`, and `--di` flags are passed), whereas the bare `feature` preset includes all of them. To make the two plans match, pass the same layers explicitly:
+A note on `make` versus `feature`: prefer `zfa make` for explicit control; `zfa feature scaffold` is a wrapper over the normalized `feature` preset. Their **defaults differ** in exactly one layer: `zfa feature scaffold` excludes `test` — `--test` is opt-in and off by default. The rest of the layer set (`repository`, `datasource`, `vpcs` — i.e. view/presenter/controller/state — and `di`) defaults to **true** in the scaffold, and each is excluded only when you disable it with `--no-repository`, `--no-datasource`, `--no-vpcs`, or `--no-di`. The bare `feature` preset includes them all, tests included. To make the two plans match, pass `--test`:
 
 ```bash
 # feature preset: everything
 zfa make Product --preset=feature
 
-# scaffold: same plan requires the extra layer flags plus --test
-zfa feature scaffold Product --repository --datasource --vpcs --di --test
+# scaffold: same plan requires --test (the layer flags already default on)
+zfa feature scaffold Product --test
 ```
 
 Sources: [README.md](../../../../README.md#L205-L220)
@@ -182,6 +182,10 @@ class _ProductPageState
     // load here is safe. A refreshUI issued from the *controller's*
     // onInitState would be too early — that hook runs before the listener.
     controller.getProduct(widget.productId);
+    // ...but the load completes synchronously enough that onViewStateChanged
+    // can fire before the first build, when globalKey is not attached yet.
+    // Anything that needs controller.context must be deferred:
+    //   controller.schedulePostFrame(() => ...);
   }
 
   @override
@@ -203,6 +207,36 @@ class _ProductPageState
 ```
 
 Generated constructors are not parameterless: `ProductController(ProductPresenter presenter, {Product? initialProduct})`, `ProductPresenter({required ProductRepository productRepository})`, and `DataProductRepository(ProductDataSource dataSource)`. Pass the chain the generator emitted under `lib/src/data/`, or resolve it from the generated `di/` wiring. Note also that the generated controller exposes per-method actions (`getProduct`, `getProductList`, `createProduct`, …) — there is no hand-written `loadProduct` unless you add one.
+
+**Implement the datasource before you load anything.** The generated remote datasource is a set of stubs: each method body is `throw UnimplementedError('Implement remote get')` (and likewise for `getList`, `create`, …), because the generator cannot know your transport. Opening this page against the raw generated chain throws on the first `getProduct`. Fill in `ProductRemoteDataSource.get` (and any other method you call) with the real call, or point the repository at a working datasource — e.g. the generated mock data source (`zfa mock data Product`) or a hand-written in-memory one — before following the sample below.
+
+```dart
+// lib/src/data/datasources/product/product_remote_datasource.dart
+// The class extends Loggable and implements ProductDataSource; the generator
+// emits the method stub below. Replace the body with your transport call.
+@override
+Future<Product> get(QueryParams<Product> params) async {
+  throw UnimplementedError('Implement remote get'); // ← generated stub
+}
+```
+
+The generated class carries no HTTP client of its own — it declares `Loggable` and `FailureHandler` mixins and the datasource interface, nothing more — so the transport (an `http`/`dio` client, GraphQL, or a fake) is yours to introduce, typically as a constructor field:
+
+```dart
+class ProductRemoteDataSource extends ... with Loggable, FailureHandler
+    implements ProductDataSource {
+  ProductRemoteDataSource(this._client);
+  final ApiClient _client;
+
+  @override
+  Future<Product> get(QueryParams<Product> params) async {
+    final json = await _client.getJson('/products/${params.filter}');
+    return Product.fromJson(json);
+  }
+}
+```
+
+The same applies to `getList` and the mutating methods; an `UnimplementedError` at runtime from the datasource means the generated stub was never replaced.
 
 One rule trips up every beginner at least once: you must place `globalKey` on your root widget (usually the `Scaffold`). The controller reaches the `BuildContext` and `State` through that key, so without it the controller's `context` and `state` getters return `null`. The base state creates the key for you and passes it to the controller during construction.
 
@@ -252,12 +286,20 @@ class ProductController extends Controller
     // The generated state carries per-method flags — isLoading is a derived
     // getter over them, so it is not a copyWith parameter.
     updateState(viewState.copyWith(isGetting: true));
+    // The presenter forwards this token to the use case but does not enroll
+    // it: a null (no token) means the call is NOT cancelled on dispose.
     final result = await _presenter.getProduct(id, cancelToken);
+    // Disposal does not block state assignment — guard a late completion
+    // or it writes state after the route is gone.
+    if (isDisposed) return;
     result.fold(
       (entity) => updateState(viewState.copyWith(isGetting: false, product: entity)),
       (failure) => updateState(viewState.copyWith(isGetting: false, error: failure)),
     );
   }
+
+  // Callers who want dispose-cancellation pass a tracked token.
+  CancelToken trackedToken() => createCancelToken();
 
   @override
   void onDisposed() {
@@ -266,6 +308,9 @@ class ProductController extends Controller
   }
 }
 ```
+
+The generated action takes an **optional** `CancelToken`, and the presenter forwards it without tracking it — `onDisposed()` only disposes the presenter, so a call made with no token (`controller.getProduct(id)`) keeps running after the screen is gone. Two things follow. First, create a token with `createCancelToken()` (a controller method that enrolls the token in `_activeTokens`, so `dispose()` cancels it) and pass it in when the call should die with the screen; a token you construct yourself is not tracked and stays yours to cancel. Second, `updateState` has no disposal guard, so check `controller.isDisposed` after every `await` before writing state — otherwise a late completion mutates the state object with nothing left to rebuild.
+
 
 Three details carry the lesson. The controller delegates to a `Presenter` (which owns the registered use cases) rather than holding a use case directly. The state's loading flags are per method — `isGetting`, `isGettingList`, `isCreating`, `isUpdating`, `isDeleting` — and `isLoading` is a getter that ORs them, so `copyWith(isLoading: ...)` does not exist. And `getProduct` is a typed action on the controller: you call `controller.getProduct(id)`, not `execute(_getProduct, id)`; the presenter builds the `QueryParams<Product>(filter: Eq(ProductFields.id, id))` internally.
 
@@ -323,7 +368,7 @@ Sources: [view_xray_codegen_test.dart](../../../../test/vpc/plugins/view_xray_co
 | `onViewStateChanged` never fires | Controller does not use `StatefulController` (its `S` is `void`) | Regenerate with `--state` so the controller mixes in a typed `StatefulController<S>` — a `void` state type cannot fire the callback |
 | Route references a missing `DetailView` | View generated with different methods than route | Regenerate view and route together; the route builder probes disk |
 | Screen body is an empty `Container()` | No mock data file present | Run `zfa mock data Product`, then regenerate the view so it picks up the mock (the generator probes disk at generation time), or write your own `view` body |
-| View still shows `Container()` after adding mock data | The view generator only checks for the mock file when it runs; an already-generated body is left alone | Rerun the view generation (`zfa make Product --with=view`, or `--force` where offered) and reconcile your edits, or edit the `view` body by hand |
+| View still shows `Container()` after adding mock data | The view generator only checks for the mock file when it runs; an already-generated body is left alone | Regenerate with `--force` (without it the generator **skips** the existing view and leaves `Container()` in place): `zfa make Product --with=view --force`, keeping the original `--state`/`--methods` options; reconcile your edits afterwards, or edit the `view` body by hand |
 | VPC files missing after `zfa make` | Target is pure-Dart, not Flutter | Ensure your `pubspec.yaml` declares `flutter:` |
 
 Sources: [view.dart](../../../../lib/src/presentation/view.dart#L147-L165), [issue_328_route_view_contract_test.dart](../../../../test/vpc/regression/issue_328_route_view_contract_test.dart#L1-L31), [issue_359_view_renders_mock_data_test.dart](../../../../test/vpc/regression/issue_359_view_renders_mock_data_test.dart#L167-L199)

@@ -148,7 +148,7 @@ Sources: [presentation_only_workflow_vpc_test.dart](../../../../test/vpc/present
 
 ### The `useZorphy` contract test
 
-`presenter_usecase_test.dart` is worth calling out because it is a **two-sided** contract test: with `useZorphy: true` (the default) the presenter must emit `UpdateParams<String, ProductPatch>` and must **not** emit `Partial<Product>`; with `useZorphy: false` the inverse must hold. This test is currently the in-repo guard for a core-side gap — the `false` branch is not implemented in the published `zuraffa`, so the second sub-test is legitimately red until upstream ships the fix.
+`presenter_usecase_test.dart` is worth calling out because it is a **two-sided** contract test: with `useZorphy: true` (the default) the presenter must emit `UpdateParams<String, ProductPatch>` and must **not** emit `Partial<Product>`; with `useZorphy: false` the inverse must hold (`UpdateParams<String, Partial<Product>>`, no `ProductPatch`). The linked assessment under `.specify/bugs/` was written against **`zuraffa` 6.0.1**, where the `false` branch was unimplemented; the lockfile selects **7.6.1**, whose `PresenterPlugin._buildUpdateMethod` does select `Partial<Entity>` when `useZorphy` is false. So this test now passes on both sides — and the assessment is a historical record, not a live known-failure. Treat a `useZorphy=false` failure today as a genuine regression, not as the documented upstream gap.
 
 Sources: [presenter_usecase_test.dart](../../../../test/vpc/plugins/presenter_usecase_test.dart#L23-L97), [assessment.md](../../../../.specify/bugs/presenter-usecase-usezorphy-partial-emit/assessment.md#L36-L56)
 
@@ -180,7 +180,7 @@ flowchart TD
 | `Expected: false / Actual: <true>` on presenter/controller/view existence | Stale pure-Dart skip assertions left behind when fixtures switched to `flutter:` | Assertions flipped to `isTrue`; misleading comments corrected |
 | `exitCode != 0 (bin/zfa.dart missing)` | Transported CLI sub-test assumes the monorepo's `zfa` executable | `markTestSkipped` guard when `bin/zfa.dart` is absent |
 | `Error when reading '.../future_extensions.dart'` | Corrupt/partial pub-cache download of `zuraffa` | `dart pub cache repair` or delete the cached dir and re-run `flutter pub get` |
-| `useZorphy=false should emit Partial<Entity>` fails | Core `PresenterPlugin` does not implement the `false` branch | Out of scope here — requires an upstream `zuraffa` fix and republish |
+| `useZorphy=false should emit Partial<Entity>` fails | Genuine regression — `zuraffa` 7.6.1 implements the `false` branch, so this no longer tracks the old 6.0.1 gap | Investigate as a real failure: check the resolved `zuraffa` version in `pubspec.lock` (must be ≥ 7.x) and the `useZorphy` flag the test passes; the assessment under `.specify/bugs/` is historical |
 
 Sources: [assessment.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/assessment.md#L11-L54), [fix.md](../../../../.specify/bugs/vpc-tests-cannot-locate-zuraffa-root/fix.md#L9-L49), [assessment.md](../../../../.specify/bugs/presenter-usecase-test-unresolved-package-test/assessment.md#L11-L61), [assessment.md](../../../../.specify/bugs/vpc-orchestrator-stale-pure-dart-assertion/assessment.md#L11-L50), [assessment.md](../../../../.specify/bugs/vpc-presentation-only-stale-pure-dart-assertion/assessment.md#L11-L50)
 

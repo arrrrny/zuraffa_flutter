@@ -59,7 +59,9 @@ dev_dependencies:
   build_runner: ^2.4.0
 ```
 
-`zorphy_annotation` provides the entity annotations, and `build_runner` is what `zfa build` drives under the hood. Note the apparent duplication — `zuraffa` appears as a runtime dependency transitively (via `zuraffa_flutter`) and again here as a direct dev dependency. That is deliberate: declaring it directly guarantees the CLI and its annotations resolve at the version you expect rather than depending on a transitive edge.
+`zorphy_annotation` provides the entity annotations, and `build_runner` is what `zfa build` drives under the hood. Note the apparent duplication — `zuraffa` appears as a runtime dependency transitively (via `zuraffa_flutter`) and again here as a direct dev dependency. That is deliberate for the *generator* side: the dev dependency pins the `zuraffa` package whose annotations your app imports, and `dart run zuraffa` runs that exact resolved version.
+
+The **global** CLI is a separate resolution, not governed by your app's constraint: `dart pub global activate zuraffa` selects the latest published version on its own. To pin the CLI to a compatible version, name it explicitly (`dart pub global activate zuraffa 7.6.1`), or skip the global binary entirely and run the project's resolved copy with `dart run zuraffa ...` (equivalently `dart run zuraffa:zfa ...`).
 
 Sources: [README.md](../../../../README.md#L71-L84), [pubspec.yaml](../../../../pubspec.yaml#L24-L33)
 
@@ -138,20 +140,46 @@ Sources: [README.md](../../../../README.md#L88-L143)
 
 ## Step 5 — Bootstrap the App at Runtime
 
-Generation produces the layers; you still wire them into a running Flutter app. The setup is a short, explicit boot: create a `ZuraffaEngine`, register the `ZuraffaFlutterPlugin` (which wires UI services like theme and navigation into the engine's DI container), register your feature plugins, `bootstrap()`, and hand the engine to `ZuraffaAppRunner`.
+Generation produces the layers; you still wire them into a running Flutter app. The setup is a short, explicit boot: create a `ZuraffaEngine`, register a feature plugin that contributes the generated route, `bootstrap()`, and hand the engine to `ZuraffaAppRunner` with that route as `initialRoute`. Registration is chainable and `bootstrap()` throws if no plugin was registered, so `ZuraffaFlutterPlugin` alone is not a valid boot.
 
 ```dart
-final engine = ZuraffaEngine()
-  ..register(ZuraffaFlutterPlugin())
-  ..register(MyFeaturePlugin());
-await engine.bootstrap();
+// A plugin is the only way a route reaches the engine: `masterRouteMap`
+// merges each plugin's `routes` map. The generated `ProductPage` takes a
+// `productId`; adapt the route builder to pass one through.
+class ProductFeaturePlugin extends ZuraffaPlugin {
+  @override
+  String get pluginId => 'product_feature';
 
-runApp(ZuraffaAppRunner(engine: engine));
+  @override
+  void registerDependencies(ZuraffaDIContainer di) {
+    // The generated di/ wiring registers the repository chain here.
+  }
+
+  @override
+  Map<String, ZuraffaRouteBuilder> get routes => {
+    '/product': (context, args) =>
+        ProductPage(productId: (args as Map?)?['id'] as String? ?? 'p-1'),
+  };
+
+  @override
+  Future<void> onInit(ZuraffaDIContainer di) async {}
+}
+
+Future<void> main() async {
+  final engine = ZuraffaEngine()
+    ..register(ZuraffaFlutterPlugin())
+    ..register(ProductFeaturePlugin());
+  await engine.bootstrap();
+
+  // `initialRoute` must match a key the plugins contributed, or the
+  // runner shows its "no route matched" placeholder instead of the page.
+  runApp(ZuraffaAppRunner(engine: engine, initialRoute: '/product'));
+}
 ```
 
-`ZuraffaFlutterPlugin` is **optional** — pure-Dart apps (CLIs, servers, MCP agents) simply omit it — but any Flutter app that wants theme management, navigation keys, and the XRay bridge should register it. `ZuraffaAppRunner` is a minimal host shell that resolves the initial route from the engine's `masterRouteMap`.
+`ZuraffaFlutterPlugin` is **optional** by itself — pure-Dart apps (CLIs, servers, MCP agents) omit it and register their own plugins — but a Flutter app may register it alongside a feature plugin. What it actually does with no arguments is narrower than its doc comment suggests: the zero-argument constructor registers **nothing** into the DI container (`registerDependencies` only registers `theme`/`navigatorKey` when you pass them) and `onInit` is an empty hook reserved for a future XRay bridge — registering it does not start the bridge or install a theme. Pass the optional objects to get the DI registrations: `ZuraffaFlutterPlugin(theme: myTheme, navigatorKey: myKey)`. `ZuraffaAppRunner` is a minimal host shell (not a `go_router` bridge) that resolves `initialRoute` from the engine's `masterRouteMap` and falls back to a placeholder widget when no handler matches.
 
-For production boots, arm the global error handlers **before** `runApp` so build errors and uncaught async errors reach a sink instead of vanishing in release builds. `install()` is idempotent, so re-entering `main` does not stack handlers:
+For production boots, arm the global error handlers **before** `runApp` so build errors and uncaught async errors are recorded instead of vanishing in release builds. `install()` is idempotent, so re-entering `main` does not stack handlers:
 
 ```dart
 void main() {
@@ -159,6 +187,31 @@ void main() {
   runApp(ZuraffaAppRunner(engine: engine));
 }
 ```
+
+**A sink with a consumer is the part that actually keeps errors.** `install()` with no `sink:` routes every uncaught error to the default `captureUncaught`, which only writes a `SEVERE` record to `Logger.root` and (when `reportAsFailureSpan` is on) reports through `FailureReporterRegistry`. Both are fire-and-forget and both are dropped when nothing listens: if no `Logger.root` subscriber and no failure reporter are configured, the record has no consumer, and the platform handler still returns `true` — marking the error handled. In a release build that means a silent swallow. Wire the consumer explicitly, by passing your own sink:
+
+```dart
+ZuraffaFlutterErrorCapture.install(
+  sink: (error, stackTrace, {String? context}) =>
+      myErrorReporter.capture(error, stackTrace, context: context),
+);
+```
+
+or by subscribing to the log stream and forwarding it (declare `logging` directly — the barrel does not re-export it):
+
+```dart
+import 'package:logging/logging.dart'; // Logger, Level
+
+Logger.root.onRecord.listen((record) {
+  if (record.level >= Level.SEVERE) {
+    myErrorReporter.capture(record.error ?? record.message, record.stackTrace);
+  }
+});
+```
+
+`myErrorReporter` stands for whatever reporter you use (Sentry, Crashlytics, an OpenTelemetry exporter); the point is that *something* consumes the record rather than letting it fall on the floor.
+
+Sources: [lib/src/module/flutter_error_capture.dart](../../../../lib/src/module/flutter_error_capture.dart#L87-L106)
 
 Sources: [lib/src/zuraffa_flutter_plugin.dart](../../../../lib/src/zuraffa_flutter_plugin.dart#L11-L54), [lib/src/module/app_runner.dart](../../../../lib/src/module/app_runner.dart#L27-L59)
 
@@ -199,21 +252,31 @@ These commands are provided by the core `zuraffa` CLI. Keep this table as your d
 | `zfa manifest` | Inspect available plugins and capabilities |
 | `zfa doctor` | Inspect local tooling and project health |
 
-**`make` first, `feature` second.** When both appear, prefer `zfa make` for explicit control and reach for `zfa feature scaffold` only when you intentionally want the preset wrapper. The two are equivalent — `zfa make Product --preset=feature --plan` and `zfa feature scaffold Product --plan` produce the same plan.
+**`make` first, `feature` second.** When both appear, prefer `zfa make` for explicit control and reach for `zfa feature scaffold` only when you intentionally want the preset wrapper. Their **defaults differ**, so they are not interchangeable as written: `zfa feature scaffold` is the `feature` preset **minus tests** — `--test` is opt-in and off by default. The other layers (`repository`, `datasource`, `vpcs`, `di`) default to true and are excluded only when you disable their flag (`--no-repository`, `--no-datasource`, `--no-vpcs`, `--no-di`). To make the two plans match, pass `--test` to the scaffold:
+
+```bash
+# feature preset: everything, including tests
+zfa make Product --preset=feature
+
+# scaffold: same plan requires --test
+zfa feature scaffold Product --test
+```
+
 
 Sources: [README.md](../../../../README.md#L130-L143), [README.md](../../../../README.md#L205-L220)
 
 ## Verify Your Setup
 
-Run `zfa doctor` to inspect local tooling and project health — it is the fastest way to confirm the CLI is on your `PATH` and the project layout is recognized before you generate anything. If you are validating the library itself rather than an app, the test suite is the source of truth: `flutter test --concurrency=2` runs every tier, including the transported VPC (view/presenter/controller) generation tests that only exist in this package.
+Run `zfa doctor` to inspect local tooling and project health — it is the fastest way to confirm the CLI is on your `PATH` and the project layout is recognized before you generate anything. If you are validating the library itself rather than an app, the test suite is the source of truth: `flutter test --concurrency=2` runs every tier, including the transported VPC (view/presenter/controller) generation tests that only exist in this package. Check out this repo into a directory named exactly `zuraffa_flutter` before running it — `test/vpc/full_entity_workflow_vpc_test.dart` asserts on the package's path segment and fails from any other directory name (verified: it fails in `/tmp/merge-pr-29` and passes in `/tmp/zuraffa_flutter`).
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `zfa: command not found` | CLI not activated | `dart pub global activate zuraffa` |
+| `zfa: command not found` | CLI not activated, or the pub-cache bin dir is not on `PATH` | `dart pub global activate zuraffa`; if it still fails, add `$HOME/.pub-cache/bin` (the pub cache `bin`) to `PATH`, or run `dart pub global run zuraffa ...` / `dart run zuraffa ...` |
+| `full_entity_workflow_vpc_test.dart` fails with an unexpected directory assertion | Checkout directory is not named `zuraffa_flutter` | Rename or re-clone the checkout to `zuraffa_flutter`, then re-run |
 | VPC files (view/controller/presenter) not generated | Fixture/project not detected as Flutter | Ensure `flutter:` SDK dependency is in the app `pubspec.yaml` |
 | Entity not found by `zfa make` | Wrong entity path | Place file at `lib/src/domain/entities/{snake}/{snake}.dart` |
-| Uncaught errors invisible in release | Error capture not armed | Call `ZuraffaFlutterErrorCapture.install()` before `runApp` |
-| `zuraffa` resolves to an unexpected version | Declared constraint drifted from lockfile | Pin `^7.6.1` and re-run `flutter pub get` |
+| Uncaught errors invisible in release | Error capture not armed, or armed with no sink consumer | Call `ZuraffaFlutterErrorCapture.install()` before `runApp` **and** give it a sink (or a `Logger.root` subscriber) that forwards to your reporter |
+| `zuraffa` resolves to an unexpected version | The global CLI is activated independently of the app constraint | Activate an explicit version (`dart pub global activate zuraffa 7.6.1`), or run the project's resolved copy with `dart run zuraffa`; to force the lockfile version, declare an exact constraint (`zuraffa: 7.6.1`) and re-run `flutter pub get` |
 
 The Flutter-flavor detection detail is not incidental: the VPC generators run only when the target project's `pubspec.yaml` declares a `flutter:` SDK dependency, which is precisely how the test fixtures flip generation on.
 
