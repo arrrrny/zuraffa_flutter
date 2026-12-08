@@ -1,3 +1,11 @@
+## 8.0.0-dev.14
+
+- **Re-emitted against `zuraffa_codegen 8.0.0-dev.14`** from
+  `zuraffa_core 8.0.0-dev.14`: the capability axis is load-bearing, so the
+  facade is exactly the five bridges the manifest declares (`CleanView`,
+  `ControlledWidget`, `ZfaSignalBuilder`, `ZuraffaAppRunner`,
+  `FlutterUncaughtErrorBridge`) and `zuraffa: ^8.0.0-dev.14`.
+
 ## 8.0.0-dev.13
 
 - **`zuraffa_flutter` is the emitted Layer 3 Flutter facade.** The repository
