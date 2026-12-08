@@ -1,0 +1,47 @@
+# The facade is emitted, not written: this pipeline proves the tree is exactly
+# what `zuraffa_codegen` produces, and that the produced package still compiles.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: emitted facade is byte-identical and clean
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Resolve
+        run: flutter pub get
+
+      - name: Format
+        run: dart format --output=none --set-exit-if-changed lib
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: The facade is 100% generated
+        # `verify --strict` re-emits and diffs, failing on a differing file or on
+        # any extra file under lib/ the emitter never produced.
+        run: |
+          set -euo pipefail
+          dart pub global activate zuraffa_codegen
+          core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
+          core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
+          scratch=$(mktemp -d)
+          dart pub global run zuraffa_codegen:zfa self-host emit \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --core-barrel "$core_barrel"
+          dart pub global run zuraffa_codegen:zfa self-host verify --strict \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --core-barrel "$core_barrel"
