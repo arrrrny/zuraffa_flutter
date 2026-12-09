@@ -1,4 +1,4 @@
-## 8.0.0-dev.14
+## Unreleased
 
 - **Zero-override Flutter consumer smoke gate** (`tools/flutter_smoke_gate.sh`,
   issue #30): proves a fresh Flutter app resolves `zuraffa_flutter` (and the
@@ -20,6 +20,8 @@
 - **CI runs the test suite and the smoke gate**; the format step now covers
   `test/` alongside `lib/`, and `scripts/local_ci.sh` runs the same jobs
   locally.
+
+## 8.0.0-dev.14
 
 - **Re-emitted against `zuraffa_codegen 8.0.0-dev.14`** from
   `zuraffa_core 8.0.0-dev.14`: the capability axis is load-bearing, so the

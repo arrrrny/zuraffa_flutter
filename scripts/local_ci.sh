@@ -54,7 +54,48 @@
 #     with the reason printed — a host fact, not a repo failure. A host with no
 #     rust toolchain at all is a missing TOOLCHAIN: the step FAILS.
 #
-# Exit status: 0 when every executed step passed, 1 otherwise.
+# HOST FACTS (forklift#941) are decided before any step runs, because a false red
+# on a green PR is worse than a slow one — this is the MERGE GATE for our private
+# repos (#659):
+#   * every step gets a PRIVATE per-run TMPDIR (the first candidate with
+#     headroom on the roomiest FILESYSTEM, `$LOCAL_CI_TMPDIR` first in claim
+#     order — so it wins on a shared volume, while a roomier OTHER filesystem
+#     still beats it — and one decision per MOUNT, so /tmp and /var/tmp cannot
+#     split one volume's free space between them and break the tie by probe
+#     noise, #1873). The caller's TMPDIR is not inherited: two concurrent gates
+#     share it and delete each other's `dart_test.kernel.*` cache mid-suite.
+#   * a host carrying a sqlite3 RUNTIME object but no `libsqlite3.so` dev symlink
+#     gets that symlink in a private dir prepended to `LD_LIBRARY_PATH`, so
+#     package:sqlite3's FFI loader resolves instead of failing 96 store-backed
+#     tests. A gap with nothing to point at is named in the banner.
+#   * a filesystem under `LOCAL_CI_MIN_FREE_MB` (default 256) free aborts the run
+#     with one named `disk full:` verdict and exit 3 — no step runs.
+#   * a red whose output carries one of those fingerprints (FFI loader,
+#     `dart_test.kernel.*` collision) is reported as LOCAL ONLY, like the
+#     checkout-state guard's; `--strict` counts it anyway. `disk-full` stays a
+#     failure and only gets named, because a suite can eat a disk.
+#   * the pool checkout's fleet-scoping env (`DISPATCH_ISSUE_REPOS`,
+#     `FLEET_REPOS_FILE`) is scrubbed from every step unless the workflow
+#     declares it (#1837): a brief's §0 sources `.env` for POOL_URL / the pool
+#     bearer and runs the gate in the same shell, and `configuredIssueRepos()`
+#     is env-first — a one-repo routing value reddened the Departure tests on
+#     an unchanged tree. The banner names what was scrubbed.
+#
+# A STEP THAT GOES SILENT IS HUNG, NOT SLOW (forklift#1845). A deadlocked
+# `flutter test` compile — flutter_tools and its frontend_server child both
+# futex-waiting, zero CPU, zero IO — is indistinguishable from a slow one until
+# the whole gate budget runs out, and then it reports exit 124 "inconclusive"
+# with nothing named. So every step runs under an idle window,
+# `LOCAL_CI_STEP_IDLE_MINUTES` (default 15; 0 disables it; a decimal is allowed,
+# which is how the tests drive it): the window is OUTPUT GROWTH, not total
+# duration, so a step that keeps printing runs as long as it needs. When it
+# closes, the step's whole process TREE is killed — the deadlocked parent is
+# never the only process — and the run reports a `step hung:` verdict.
+#
+# Exit status: 0 when every executed step passed, 1 when a step failed, 2 on a
+# usage error, 3 when the host cannot run the gate at all (no headroom), 4 when
+# a step hung and was killed and nothing red was seen — 3 and 4 are deliberately
+# not 1: they are "no verdict about this repo", not "this repo is red".
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -75,13 +116,17 @@ This is deliberately NOT a second copy of the workflow: it reads
 simulated event, and executes its jobs and steps in order.
 """
 import atexit
+import ctypes
+import glob
 import itertools
 import json
 import os
 import platform
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -348,7 +393,9 @@ def parse_node(lines, i, indent):
 
 def parse_yaml(text):
     lines = text.split("\n")
-    lines = [l for l in lines if l.strip() != "---"]
+    # A document marker is a column-0 line. An indented `---` is scalar data
+    # (a shell heredoc inside a `run: |` block), never a marker.
+    lines = [l for l in lines if not re.match(r"^---\s*(#.*)?$", l)]
     i = _next_content(lines, 0)
     if i >= len(lines):
         return {}
@@ -429,10 +476,12 @@ def local_secret(name):
 def record_real_secrets(hits):
     """Count (expression, supplied name) pairs whose value actually survives.
 
-    Called where a resolved secret's value is really used — an `env:` entry
-    that was not blanked, a run: body about to execute — so a secret resolved
-    into a value that is then discarded (a sibling ref in the same entry left
-    it unresolvable) is never reported as real (#708 review). First-use order.
+    Called where a resolved secret's value is really used — a run: body about
+    to execute, an `env:` entry that survived into the child env of a step
+    past every skip guard — so a secret resolved into a value that is then
+    discarded (a sibling ref in the same entry left it unresolvable, a later
+    env layer overrode the key, the step was skipped) is never reported as
+    real (#708 review, dart_curl#76 review). First-use order.
     """
     for _e, supplied in hits:
         if supplied not in SECRETS_REAL:
@@ -581,6 +630,23 @@ def _atom(tok, ctx, unresolved):
     return resolve_ref(t, ctx, unresolved)
 
 
+# A condition naming one of these controls its own status; every other
+# condition carries GitHub's implicit `success()`.
+STATUS_FN_RE = re.compile(r"\b(always|success|failure|cancelled)\s*\(")
+
+
+def condition_text(value):
+    """A workflow `if:` value as expression text.
+
+    YAML reads `if: true` / `if: false` as Booleans. Handed to
+    eval_condition raw, True crashes on `.strip()` and False is falsy, so the
+    condition is skipped entirely and the step runs — the opposite verdict.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def eval_condition(text, ctx, unresolved):
     """True / False / None (not modelled — the caller then skips the step)."""
     t = text.strip()
@@ -588,7 +654,7 @@ def eval_condition(text, ctx, unresolved):
         t = t[3:-2].strip()
     if t in ("always()", "!cancelled()", "true"):
         return True
-    if t in ("false",):
+    if t in ("false", "cancelled()"):
         return False
     if t == "success()":
         return ctx.get("job_ok", True)
@@ -635,6 +701,32 @@ def has_expr(text):
     return isinstance(text, str) and EXPR_RE.search(text) is not None
 
 
+def soft_setting(value, ctx):
+    """A `continue-on-error:` setting as GitHub reads it: a Boolean.
+
+    The setting may be an expression (`${{ false }}`), and a nonempty string
+    is truthy in Python — that would silently soften a real failure. An
+    expression this run cannot resolve does NOT soften: an unknown setting
+    must never turn a red step advisory.
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    text = str(value).strip()
+    if has_expr(text):
+        m = re.match(r"^\$\{\{\s*(.*?)\s*\}\}$", text)
+        inner = (m.group(1) if m else text).strip()
+        if inner in ("true", "false"):
+            return inner == "true"
+        probe = []
+        resolved = expand(text, ctx, probe)
+        if probe or resolved == text:
+            return False
+        text = resolved.strip()
+    return text.lower() == "true"
+
+
 # --------------------------------------------------------- local apt equivalents
 
 # A `sudo apt-get install` step cannot run on macOS. It is only honest to skip it
@@ -651,6 +743,821 @@ APT_EQUIVALENTS = {
     "sqlite3": ("sqlite3", "sqlite3"),
     "zlib1g-dev": ("zlib development library", None),
 }
+
+
+# ------------------------------------------------------- host environment facts
+
+# The gate runs on the operator's own machine, beside up to three other agents
+# (forklift#176), and three facts about THAT machine redden an otherwise green
+# suite. None of them is a repository defect, so each is decided BEFORE the
+# suite runs — and a fingerprint that still surfaces is reported under its class
+# instead of being read as a code failure (arrrrny/forklift#941):
+#
+#   1. package:sqlite3's FFI loader opens `libsqlite3.so`, the DEV symlink. A
+#      host carrying only the runtime package (`libsqlite3.so.0`) fails every
+#      store-backed test with "Failed to load dynamic library 'libsqlite3.so'".
+#   2. The ambient TMPDIR is shared: two concurrent gates delete each other's
+#      `dart_test.kernel.*` cache mid-suite, and the suite reports 12 failures.
+#   3. A full filesystem surfaces as `No space left on device` inside dozens of
+#      tests instead of as the disk problem it is. And when it IS full, the
+#      verdict names the stale `dart_test.kernel.*` parents that filled it
+#      (arrrrny/forklift#990): on the Linux worker a 13 GB cache two days old
+#      took `/` to 100% mid-publish and the verdict named only the watermark,
+#      so the operator had to go hunting with `du` while the release was down.
+
+# Headroom a run needs on the filesystems it writes to. Under it the gate
+# refuses to start rather than turning a full disk into 42 "test failures".
+DEFAULT_MIN_FREE_MB = 256
+
+# How old a `dart_test.kernel.*` parent must be before the disk-full verdict
+# names it as the culprit (arrrrny/forklift#990 ask 2). The gate is the
+# sweeper's own — `sweep-dart-test-cache.sh` MAX_AGE_HOURS — so the report
+# names exactly what that job would reclaim, never a cache belonging to a gate
+# that is running right now. The report only NAMES: nothing here deletes, so
+# the age can afford to be the conservative one.
+DEFAULT_STALE_CACHE_HOURS = 24
+KERNEL_CACHE_GLOB = "dart_test.kernel.*"
+
+# How long a step may produce NO output before it is dead rather than slow
+# (forklift#1845). Fifteen minutes is generous by design: `dart analyze`, a
+# `pub get` resolving a big graph and a `cargo build` are all quiet for minutes
+# on a loaded host, while the deadlock this bounds sat silent for 48. The
+# window is output growth, never total duration — a step that keeps printing
+# gets as long as it needs.
+DEFAULT_STEP_IDLE_MINUTES = 15
+
+# How long a killed step's tree gets between the TERM and the KILL pass, and how
+# long the run waits for the tree to actually vanish before it reports. A
+# deadlocked process ignores TERM by definition, so the KILL pass is the real
+# one; the wait is what makes the verdict honest about what was left behind.
+STEP_KILL_GRACE = 5.0
+STEP_KILL_WAIT = 10.0
+
+# Where a per-run TMPDIR may live, after the operator's own override and the
+# ambient temp dir: a host whose /tmp is a small tmpfs can still run the gate.
+TMPDIR_FALLBACKS = ("/tmp", "/var/tmp")
+
+SQLITE_FFI_NAME = "libsqlite3.so"
+
+# The fleet-scoping variables a sourced pool `.env` carries (#1837). A merge
+# brief's §0 sources `.env` for POOL_URL / the pool bearer and then runs the
+# gate in the same shell; `configuredIssueRepos()` is env-first, so
+# DISPATCH_ISSUE_REPOS narrowed the fleet set under every step and the
+# Departure tests went red on an unchanged tree. A gate decides a repo verdict
+# from the repo, never from the operator's routing env: these are removed from
+# the base environment before any step or expression context reads it. A
+# workflow that declares one in its own `env:` still gets it, because the
+# declared layers are applied on top afterwards.
+#
+# The criterion for membership is not this incident, it is the class: a
+# variable belongs in the tuple when the pool checkout's `.env` sets it AND
+# repo code reads it through `Platform.environment` at a seam a test can reach
+# without an injected `env:`, so the operator's value can decide a repo-level
+# verdict. `POOL_URL`, `WORKER_MACHINE` and `DISPATCH_ISSUE_LABELS` are the next
+# candidates (`grep -rn '?? Platform.environment' lib` lists ~30 seams); they
+# are absent here only because every suite injects `env:` at those seams today.
+FLEET_SCOPING_ENV = ("DISPATCH_ISSUE_REPOS", "FLEET_REPOS_FILE")
+
+# A `df` that answers nothing is retried before it is read as "no filesystem"
+# (arrrrny/forklift#1822). The preflight runs at the START of a gate that this
+# shared host drives with up to four agents at once, so a forked `df` answering
+# EAGAIN once — or exiting with nothing printed — is a transient, not a machine
+# without filesystems. One missed reading used to shrink `measured` silently and
+# degrade the whole preflight (`--plan` printed no host fact at all, a real run
+# died formatting a None free reading), so the probe retries.
+#
+# The retry spends ONE budget — the 30s window a single probe used to get — and
+# hands each attempt whatever is left of it (#1822 review). Dividing that window
+# per attempt would shrink the reading a slow-but-answering `df` needs, turning
+# the loaded-host shape this retry exists for into a missing one, so only a FAST
+# failure is what the next attempt is for; a probe that spends the whole window
+# is the machine being busy and is not re-asked.
+DISK_PROBE_ATTEMPTS = 3
+DISK_PROBE_TOTAL = 30
+DISK_PROBE_PAUSE = 0.2
+
+# The failure fingerprints, asked in this order. Each names a fact about the
+# machine the gate ran on, so each is reported under its own class.
+#
+# The FFI prefix is deliberately the BARE name: package:sqlite3's loader opens
+# `libsqlite3.so` with no directory, so a path-qualified form (`/usr/lib/…`) is
+# a different failure this class does not own — and a class that matched the
+# path form would claim a message the loader never emits.
+SQLITE_FFI_RE = re.compile(r"Failed to load dynamic library\s+'?"
+                           + re.escape(SQLITE_FFI_NAME))
+# Anchored to the collision signature, not to "any kernel path": the runner
+# failing to OPEN a cache it expected to own is the shared-TMPDIR fact, while a
+# path merely printed in a failure (the cache-sweep suite's own fixture names)
+# is not. An unanchored match downgraded a real red in exactly the file that
+# owns this vocabulary.
+KERNEL_CACHE_RE = re.compile(
+    r"(?:Cannot open file|Failed to load|PathNotFoundException)[^\n]*"
+    r"dart_test\.kernel\.[A-Za-z0-9]{6,}")
+DISK_FULL_RE = re.compile(r"No space left on device|errno\s*=\s*28\b")
+
+# The classes a preflight cannot prevent yet that are never a repo defect: the
+# suite died because of how the host is provisioned, not because of what the
+# commit contains. `disk-full` is deliberately NOT here — a suite CAN eat a
+# disk, so that red stays a red and only gets named.
+LOCAL_ONLY_HOST_CLASSES = ("sqlite3-ffi", "shared-kernel-cache")
+
+
+def host_fingerprint(output):
+    """`(class, sentence)` for the host fact a failure output carries, or None."""
+    text = output or ""
+    if SQLITE_FFI_RE.search(text):
+        return ("sqlite3-ffi",
+                "the host has no libsqlite3.so for package:sqlite3's FFI loader "
+                "(install the sqlite3 runtime package, or let the preflight "
+                "symlink it)")
+    if KERNEL_CACHE_RE.search(text):
+        return ("shared-kernel-cache",
+                "a concurrent run deleted this gate's dart_test.kernel.* cache — "
+                "the ambient TMPDIR was shared")
+    if DISK_FULL_RE.search(text):
+        return ("disk-full",
+                "the filesystem filled up while the step ran")
+    return None
+
+
+def disk_free_kib(path, attempts=DISK_PROBE_ATTEMPTS, total=DISK_PROBE_TOTAL,
+                  runner=None):
+    """`(free KiB, mount point)` on the filesystem holding `path`, or None.
+
+    A reading that fails is retried inside ONE budget (`total`, the window a
+    single probe used to get), and each attempt is handed whatever is left of it
+    — never a shrunken slice: a `df` that is slow rather than broken still
+    answers on the attempt that has the time, and the retry is for the FAST
+    failure (a forked `df` answering EAGAIN once, an empty answer). A probe that
+    spends the whole window is the machine being busy, so it is not re-asked —
+    and that is `TimeoutExpired`, the fact the attempt returned, never how long
+    the child took to die (forklift#1842: a `df` starved of CPU closed the
+    window before it could log that it was ever asked, so the rule silently did
+    not hold). Treating a missing reading as "this path has no filesystem" used
+    to degrade the whole preflight silently (arrrrny/forklift#1822). None still
+    means unreadable — never "full", and never "empty".
+
+    `runner` is the `subprocess.run` seam the contract tests drive: the same call
+    shape, so a test decides the answer and the timing instead of racing the
+    host's scheduler for both.
+    """
+    deadline = time.monotonic() + total
+    for attempt in range(attempts):
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            break
+        try:
+            reading = df_reading(path, budget, runner=runner)
+        except subprocess.TimeoutExpired:
+            break
+        if reading is not None:
+            return reading
+        if attempt + 1 < attempts:
+            time.sleep(DISK_PROBE_PAUSE * (attempt + 1))
+    return None
+
+
+def df_reading(path, timeout=DISK_PROBE_TOTAL, runner=None):
+    """One `df -Pk` reading of `path`, or None when it cannot be read.
+
+    `timeout` is the budget the caller has left, so a `df` that hangs spends that
+    window instead of a fixed slice of it (#1822 review). A window SPENT is not
+    an ordinary failure — it is this host being busy — so `TimeoutExpired` is
+    re-raised for the caller to decide (#1842), while every other failure is an
+    unreadable fact. `df -P` is POSIX and never wraps a long device name onto a
+    second line, so the LAST row is the filesystem asked for: blocks, used,
+    available, capacity, mountpoint. That is six columns — and `df` does NOT
+    escape a space in a mount path, so the mount point is everything from the
+    sixth on, never its last token: `one_per_filesystem` keys on this string,
+    and two distinct `/Volumes/*…* Disk` mounts collapsing into `Disk` would
+    drop a whole filesystem from the verdict (#1873 review).
+    """
+    runner = runner or subprocess.run
+    try:
+        out = runner(["df", "-Pk", str(path)], capture_output=True,
+                     text=True, timeout=timeout).stdout
+    except subprocess.TimeoutExpired:
+        raise
+    except Exception:
+        return None
+    rows = [ln for ln in out.split("\n") if ln.strip()]
+    if len(rows) < 2:
+        return None
+    fields = rows[-1].split()
+    if len(fields) < 4:
+        return None
+    try:
+        mount = " ".join(fields[5:]) if len(fields) >= 6 else fields[-1]
+        return int(fields[3]), mount
+    except ValueError:
+        return None
+
+
+def tree_kib(path):
+    """KiB a directory tree occupies, or None when it cannot be measured.
+
+    `du -sk` is the same measurement the sweeper's log line uses, and it is
+    only paid on the ABORT path (a handful of cache dirs, never the disk). A
+    timeout is an unknown, not a zero: a 13 GB cache on a loaded host can
+    outlast 60s, and reporting it as 0 would rank it last instead of first.
+    """
+    try:
+        # No `--` separator: BSD `du` (macOS) does not accept one, and every
+        # path here comes from an absolute glob, so it cannot read as an option.
+        out = subprocess.run(["du", "-sk", str(path)],
+                             capture_output=True, text=True,
+                             timeout=60).stdout
+    except Exception:
+        return None
+    fields = out.split()
+    if not fields:
+        return None
+    try:
+        return int(fields[0])
+    except ValueError:
+        return None
+
+
+def stale_kernel_caches(max_age_hours=DEFAULT_STALE_CACHE_HOURS, limit=3):
+    """`[(path, KiB, age_hours)]` for the biggest STALE kernel caches, biggest first.
+
+    arrrrny/forklift#990 ask 2: the 13 GB that filled `/` on the Linux worker
+    was a `dart_test.kernel.*` two days old, and the #941 verdict said only
+    "disk full: / has 7M free, the gate needs 256M" — the operator still had
+    to hunt the culprit by hand while a publish was down.
+
+    Bounded twice over, because this runs on the abort path of a host that is
+    already out of disk: the glob is anchored at the temp candidates (a
+    handful of dirs, never a filesystem walk — the #395 rule) and `du` only
+    descends the matched cache dirs. The age gate reads the cache dir's OWN
+    mtime, exactly what the sweeper's kernel-cache pass reads, so "stale"
+    means one thing fleet-wide.
+    """
+    cutoff = time.time() - max_age_hours * 3600
+    found = []
+    # Measure at most 4x the report size, biggest-uncertainties first: the
+    # abort path runs on a host that is already out of disk, so the `du` that
+    # feeds a `limit`-line report must not be paid once per stale cache
+    # (#991 review — the 13 GB entry is exactly the one a `du` is slow on).
+    max_probe = limit * 4
+    for base in tmpdir_candidates():
+        for path in sorted(glob.glob(os.path.join(base, KERNEL_CACHE_GLOB))):
+            if len(found) >= max_probe:
+                break
+            try:
+                stat = os.stat(path)
+            except OSError:
+                continue
+            if not os.path.isdir(path) or stat.st_mtime > cutoff:
+                continue
+            kib = tree_kib(path)
+            # A timeout/unknown is kept, not dropped: "too large to measure in
+            # 60s" is itself the strongest signal an entry can carry, and the
+            # sort below ranks it FIRST so the biggest culprit is never the
+            # one that vanishes (#991 review).
+            found.append((path, kib, (time.time() - stat.st_mtime) / 3600))
+        if len(found) >= max_probe:
+            break
+    found.sort(key=lambda item: (item[1] is None, -(item[1] or 0)))
+    return found[:limit]
+
+
+def watermark_kib():
+    """`LOCAL_CI_MIN_FREE_MB` in KiB. A typo is a named error, never a default.
+
+    The fleet's convention: an invalid value is reported, not silently replaced
+    — a watermark that quietly fell back would let a full disk through as a red.
+    """
+    raw = (os.environ.get("LOCAL_CI_MIN_FREE_MB") or "").strip()
+    if not raw:
+        return DEFAULT_MIN_FREE_MB * 1024
+    try:
+        mb = int(raw)
+    except ValueError:
+        raise ValueError(f"LOCAL_CI_MIN_FREE_MB={raw!r} is not a whole number "
+                         "of megabytes")
+    if mb < 0:
+        raise ValueError(f"LOCAL_CI_MIN_FREE_MB={mb} is negative")
+    return mb * 1024
+
+
+def tmpdir_candidates():
+    """Temp dirs to choose a per-run TMPDIR from, best claim first."""
+    out = []
+    for name in ("LOCAL_CI_TMPDIR", "TMPDIR", "TEMP", "TMP"):
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            out.append(value)
+    out.extend(TMPDIR_FALLBACKS)
+    out.append(str(Path.home() / ".cache"))
+    seen, paths = set(), []
+    for path in out:
+        absolute = os.path.abspath(path)
+        if absolute not in seen and os.path.isdir(absolute):
+            seen.add(absolute)
+            paths.append(absolute)
+    return paths
+
+
+def one_per_filesystem(measured):
+    """`(path, free, mount)` entries with ONE per filesystem, first claim winning.
+
+    `/tmp` and `/var/tmp` are two directories on ONE filesystem on a
+    single-volume host — macOS puts both on `/System/Volumes/Data`, Linux on `/`
+    — so their two readings are one fact measured twice, and two `df -Pk` probes
+    of one fact never agree to the byte while anything else on the host is
+    writing. Ranking them against each other made the choice a coin flip that
+    landed either way on an unchanged tree, reddening the nested/standalone
+    invariant this same file asserts (arrrrny/forklift#1873).
+
+    So the decision is made per MOUNT: the FIRST candidate on a mount speaks for
+    it, so candidate order is what settles a tie — never which probe happened to
+    read one megabyte more — and an explicit `LOCAL_CI_TMPDIR` still wins over
+    the `/tmp`/`/var/tmp` fallbacks even when they share a volume. Only
+    genuinely different filesystems compete on headroom, where the free-space
+    difference is a real host fact instead of probe noise.
+    """
+    seen, kept = set(), []
+    for item in measured:
+        if item[2] in seen:
+            continue
+        seen.add(item[2])
+        kept.append(item)
+    return kept
+
+
+def step_idle_seconds():
+    """`LOCAL_CI_STEP_IDLE_MINUTES` in seconds; 0 disables the watchdog.
+
+    Minutes like every other fleet budget, but a DECIMAL is accepted because
+    that is the only way a test can drive the window in seconds without adding a
+    second, test-only knob (forklift#1845). A value that is not a number, or is
+    negative, is a named error — the same convention as the disk watermark: a
+    budget that quietly fell back would let a hung gate burn the whole gate
+    budget again, which is the defect this window exists for.
+    """
+    raw = (os.environ.get("LOCAL_CI_STEP_IDLE_MINUTES") or "").strip()
+    if not raw:
+        return DEFAULT_STEP_IDLE_MINUTES * 60.0
+    try:
+        minutes = float(raw)
+    except ValueError:
+        raise ValueError(f"LOCAL_CI_STEP_IDLE_MINUTES={raw!r} is not a number "
+                         "of minutes (a decimal is allowed; 0 disables)")
+    if minutes != minutes or minutes in (float("inf"), float("-inf")):
+        raise ValueError(f"LOCAL_CI_STEP_IDLE_MINUTES={raw!r} is not a finite "
+                         "number of minutes")
+    if minutes < 0:
+        raise ValueError(f"LOCAL_CI_STEP_IDLE_MINUTES={minutes:g} is negative")
+    return minutes * 60.0
+
+
+def sqlite3_search_dirs():
+    """Where a sqlite3 runtime object may live, the operator's claim first.
+
+    `LOCAL_CI_SQLITE_LIB_DIRS` is the documented override (a Nix store, a
+    relocated sysroot); `LD_LIBRARY_PATH` is what the loader would already use.
+    The multiarch directories are globbed rather than hardcoded: Debian and
+    Ubuntu name them after the machine (`x86_64-linux-gnu`, `aarch64-linux-gnu`)
+    and that list grows with every architecture.
+    """
+    dirs = []
+
+    def add(path):
+        if path and os.path.isdir(path) and path not in dirs:
+            dirs.append(path)
+
+    for name in ("LOCAL_CI_SQLITE_LIB_DIRS", "LD_LIBRARY_PATH"):
+        for path in (os.environ.get(name) or "").split(os.pathsep):
+            add(path.strip())
+    for pattern in ("/usr/lib/*-linux-gnu*", "/lib/*-linux-gnu*",
+                    "/usr/lib64", "/usr/lib", "/lib64", "/lib", "/usr/local/lib"):
+        for path in sorted(glob.glob(pattern)):
+            add(path)
+    return dirs
+
+
+def sqlite3_candidates(dirs):
+    """`libsqlite3.so*` files in `dirs` — the un-suffixed one first, if any."""
+    exact, versioned = [], []
+    for directory in dirs:
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(directory, name)
+            if name == SQLITE_FFI_NAME:
+                exact.append(path)
+            elif name.startswith(SQLITE_FFI_NAME + "."):
+                versioned.append(path)
+    return exact + versioned
+
+
+def sqlite3_ffi_plan(search_dirs):
+    """`("ok"|"remedy"|"gap"|"n-a", payload)` for package:sqlite3's FFI loader.
+
+    The loader opens `libsqlite3.so` — the DEV symlink — so a host with the
+    runtime package only has a versioned object no loader will find. When one IS
+    there, a private symlink dir repairs it for every child step; when nothing
+    is, there is nothing to point at and the gap is reported instead. The probe
+    is the loader's own: `ctypes.CDLL` resolves exactly what Dart's
+    `DynamicLibrary.open` would, so this is never a guess about a path.
+    """
+    try:
+        ctypes.CDLL(SQLITE_FFI_NAME)
+        return "ok", None
+    except OSError:
+        pass
+    except Exception:
+        return "n-a", None
+    found = sqlite3_candidates(search_dirs)
+    if found:
+        return "remedy", found[0]
+    if sys.platform.startswith("linux"):
+        return "gap", None
+    return "n-a", None   # macOS/Windows open a .dylib/.dll, not a .so
+
+
+class HostPreflight:
+    """What this host can do for the run — decided before any step runs (#941).
+
+    The host decisions, one place: the per-run TMPDIR (never the caller's), the
+    sqlite3 FFI remedy, the disk verdict, and the scrub of the pool checkout's
+    fleet-scoping env (#1837). The rules themselves are the pure functions
+    above; this class carries their outcome into the banner, the child
+    environment and the failure classification, so a red can be named instead
+    of guessed at.
+    """
+
+    def __init__(self, create=True):
+        """`create=False` is the `--plan` mode: measure, never ABORT on the host.
+
+        A dry run must not gain the exit-3 failure mode on a full disk, so the
+        preflight reports what a real run WOULD attempt instead: the sqlite3
+        state keeps the `remedy` it would try, and no fact is decided from a
+        creation that could fail (`create` gates that, and nothing else — the
+        per-run TMPDIR below is minted in both modes and reclaimed by the same
+        atexit/signal path).
+        """
+        # The pool checkout's fleet-scoping env (#1837), scrubbed HERE once,
+        # before any step or expression context is built, so every path sees
+        # the environment a clean CI checkout has. `configuredIssueRepos()` is
+        # env-first and a brief sources `.env` in the gate's own shell, so the
+        # operator's routing value used to decide repo-level test verdicts.
+        # Recorded first for the banner; a workflow's own `env:` layer is
+        # applied later and still wins.
+        #
+        # INVARIANT: this is the only `HostPreflight` a process constructs, and
+        # `main()` builds it before any step env is snapshotted. Nothing enforces
+        # that here — a second construction would find the names already gone,
+        # record `fleet_env = []`, and silently lose the correction — so the
+        # pop below is paired with an idempotent filter where the child env is
+        # actually built (`ctx_for`). Keep the two in step.
+        self.fleet_env = [name for name in FLEET_SCOPING_ENV
+                          if name in os.environ]
+        for name in self.fleet_env:
+            os.environ.pop(name, None)
+        self.watermark = watermark_kib()
+        (self.tmp_base, self.tmp_free, self.tmp_mount, self.verdict,
+         self.measured) = self._plan_disk()
+        # "Nothing answered" is a HOST FACT, never a silent default (#1822): a
+        # `df` that measured nothing used to leave the plan with no host line at
+        # all and a real run formatting `None // 1024`, so the banner has to say
+        # which it was. A tight filesystem is NOT unmeasured — the verdict names
+        # that one (`verdict is None` keeps it out), and the fact under test is
+        # the BASE this run can promise: a host where only the checkout root
+        # answered has none either, which is the same news (#1848).
+        self.tmp_unmeasured = not self.tmp_base and self.verdict is None
+        # The disk-full verdict names the watermark and the filesystem; on its
+        # own that still left the operator hunting the 13 GB culprit by hand
+        # (#990 ask 2). Measured only when the run is ALREADY aborting, so a
+        # normal run never pays for a `du`.
+        self.culprits = stale_kernel_caches() if self.verdict else []
+        # A per-run dir INSIDE the chosen base, so the run owns one tree and one
+        # cleanup: the base is shared (and may be the ambient TMPDIR itself, which
+        # the run must never remove), while `tmpdir` dies with the run.
+        #
+        # The temp dir is decided BEFORE the sqlite plan (#1822): a real run has
+        # to know where it may write before it can promise a symlink into it.
+        self.tmpdir = None
+        if self.tmp_base and not self.verdict:
+            self.tmpdir = tempfile.mkdtemp(prefix="local_ci_", dir=self.tmp_base)
+        if not self.tmpdir and not self.verdict and create:
+            # No filesystem could be measured (no `df`, no readable mount). The
+            # old behaviour — the ambient temp dir — is the only one left, and it
+            # is not worth a verdict of its own; the banner names it as the
+            # unmeasured fallback it is.
+            self.tmpdir = tempfile.mkdtemp(prefix="local_ci_")
+        self.sqlite_state, self.sqlite_payload = sqlite3_ffi_plan(
+            sqlite3_search_dirs())
+        self.remedy_dir = None
+        if self.sqlite_state == "remedy" and self.tmpdir:
+            self.remedy_dir = self._make_remedy()
+        if self.sqlite_state == "remedy" and self.remedy_dir is None and create:
+            # A real run never claims a remedy it could not deliver (#1822):
+            # with no per-run temp dir, or a symlink that could not be made on a
+            # full /tmp, the steps get NOTHING — so the fact falls to the honest
+            # gap. The payload is KEPT so the line can name what it found. A plan
+            # (`create=False`) keeps the remedy state: it reports the repair a
+            # real run WOULD attempt, and only a run may turn an undelivered one
+            # into the gap.
+            self.sqlite_state = "gap"
+
+    # ------------------------------------------------------------------ disk
+
+    def _plan_disk(self):
+        """`(tmp_base, free, mount, verdict, measured)` — the tightest filesystem.
+
+        EVERY filesystem this run writes to is measured: the temp candidates and
+        the checkout root. `.dart_tool` and every build artifact land in the
+        checkout, so a full checkout root is a full run even when /tmp has room —
+        the tighter filesystem names the verdict (FR-007). Measuring the root only
+        when every temp candidate was already short is the bug #941 review caught:
+        on a normal host the first candidate returns and the root is never read.
+
+        A filesystem too small to be measured (no `df`, no readable mount) is not
+        an opinion; an unreadable root is likewise skipped, never treated as full.
+        `measured` says whether ANY path answered at all: it is the fact
+        `unmeasured_note()` speaks about, and returning it keeps "nothing
+        answered" apart from "nothing had room" — the same all-None tuple for two
+        different host facts is what let the note make a claim about paths that
+        did answer (#1822 review).
+        """
+        watermark = self.watermark
+        # Every TEMP path this decision asked about, so "no temp filesystem
+        # answered" can name what was probed instead of degrading silently
+        # (#1822). The checkout root is deliberately not in this list: it is
+        # not a temp candidate, and naming it beside "no temp filesystem
+        # answered" claimed a failure for the one reading that DID come back.
+        asked = list(tmpdir_candidates())
+        self.probe_paths = asked or [str(ROOT)]
+        measured = []
+        for path in asked:
+            m = disk_free_kib(path)
+            if m is not None:
+                measured.append((path, m[0], m[1]))
+        root = disk_free_kib(str(ROOT))
+        if root is not None:
+            measured.append(("", root[0], root[1]))
+        if not measured:
+            return None, None, None, None, False
+        # ONE entry per FILESYSTEM, first claim winning (arrrrny/forklift#1873):
+        # /tmp and /var/tmp share a mount on this fleet's hosts, so ranking their
+        # two readings of one fact against each other broke ties by probe noise.
+        measured = one_per_filesystem(measured)
+
+        # The tightest filesystem names the verdict, whatever its role.
+        tightest = min(measured, key=lambda item: item[1])
+        if tightest[1] < watermark:
+            _, free, mount = tightest
+            where = "the checkout root" if not tightest[0] else tightest[0]
+            verdict = (f"disk full: {mount} has {free // 1024}M free, the gate "
+                       f"needs {watermark // 1024}M ({where}) — free space, or "
+                       "point LOCAL_CI_TMPDIR at a filesystem with headroom")
+            return None, None, None, verdict, True
+        # The temp base is the roomiest FILESYSTEM's first candidate with room:
+        # a tight one still names the verdict, but the run writes to the base
+        # with the most headroom — measured once per mount, so no candidate can
+        # out-vote its own volume with a later reading (#1873). The checkout
+        # root is measured for the VERDICT only (a full root is a full run,
+        # FR-007) — it is never a temp home, and its reading carries the ""
+        # sentinel the banner reads as "no base at all", so letting it win the
+        # choice silenced the whole host line and fell back to the ambient temp
+        # dir unannounced: on a loaded host the temp candidates' `df` probes are
+        # the ones that starve, so root-only was a real shape (#1822's third
+        # state, seen as a red gate on #1848).
+        with_room = [item for item in measured
+                     if item[0] and item[1] >= watermark]
+        if not with_room:
+            # Some filesystem answered, but no TEMP one did: there is no base
+            # this run can promise, and `tmp_unmeasured` says so out loud.
+            return None, None, None, None, True
+        chosen = max(with_room, key=lambda item: item[1])
+        return chosen[0], chosen[1], chosen[2], None, True
+
+    # --------------------------------------------------------------- sqlite3
+
+    def _make_remedy(self):
+        """A private dir holding `libsqlite3.so` -> the versioned runtime object."""
+        directory = os.path.join(self.tmpdir, "sqlite-ffi")
+        try:
+            os.makedirs(directory, exist_ok=True)
+            os.symlink(self.sqlite_payload,
+                       os.path.join(directory, SQLITE_FFI_NAME))
+        except OSError:
+            return None
+        return directory
+
+    # ------------------------------------------------------------------ edges
+
+    @property
+    def blocked(self):
+        return self.verdict
+
+    def unmeasured_note(self):
+        """What "no filesystem could be measured" asked and got, in one clause."""
+        return ("no temp filesystem answered `df -Pk` ("
+                + ", ".join(self.probe_paths) + ")")
+
+    def gap_sentence(self):
+        """The sqlite3 gap fact, naming what it found when it found something.
+
+        A gap has two shapes and they are not the same news: nothing to point at
+        (a provisioning step), or an object that IS there but could not be
+        symlinked (the remedy could not be delivered). #1822 caught the second
+        shape being reported as the first, and the repair being claimed beside a
+        `remedy_dir` of None.
+        """
+        if self.sqlite_payload:
+            return (f"{SQLITE_FFI_NAME} does not resolve and the symlink remedy "
+                    f"was NOT applied: {self.sqlite_payload} exists but no "
+                    "per-run temp dir could hold it")
+        return (f"{SQLITE_FFI_NAME} does not resolve and no "
+                f"{SQLITE_FFI_NAME}.* exists — install the sqlite3 runtime "
+                "package")
+
+    def culprit_lines(self):
+        """The stale kernel-cache parents behind a disk-full verdict (#990)."""
+        lines = []
+        for path, kib, hours in self.culprits:
+            size = "size unknown" if kib is None else f"{kib // 1024}M"
+            lines.append(f"  {YELLOW}culprit  : {path} {size}, last "
+                         f"written {hours:.0f}h ago — a stale "
+                         "dart_test.kernel.* parent "
+                         f"(sweep-dart-test-cache.sh reclaims it){RESET}")
+        return lines
+
+    def plan_lines(self):
+        """The host facts a real run WOULD apply, with no directory created.
+
+        `--plan` is a dry run (forklift#941 review): it measures the host and
+        says what a real run would do, but a full disk is not a plan failure —
+        a plan that reports the plan is more useful than one that exits 3 on a
+        machine that happens to be tight right now.
+        """
+        if self.verdict:
+            lines = [f"  {YELLOW}disk     : {self.verdict} "
+                     f"(a real run would abort){RESET}"] + self.culprit_lines()
+            # A blocked report is what an operator pastes when asking why the
+            # gate stopped, so it stays self-describing: the scrub is named
+            # here too, not only on the path that goes on to run steps.
+            fleet = self.fleet_env_note(planned=True)
+            if fleet:
+                lines.append(fleet)
+            return lines
+        lines = []
+        if self.tmp_base:
+            lines.append(f"  tmpdir   : {self.tmp_base} would hold a private "
+                         f"per-run TMPDIR ({self.tmp_free // 1024}M free) — "
+                         "created for a real run, not for a plan")
+        elif self.tmp_unmeasured:
+            # The consequence is the point: the run still gets a temp dir, it
+            # just cannot promise one, so the line names what a real run gives
+            # up instead of saying nothing at all (#1822, #1848).
+            lines.append(f"  {YELLOW}tmpdir   : UNMEASURED — "
+                         f"{self.unmeasured_note()}, so a real run would fall "
+                         "back to the ambient temp dir with its free space "
+                         f"unknown, instead of a private per-run TMPDIR{RESET}")
+        if self.sqlite_state == "remedy":
+            lines.append(f"  sqlite3  : {SQLITE_FFI_NAME} does not resolve; a "
+                         f"real run would symlink {self.sqlite_payload}")
+        elif self.sqlite_state == "ok":
+            lines.append(f"  sqlite3  : {SQLITE_FFI_NAME} resolves for the FFI "
+                         "loader")
+        elif self.sqlite_state == "gap":
+            lines.append(f"  {YELLOW}sqlite3  : GAP — {self.gap_sentence()}"
+                         f"{RESET}")
+        fleet = self.fleet_env_note(planned=True)
+        if fleet:
+            lines.append(fleet)
+        return lines
+
+    def fleet_env_note(self, planned=False):
+        """The fleet-scoping scrub, named like the TMPDIR/sqlite3 host facts.
+
+        Names only WHICH host variables were dropped from the base
+        environment (#1837): a workflow's own `env:` layer is applied after
+        the scrub and still wins, so this is a fact about the host, not about
+        the workflow.
+        """
+        if not self.fleet_env:
+            return None
+        verb = "would not be inherited" if planned else "not inherited"
+        return (f"  fleetenv : {', '.join(self.fleet_env)} {verb} from the "
+                "host environment (a workflow's own env: still applies) — the "
+                "pool checkout's .env must not decide a repo verdict (#1837)")
+
+    def banner_lines(self):
+        """The host facts this run applied, one line each (printed at startup)."""
+        if self.verdict:
+            lines = [f"  {YELLOW}disk     : {self.verdict}{RESET}"] + \
+                self.culprit_lines()
+            # Named on the blocked path as well: §4P's guidance is keyed on
+            # seeing (or not seeing) this line in a gate's output, and a
+            # `disk full:` report is the one an operator pastes.
+            fleet = self.fleet_env_note()
+            if fleet:
+                lines.append(fleet)
+            return lines
+        lines = []
+        if self.tmpdir and (self.tmp_unmeasured or self.tmp_free is None):
+            # A real run with no measurable base: the ambient temp dir is the
+            # only one left, and its headroom was never checked. Naming it is
+            # the point — silence here is what let the same commit red on a
+            # different test each gate run (#1822).
+            lines.append(f"  {YELLOW}tmpdir   : {self.tmpdir} — UNMEASURED "
+                         f"fallback, {self.unmeasured_note()}; the free space "
+                         "this run needs could not be checked"
+                         f"{RESET}")
+        elif self.tmpdir:
+            ambient = os.path.abspath(os.environ.get("TMPDIR") or "")
+            note = ("" if self.tmp_base == ambient
+                    else f"; the ambient TMPDIR ({os.environ.get('TMPDIR') or 'unset'}) "
+                         "is not inherited")
+            lines.append(f"  tmpdir   : {self.tmpdir} "
+                         f"({self.tmp_free // 1024}M free) — private per-run "
+                         f"TMPDIR{note}")
+        if self.sqlite_state == "remedy":
+            lines.append(
+                f"  sqlite3  : {SQLITE_FFI_NAME} does not resolve; symlinked "
+                f"{self.sqlite_payload} into {self.remedy_dir} and prepended to "
+                "LD_LIBRARY_PATH for every step")
+        elif self.sqlite_state == "ok":
+            lines.append(f"  sqlite3  : {SQLITE_FFI_NAME} resolves for the FFI "
+                         "loader")
+        elif self.sqlite_state == "gap":
+            lines.append(
+                f"  {YELLOW}sqlite3  : GAP — {self.gap_sentence()}, so "
+                "store-backed suites will die in the FFI loader"
+                f"{RESET}")
+        fleet = self.fleet_env_note()
+        if fleet:
+            lines.append(fleet)
+        return lines
+
+    def child_env(self, env):
+        """`env` with this run's host decisions applied to every step.
+
+        TMPDIR is FORCED, not defaulted: the caller's value is exactly what #941
+        is about, and an operator's shell TMPDIR is a shared /tmp. TMP/TEMP are
+        moved with it only when they were the same directory, so a workflow that
+        deliberately pins them somewhere else is not overridden.
+        """
+        if self.tmpdir:
+            ambient = os.environ.get("TMPDIR") or ""
+            env["TMPDIR"] = self.tmpdir
+            for alias in ("TMP", "TEMP"):
+                if env.get(alias) and env.get(alias) == ambient:
+                    env[alias] = self.tmpdir
+        if self.remedy_dir:
+            existing = (env.get("LD_LIBRARY_PATH") or "").strip()
+            env["LD_LIBRARY_PATH"] = (
+                self.remedy_dir + os.pathsep + existing if existing
+                else self.remedy_dir)
+        return env
+
+
+# ------------------------------------------------- forbidden cache-clean steps
+
+# A cache-destroying step has NO honest local equivalent: `flutter clean`
+# wipes the flutter tool cache and an app repo's SPM-managed iOS dependencies,
+# `flutter/dart pub cache clean` wipes the whole pub cache — 20–30 minutes of
+# rebuild on the shared Intel Mac, and on app repos a nuked SPM plugin graph.
+# These are HARD FORBIDDEN on the fleet (AGENTS.md), so the step is SKIPPED
+# with the reason printed, never executed locally. CI keeps it: on a runner
+# the checkout is disposable and the next step re-resolves everything a
+# pure-Dart package needs (`pub get`).
+# Ported from arrrrrny/zuraffa_ui#71 (PR #74, commit fc559cc) into the
+# canonical copy — arrrrrny/forklift#1011 — so the fleet rollout cannot
+# silently revert the guard in the repo that first ran into the incident.
+FORBIDDEN_CLEAN_RE = re.compile(
+    r"^\s*(?:sudo\s+)?(?:(?:flutter|dart)\s+pub\s+cache\s+clean|flutter\s+clean)"
+    r"(?:\s+\S.*)?\s*$",
+    re.I,
+)
+
+
+def forbidden_clean_commands(body):
+    """The forbidden cache-clean commands a step body asks for, verbatim.
+
+    Only a command with the destructive HEAD counts: `flutter clean` as its
+    own step (or its own pipeline line) is the destructive act, trailing
+    flags included — `flutter clean --verbose` wipes the same caches; a word
+    like `clean` inside another command (`flutter test --plain-name clean`,
+    `git clean -fdx`) is not.
+    """
+    out = []
+    for argv in _shell_commands(body):
+        if not argv:
+            continue
+        i = 0
+        while i < len(argv) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[i]):
+            i += 1
+        candidate = " ".join(argv[i:])
+        if FORBIDDEN_CLEAN_RE.match(candidate):
+            out.append(candidate)
+    return out
 
 
 # ------------------------------------------------------- cargo cross targets
@@ -673,7 +1580,7 @@ TARGET_TRIPLE_RE = re.compile(r"^[A-Za-z0-9_]+-[A-Za-z0-9_.-]+$")
 CARGO_COMMANDS = ("cargo", "rustc")
 
 
-def _strip_comment(line):
+def _strip_shell_comment(line):
     """`line` without its trailing shell comment.
 
     A commented-out command asks for nothing: reading its `--target` would
@@ -708,7 +1615,7 @@ def _shell_commands(body):
     text = re.sub(r"\\\s*\n", " ", body)
     commands = []
     for line in text.split("\n"):
-        line = _strip_comment(line)
+        line = _strip_shell_comment(line)
         if not line.strip():
             continue
         try:
@@ -729,6 +1636,28 @@ def _shell_commands(body):
         if current:
             commands.append(current)
     return commands
+
+
+def _standalone_apt_install(body):
+    """True when every command in `body` is apt or a trivial wrapper.
+
+    Only then does probing the packages cover the block. `echo`/`export`/`set`
+    are the usual preamble around an install; anything else (a test, a build)
+    means the block does real work that a package probe would silently drop.
+    """
+    allowed = {"apt", "apt-get", "echo", "true", ":", "export", "set", "printf"}
+    commands = _shell_commands(body)
+    if not commands:
+        return False
+    for argv in commands:
+        argv = list(argv)
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        while argv and argv[0] in ("sudo", "env"):
+            argv.pop(0)
+        if argv and os.path.basename(argv[0]) not in allowed:
+            return False
+    return True
 
 
 def _leading_assignments(argv, env):
@@ -998,6 +1927,9 @@ class Outcome:
         self.targets = 0  # verified rust cross targets — counted apart from steps
         self.skipped, self.advisory, self.failed = [], [], []
         self.local_only = []
+        # Steps killed for going silent (forklift#1845): neither passed nor red,
+        # so they are counted apart and the run reports "no verdict" (exit 4).
+        self.hung = []
 
 
 class Runner:
@@ -1018,10 +1950,24 @@ class Runner:
         # are skipped. A step-level continue-on-error failure is recorded as
         # success in CI and does NOT count here.
         self.job_unsoftened = False
+        # …and WHY it is unsoftened: a hung step stops the job too, but nothing
+        # failed, so the skip reason must not claim a failure (#1848 review).
+        self.job_cut_short = False
         self.stopped = False
         self.current_ctx = None
+        # Seconds of silence after which a step is hung (#1845). `run()` sets it
+        # from LOCAL_CI_STEP_IDLE_MINUTES; the default here keeps a Runner built
+        # by a test harness from running the gate with the watchdog off.
+        self.step_idle = DEFAULT_STEP_IDLE_MINUTES * 60.0
         self.absent_prefixes = ci_absent_prefixes()
         self.pinned_toolchain = None
+        self.run_started = time.time()
+        self.job_deadline = None
+        self.job_timeout_min = None
+        self.job_stop_reason = None
+        # The host preflight of this run (forklift#941), attached by run() once
+        # the disk verdict is known. None on a --list run, which never steps.
+        self.host = None
 
     # ------------------------------------------------------------ job plumbing
 
@@ -1041,36 +1987,65 @@ class Runner:
             order = job_order(jobs)
             selected = [(k, jobs[k]) for k in order]
 
+        # GitHub's default prerequisite check (docs: "needs"): a job runs only
+        # when every job it needs SUCCEEDED. Ordering alone does not express
+        # that. An explicit status function in the job's `if:` (always(),
+        # failure(), cancelled()) overrides the default. A need this run did
+        # not execute (--job) is unknown, never assumed failed.
+        outcomes = {}
         for job_id, job in selected:
             if self.stopped:
                 break
-            self.run_job(job_id, job, wf_env)
+            needs = job.get("needs") if isinstance(job, dict) else None
+            if isinstance(needs, str):
+                needs = [needs]
+            needs = needs or []
+            recorded = {n: outcomes[n] for n in needs if n in outcomes}
+            needs_ok = all(o == "success" for o in recorded.values())
+            cond = str(job.get("if", "") or "") if isinstance(job, dict) else ""
+            if recorded and not needs_ok and not STATUS_FN_RE.search(cond):
+                self.skip_job(job_id, "needs " + ", ".join(
+                    f"{n}={recorded[n]}" for n in needs if n in recorded))
+                outcomes[job_id] = "skipped"
+                continue
+            outcomes[job_id] = self.run_job(job_id, job, wf_env, needs_ok)
 
-    def run_job(self, job_id, job, wf_env):
+    def run_job(self, job_id, job, wf_env, needs_ok=True):
         if not isinstance(job, dict):
             self.skip_job(job_id, "job is not a mapping")
-            return
+            return "skipped"
         if job.get("uses"):
             self.skip_job(job_id, f"reusable workflow call ({job['uses']})")
-            return
+            return "skipped"
         matrix = (job.get("strategy") or {}).get("matrix")
         combos = expand_matrix(matrix, self.base_ctx(None))
         if combos is None:
             self.skip_job(job_id, "strategy.matrix is dynamic — could not be expanded")
-            return
-        for combo in combos:
-            self.run_combo(job_id, job, wf_env, combo)
+            return "skipped"
+        results = [self.run_combo(job_id, job, wf_env, combo, needs_ok)
+                   for combo in combos]
+        if "failure" in results:
+            return "failure"
+        if "success" in results:
+            return "success"
+        return "skipped"
 
-    def run_combo(self, job_id, job, wf_env, combo):
+    def run_combo(self, job_id, job, wf_env, combo, needs_ok=True):
         label = job_id if not combo else f"{job_id} [matrix: " + ", ".join(
             f"{k}={v}" for k, v in combo.items()) + "]"
-        if job.get("if"):
+        # `if: false` is a condition, not an absent key; and at job scope
+        # success() is the needs check, so evaluate the condition against it
+        # rather than against whatever the previous job left in self.job_ok.
+        if "if" in job and job["if"] is not None:
+            cond = condition_text(job["if"])
             probe = []
-            verdict = eval_condition(job["if"], self.ctx_for(wf_env, {}, {}, combo), probe)
+            job_ctx = self.ctx_for(wf_env, {}, {}, combo)
+            job_ctx["job_ok"] = needs_ok
+            verdict = eval_condition(cond, job_ctx, probe)
             if verdict is not True:
-                self.skip_job(label, f"if: {job['if']}" +
+                self.skip_job(label, f"if: {cond}" +
                               ("" if verdict is None else " (false for this run)"))
-                return
+                return "skipped"
 
         runs_on = job.get("runs-on")
         probe = []
@@ -1080,6 +2055,10 @@ class Runner:
         if runs_on.startswith("windows"):
             self.skip_job(label, f"runs-on: {runs_on} — a Windows runner cannot be "
                                  "reproduced on this host")
+            return
+        if runs_on.startswith("macos-") and sys.platform != "darwin":
+            self.skip_job(label, f"runs-on: {runs_on} — INCONCLUSIVE-OFF-PLATFORM "
+                                 f"(host is {sys.platform})")
             return
 
         print(f"\n{BRIGHT}▶ job {label}{RESET}")
@@ -1094,21 +2073,42 @@ class Runner:
 
         job_env = job.get("env") or {}
         defaults = ((job.get("defaults") or {}).get("run") or {})
-        job_wd = defaults.get("working-directory") or ""
+        self.job_run_defaults = defaults
+        wf_defaults = ((self.doc.get("defaults") or {}).get("run") or {})
+        job_wd = (defaults.get("working-directory")
+                  or wf_defaults.get("working-directory") or "")
         steps = job.get("steps") or []
         if not isinstance(steps, list):
             self.skip_job(label, "steps is not a list")
             return
         self.job_ok = True
-        self.job_continue = bool(job.get("continue-on-error"))
+        self.job_continue = soft_setting(job.get("continue-on-error"),
+                                        self.ctx_for(wf_env, {}, {}, combo))
         self.job_unsoftened = False
+        self.job_cut_short = False
+        self.job_stop_reason = None
         self.pinned_toolchain = None
+        try:
+            self.job_timeout_min = (float(job["timeout-minutes"])
+                                    if job.get("timeout-minutes") is not None
+                                    else None)
+        except (TypeError, ValueError):
+            self.job_timeout_min = None
+        # GitHub cancels a job at timeout-minutes; a stalled child must not
+        # outlive that deadline locally either.
+        self.job_deadline = (time.monotonic() + self.job_timeout_min * 60
+                             if self.job_timeout_min else None)
         for n, step in enumerate(steps, 1):
             if self.stopped:
-                return
+                # A run stopped by a failure never finishes this job; its
+                # result is not a success for a dependent job.
+                return "failure"
             if not isinstance(step, dict):
                 continue
             self.run_step(job_id, step, n, len(steps), wf_env, job_env, job_wd, combo)
+        # A job-level continue-on-error makes GitHub record the job as
+        # success even when a step failed; a plain failed job does not.
+        return "success" if (self.job_ok or self.job_continue) else "failure"
 
     def ctx_for(self, wf_env, job_env, step_env, combo):
         final = {}
@@ -1129,7 +2129,7 @@ class Runner:
         # expression (`Bearer ${{ secrets.X }}`) becomes `Bearer ` in CI, which
         # is what stripping the expression yields here.
         unresolved = {}
-        secret_env = {}
+        secret_env_hits = {}
         for layer in (wf_env, job_env, step_env):
             for k, v in (layer or {}).items():
                 ctx = self.base_ctx(combo)
@@ -1141,24 +2141,43 @@ class Runner:
                 if probe:
                     unresolved[k] = probe[0]
                     final[k] = EXPR_RE.sub("", v) if isinstance(v, str) else ""
+                    # the winner is blanked — a secret it resolved can never
+                    # reach the child through this key
+                    secret_env_hits.pop(k, None)
                 else:
                     final[k] = value
                     unresolved.pop(k, None)
-                    if hits:
-                        # the entry holds real, locally supplied secret(s)
-                        # (#708). Claimed here and not in resolve_ref: a ref
-                        # resolved into an entry that is blanked via a sibling
-                        # ref never reaches the environment. Every expression
-                        # in the value is named, not just the first.
-                        record_real_secrets(hits)
-                        secret_env[k] = ", ".join(e for e, _ in hits)
+                    # the entry holds real, locally supplied secret(s) (#708).
+                    # Claimed here and not in resolve_ref: a ref resolved into
+                    # an entry that is blanked via a sibling ref never reaches
+                    # the environment. Every expression in the value is named,
+                    # not just the first. NOT promoted here (dart_curl#76
+                    # review): a later layer may still override the key with a
+                    # literal, and the step's `if:` may skip it before any
+                    # child materializes the env — the hits are kept per key,
+                    # last layer wins, and run_step promotes them where the
+                    # child env is final.
+                    secret_env_hits[k] = hits
             chain.append(dict(final))
         all_env = dict(os.environ)
+        # The fleet-scoping scrub again, at the one place a step's environment
+        # is snapshotted (#1837 review): `HostPreflight.__init__` pops the names
+        # once, and this filter makes that result idempotent — a second
+        # preflight construction, or a module-level read that took its snapshot
+        # at import, cannot quietly hand the operator's routing env to a child.
+        # A workflow that DECLARES the variable is untouched: the declared layer
+        # is applied immediately after and still wins.
+        for name in FLEET_SCOPING_ENV:
+            if name not in final:
+                all_env.pop(name, None)
         all_env.update({k: str(v) for k, v in final.items() if v is not None})
         ctx = self.base_ctx(combo, env_chain=[final, dict(os.environ)],
                             environ=all_env)
         ctx["unresolved_env"] = unresolved
-        ctx["secret_env"] = secret_env
+        secret_env_hits = {k: h for k, h in secret_env_hits.items() if h}
+        ctx["secret_env"] = {k: ", ".join(e for e, _ in h)
+                             for k, h in secret_env_hits.items()}
+        ctx["secret_env_hits"] = secret_env_hits
         return ctx
 
     def base_ctx(self, combo, env_chain=None, environ=None):
@@ -1182,11 +2201,20 @@ class Runner:
         head = f"[{job_id} {n}/{total}] {label}"
         ctx0 = self.ctx_for(wf_env, job_env, {}, combo)
 
-        if step.get("if"):
+        if "if" in step and step["if"] is not None:
+            cond = condition_text(step["if"])
+            # GitHub applies an implicit success() to every condition that
+            # names no status function: after an unsoftened failure the step
+            # is skipped even though its own expression would be true.
+            # always() / failure() / cancelled() keep their own meaning.
+            if self.job_unsoftened and not STATUS_FN_RE.search(cond):
+                self.skip(head, f"if: {cond} (implicit success() is false — "
+                                "the job already has a failed step)")
+                return
             probe = []
-            verdict = eval_condition(str(step["if"]), ctx0, probe)
+            verdict = eval_condition(cond, ctx0, probe)
             if verdict is not True:
-                why = f"if: {step['if']}" + ("" if verdict is None else " (false)")
+                why = f"if: {cond}" + ("" if verdict is None else " (false)")
                 self.skip(head, why)
                 return
         elif self.job_unsoftened:
@@ -1203,12 +2231,23 @@ class Runner:
             # and runs the later default steps.
             self.skip(
                 head,
-                "implicit if: success() — the job already has a failed step, "
-                "so CI would skip this step",
+                "implicit if: success() — the job was cut short by "
+                + (self.job_stop_reason or "a killed step")
+                + ", so CI would skip this step"
+                if self.job_cut_short
+                else "implicit if: success() — the job already has a failed "
+                "step, so CI would skip this step",
             )
             return
 
         if step.get("uses"):
+            # --plan describes action steps; it must not run their handlers
+            # (checkout emulation creates directories and a symlink, toolchain
+            # setup launches a version subprocess).
+            if self.args.get("plan"):
+                print(f"\n{BRIGHT}{CYAN}▶ {head}{RESET}")
+                print(f"{DIM}$ uses: {step['uses']}{RESET}")
+                return
             self.current_ctx = ctx0
             self.run_uses(step, head, job_id, job_wd)
             return
@@ -1220,6 +2259,9 @@ class Runner:
 
         probe = []
         ctx = self.ctx_for(wf_env, job_env, step.get("env") or {}, combo)
+        # Evaluated once, at this step's scope: an expression is a Boolean, and
+        # an unresolved one must not soften a failure.
+        step_soft = soft_setting(step.get("continue-on-error"), ctx)
         body_hits = []  # secrets the run: body resolves (#708)
         ctx["secret_hits"] = body_hits
         body_expanded = expand(body, ctx, probe)
@@ -1255,9 +2297,27 @@ class Runner:
         if apt is not None:
             return
 
+        # A cache-destroying step is forbidden on the fleet (AGENTS.md): its
+        # caches take 20–30 minutes to rebuild on the shared Intel Mac, and on
+        # an app repo `flutter clean` also nukes SPM-managed iOS dependencies.
+        # CI can have it (disposable runner); locally it is skipped loudly.
+        # The check sits BEFORE every other guard, so the step never even
+        # reaches a run path (zuraffa_ui#71 — a live run got as far as
+        # `dart pub cache clean`'s interactive `Are you sure? (y/N)?` prompt;
+        # ported to the canonical copy by forklift#1011).
+        banned = forbidden_clean_commands(body_expanded)
+        if banned:
+            self.skip(head, ", ".join(banned)
+                      + " is forbidden locally (fleet hard rule) — CI-only step; "
+                      "the caches it destroys take 20–30 min to rebuild on this "
+                      "shared host, and the follow-up pub get step re-resolves "
+                      "what a pure-Dart package needs")
+            return
+
         cwd = ROOT / wd if wd else ROOT
         if not cwd.is_dir():
-            self.fail(head, f"working-directory does not exist: {wd}", step)
+            self.fail(head, f"working-directory does not exist: {wd}", step,
+                      soft=step_soft)
             return
 
         # A CI checkout starts empty, so bootstrapping steps clone sibling repos
@@ -1266,7 +2326,7 @@ class Runner:
         # someone else's HEAD. Skip it loudly rather than mangle a working tree.
         if not self.args.get("allow_outside_clone"):
             over = [d for d in clone_targets(body_expanded, cwd)
-                    if d.exists() and not str(d.resolve()).startswith(str(ROOT))]
+                    if d.exists() and not _is_within(d, ROOT)]
             if over:
                 self.skip(head, "would clone over an existing local checkout outside this "
                                 f"repo ({over[0]}) — CI clones it, here it already exists. "
@@ -1282,7 +2342,7 @@ class Runner:
         verdict, payload = self.cross_target_verdict(body_expanded)
         if verdict == "missing_toolchain":
             self.fail(head, "cargo is NOT installed — this step would fail in CI too",
-                      step)
+                      step, soft=step_soft)
             return
         if verdict == "skip":
             missing, sysroot = payload
@@ -1324,7 +2384,12 @@ class Runner:
             else:
                 path_prefix = str(Path(root) / "bin")
                 driven = ""
-            if not sysroot:
+            if not missing:
+                toolchain_note = (f"the cargo on PATH carries every target, but "
+                                  f"the workflow pins {self.pinned_toolchain} "
+                                  f"and that toolchain is installed here — using "
+                                  f"the rustup toolchain {name}{driven}")
+            elif not sysroot:
                 toolchain_note = (f"there is no cargo on PATH here — using the "
                                   f"rustup toolchain {name}, which carries "
                                   f"{names}{driven}")
@@ -1341,6 +2406,12 @@ class Runner:
                                    f"not carry {names} here")
 
         env = dict(ctx["environ"])
+        # The host decisions of THIS run (forklift#941): a private TMPDIR no
+        # concurrent gate can delete the kernel cache out of, and the sqlite3 FFI
+        # remedy when the host has the runtime object but no dev symlink. Both
+        # are forced, not defaulted — the caller's TMPDIR is exactly the defect.
+        if self.host is not None:
+            env = self.host.child_env(env)
         if path_prefix:
             env["PATH"] = path_prefix + os.pathsep + env.get("PATH", "")
         if toolchain_env:
@@ -1371,59 +2442,108 @@ class Runner:
         env["GITHUB_REF_NAME"] = self.github["ref_name"]
         env["GITHUB_EVENT_NAME"] = self.args.get("event", "pull_request")
 
-        shell = step.get("shell") or "bash"
+        # Most specific shell setting wins: step, then job, then workflow
+        # defaults. On Linux an UNSPECIFIED shell is `bash -e {0}` (no
+        # pipefail); only an explicitly selected bash gets `-eo pipefail`.
+        wf_run = ((self.doc.get("defaults") or {}).get("run") or {})
+        job_run = getattr(self, "job_run_defaults", {}) or {}
+        step_shell = step.get("shell")
+        shell = step_shell or job_run.get("shell") or wf_run.get("shell") or "bash"
+        explicit_shell = bool(step_shell or job_run.get("shell") or wf_run.get("shell"))
         if shell not in ("bash", "sh"):
             self.skip(head, f"shell: {shell} (not reproduced locally)")
             return
-        flags = ["-e", "-o", "pipefail", "-c"] if shell == "bash" else ["-e", "-c"]
+        if shell == "bash" and explicit_shell:
+            flags = ["-e", "-o", "pipefail", "-c"]
+        else:
+            flags = ["-e", "-c"]
         cmd = [shell, *flags, body_expanded]
+        # Every skip guard has passed — the child env below is final and a
+        # process is about to run with it (or --plan is about to show it). The
+        # env entries' real-secret claims are promoted HERE, not at expansion
+        # time (dart_curl#76 review): a step skipped by its `if:` never
+        # materializes its env, and an entry a later layer overrode with a
+        # literal no longer carries the secret — neither may report it real.
+        for hits in (ctx.get("secret_env_hits") or {}).values():
+            record_real_secrets(hits)
 
         if self.args.get("verbose") or self.args.get("plan"):
             where = f" (in {wd})" if wd else ""
             print(f"\n{BRIGHT}{CYAN}▶ {head}{RESET}{DIM}{where}{RESET}")
-            print(f"{DIM}$ {body_expanded}{RESET}")
+            print(f"{DIM}$ {mask_secrets(body_expanded)}{RESET}")
         else:
             print(f"\n{BRIGHT}▶ {head}{RESET}")
         if toolchain_note:
-            print(f"  {GREEN}✓{RESET} {toolchain_note}")
+            print(f"  {GREEN}✓{RESET} {mask_secrets(toolchain_note)}")
         if self.args.get("plan"):
             return
 
         started = time.time()
-        code, output = stream_command(cmd, cwd, env)
+        code, output, hung_for, truncated, timed_out = stream_command(
+            cmd, cwd, env, idle=self.step_idle, deadline=self.job_deadline)
         took = f"{time.time() - started:5.1f}s"
+        if timed_out:
+            self.job_timed_out(head, took)
+            return
+        if hung_for is not None:
+            self.hung_step(head, hung_for, took)
+            return
         if code == 0:
             self.out.ran += 1
             print(f"{GREEN}✓ {took} {head}{RESET}")
             return
+        # A failure the HOST explains is named, not counted as a repo defect
+        # (forklift#941). The class is read off the output, the same way the
+        # checkout-state guard below reads its paths off it.
+        host = host_fingerprint(output)
         # CI checks out the COMMITTED tree only. A failure whose every mentioned
         # path lives in a gitignored/untracked path cannot happen in CI, so it is
         # reported as local-only rather than as a red gate — loudly, never silently.
         if not self.args.get("strict"):
-            absent = ci_absent_hits(output, self.absent_prefixes)
+            # A truncated capture is not evidence: a later error naming a
+            # tracked file may have been dropped, so no downgrade from it.
+            absent = None if truncated else ci_absent_hits(output, self.absent_prefixes)
+            if absent and self.absent_path_touched(absent):
+                print(f"  {YELLOW}note{RESET} {absent} changed during this run — a step "
+                      "may have generated it in CI too; keeping the failure")
+                absent = None
             if absent:
                 self.out.local_only.append(f"{head} (exit {code}; only in {absent})")
                 print(f"{YELLOW}⚠ {took} {head} (exit {code}) — LOCAL ONLY: every path in "
                       f"the output is under {absent}, which CI's clean checkout does not "
                       f"have. Not a CI failure. Pass --strict to count it.{RESET}")
                 return
-        self.fail(head, f"exit {code}", step, took)
+            if host and host[0] in LOCAL_ONLY_HOST_CLASSES:
+                self.out.local_only.append(f"{head} (exit {code}; {host[0]})")
+                print(f"{YELLOW}⚠ {took} {head} (exit {code}) — LOCAL ONLY: "
+                      f"{host[1]}. A host fact, not a CI failure. Pass --strict to "
+                      f"count it.{RESET}")
+                return
+        if host:
+            self.fail(head, f"exit {code}; host environment: {host[0]} — "
+                            f"{host[1]}", step, took, soft=step_soft)
+            return
+        self.fail(head, f"exit {code}", step, took, soft=step_soft)
 
-    def fail(self, head, why, step, took=""):
-        self.job_ok = False
-        if step is not None and step.get("continue-on-error"):
+    def fail(self, head, why, step, took="", soft=None):
+        if soft is None:
+            soft = bool(step.get("continue-on-error")) if step is not None else False
+        if step is not None and soft:
             # step-level softening: CI records the step's conclusion as
             # success and the job keeps going, so this is NOT an unsoftened
             # failure — later implicit-success steps still run there
-            # (#780 review).
+            # (#780 review). job_ok stays true for the same reason: a later
+            # `if: success()` runs in CI after a tolerated failure.
             self.out.advisory.append(head)
             print(f"{YELLOW}⚠ {took} {head} ({why}) "
                   f"— continue-on-error: advisory, as in CI{RESET}")
             return
+        self.job_ok = False
         # An unsoftened step failure — a job-level soft-gate's step or a
         # hard one: in CI the job itself has failed, so its later
         # implicit-success steps are skipped. run_step gates on this.
         self.job_unsoftened = True
+        self.job_cut_short = False
         if self.job_continue:
             self.out.advisory.append(head)
             print(f"{YELLOW}⚠ {took} {head} ({why}) "
@@ -1435,6 +2555,82 @@ class Runner:
             self.summary()
             self.stopped = True
             sys.exit(1)
+
+    def hung_step(self, head, idle, took=""):
+        """A step that stopped producing output and was killed (forklift#1845).
+
+        Not a red and not a skip: a hung step never finished, so it says nothing
+        about the commit — `out.hung` is its own bucket and the run exits 4 ("no
+        verdict"), never 0, because a green gate for a step that never completed
+        is how a deadlock merges unreviewed code.
+
+        It stops the JOB for the same reason a failure does — the killed step
+        leaves `build/`, `.dart_tool/` and test caches in whatever state it
+        reached — and `continue-on-error` cannot soften it into an advisory
+        pass: CI has no behaviour to reproduce here, it would simply hang until
+        a runner died, so there is no "the step failed and the job carried on"
+        to be faithful to.
+        """
+        self.job_ok = False
+        self.job_unsoftened = True
+        self.job_cut_short = True
+        self.job_stop_reason = "a hung step this run killed"
+        window = format_seconds(idle)
+        self.out.hung.append(f"{head} (step hung: no output for {window})")
+        print(f"{RED}✗ {took} {head} (step hung: no output for {window} — killed "
+              f"its process tree){RESET}")
+        if not self.args.get("keep_going"):
+            self.summary()
+            self.stopped = True
+            sys.exit(4)
+
+    def job_timed_out(self, head, took=""):
+        """The job's timeout-minutes deadline expired mid-step (killed).
+
+        Like a hung step it is not a verdict about the commit: `out.hung`
+        keeps it out of a pass, the run exits 4 when nothing red was seen, and
+        the job is marked cut short so later implicit-success steps are
+        skipped exactly as a cancelled CI job skips them.
+        """
+        self.job_ok = False
+        self.job_unsoftened = True
+        self.job_cut_short = True
+        self.job_stop_reason = "the job timeout"
+        window = f"{self.job_timeout_min:g}m" if self.job_timeout_min else "?"
+        self.out.hung.append(f"{head} (job timeout after {window})")
+        print(f"{RED}✗ {took} {head} (job timeout after {window} — killed its "
+              f"process tree){RESET}")
+        if not self.args.get("keep_going"):
+            self.summary()
+            self.stopped = True
+            sys.exit(4)
+
+    def absent_path_touched(self, prefixes):
+        """True when a step of THIS run may have (re)generated `prefixes`.
+
+        The absent-prefix list is a STARTUP snapshot. A directory it names can
+        be regenerated by an earlier step in CI and locally, and a later check
+        then fails on it in BOTH places — the startup state no longer
+        describes what the check saw. An mtime newer than the run start is the
+        cheap evidence; one bounded level keeps this off huge trees.
+        """
+        for prefix in (p.strip() for p in prefixes.split(",")):
+            base = ROOT / prefix.rstrip("/")
+            try:
+                if base.stat().st_mtime >= self.run_started:
+                    return True
+            except OSError:
+                return True
+            try:
+                with os.scandir(base) as it:
+                    for entry in it:
+                        if entry.stat(follow_symlinks=False).st_mtime >= self.run_started:
+                            return True
+            except NotADirectoryError:
+                continue
+            except OSError:
+                return True
+        return False
 
     def skip(self, head, why):
         print(f"\n{YELLOW}▶ {head}{RESET}\n  {YELLOW}SKIP{RESET} {why}")
@@ -1560,17 +2756,18 @@ class Runner:
         if not wants_version or wants_version.lower() in ("stable", "beta", "dev",
                                                           "latest", "current"):
             print(f"  {GREEN}✓{RESET} {tool} {got_line} (workflow pins: "
-                  f"{wants_version or 'default'})")
+                  f"{mask_secrets(str(wants_version or 'default'))})")
             self.out.checked += 1
             return
         verdict = version_matches(wants_version, got)
         if verdict:
-            print(f"  {GREEN}✓{RESET} {tool} {got} (workflow pins {wants_version})")
+            print(f"  {GREEN}✓{RESET} {tool} {got} (workflow pins "
+                  f"{mask_secrets(str(wants_version))})")
             self.out.checked += 1
         else:
             self.out.advisory.append(f"{head}: local {tool} {got} != CI {wants_version}")
             print(f"  {YELLOW}⚠{RESET} local {tool} is {got or 'missing'}, workflow pins "
-                  f"{wants_version} — results may differ from CI")
+                  f"{mask_secrets(str(wants_version))} — results may differ from CI")
 
     # ----------------------------------------------------------------- apt step
 
@@ -1578,6 +2775,15 @@ class Runner:
         if not re.search(r"\bapt(-get)?\b", body):
             return None
         print(f"\n{BRIGHT}▶ {head}{RESET}")
+        if not _standalone_apt_install(body):
+            # A mixed block installs AND does other work (a test, a build).
+            # It cannot be reproduced on macOS, and probing the packages would
+            # count as coverage for the whole block while the rest never ran.
+            print(f"  {YELLOW}SKIP{RESET} apt-get shares this run block with other "
+                  "commands; the block is Linux-only and its non-apt work is not "
+                  "reproduced here")
+            self.out.skipped.append(f"{head}: apt block mixed with other commands")
+            return True
         print(f"  {YELLOW}SKIP{RESET} apt-get is Linux-only; checking the local equivalent")
         names = [a or b or c for a, b, c in
                  re.findall(r"'([\w.+-]+)'|\"([\w.+-]+)\"|([A-Za-z][\w.+-]*-dev)\b", body)]
@@ -1628,6 +2834,14 @@ class Runner:
         sysroot = rustc_sysroot()
         missing = [t for t in targets if not carries_target(sysroot, t)]
         if not missing:
+            # The compiler on PATH has every target, but the workflow's pin
+            # may still be a different compiler: a local build on a toolchain
+            # CI does not use is a silent difference, so the usable pin wins.
+            pinned = self.pinned_toolchain
+            if pinned:
+                name, root, others = select_toolchain(targets, pinned)
+                if root and toolchain_is(name, pinned):
+                    return "override", (name, root, sysroot, [], others)
             return "run", None
         name, root, others = select_toolchain(targets, self.pinned_toolchain)
         if root:
@@ -1668,9 +2882,14 @@ class Runner:
         print(f"local_ci: {self.out.ran} step(s) ran, {self.out.checked} checked/pinned, "
               f"{self.out.targets} target(s) verified, "
               f"{len(self.out.skipped)} skipped, {len(self.out.advisory)} advisory, "
-              f"{len(self.out.local_only)} local-only, {len(self.out.failed)} failed")
+              f"{len(self.out.local_only)} local-only, {len(self.out.failed)} failed, "
+              f"{len(self.out.hung)} hung")
         for f in self.out.failed:
             print(f"  {RED}✗ {f}{RESET}")
+        for h in self.out.hung:
+            # Not a red: the run was cut short, so there is no verdict about
+            # this repo (#1845).
+            print(f"  {RED}✗ {h}{RESET} — no verdict about this repo")
         for f in self.out.local_only:
             print(f"  {YELLOW}⚠ local-only failure{RESET} {f}")
         for f in self.out.advisory:
@@ -1687,32 +2906,299 @@ class Runner:
                   f"{', '.join(SECRETS_BLANKED)}")
 
 
-def stream_command(cmd, cwd, env, cap=400_000):
-    """Run a step, echo its output live, and return (exit code, captured tail).
+def mask_secrets(text):
+    """Replace supplied secret values with *** (any text, any line count).
+
+    Shared by the streamed step output (stream_command) and the
+    --verbose/--plan command echo (run_step): both print a step's text with
+    ${{ secrets.* }} already substituted, so both must mask (dart_curl#76
+    review) — the body echo bypassed the masking before this helper.
+    """
+    for v in LOCAL_SECRETS.values():
+        if v and v in text:
+            text = text.replace(v, "***")
+    return text
+
+
+def format_seconds(seconds):
+    """`900` -> `15m`, `6` -> `6s`, `2000` -> `33m20s` — for a reported window."""
+    seconds = float(seconds)
+    if seconds < 60:
+        return f"{seconds:g}s"
+    whole = int(round(seconds))
+    return f"{whole // 60}m{whole % 60}s" if whole % 60 else f"{whole // 60}m"
+
+
+# The `ps` columns the hung-step report and the kill both read. One bounded
+# spawn, never a walk: the tree of one step is a handful of processes.
+PS_TREE_ARGS = ("-Ao", "pid=,ppid=,stat=,%cpu=,time=")
+
+
+def step_tree_snapshot(pid):
+    """`(pid, stat, %cpu, cputime)` for `pid` itself and its live descendants.
+
+    The wrapper is the first row: a step whose `bash -c` is wedged is as much
+    the hang as the compiler under it, and a kill that spares it leaves the gate
+    reading a pipe nobody will ever write to again (forklift#1845). Parents come
+    before their children, so `reversed()` is a deepest-first kill list.
+
+    Read from ONE `ps`, because a deadlocked tree is exactly the case where extra
+    spawns per pid are the wrong thing to pay for.
+
+    Returns None — never `[]` — when the read itself failed: `ps` missing,
+    timed out, or a dialect that rejects these columns (busybox `ps` has no
+    `%cpu=`). `[]` means the tree was READ and is gone; an unreadable tree is a
+    different fact, and reporting it as an empty one tells the caller the step
+    was killed when nothing was ever signalled (#1848 review).
+    """
+    try:
+        read = subprocess.run(["ps", *PS_TREE_ARGS], capture_output=True,
+                              text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if read.returncode != 0:
+        return None  # a refused column set (busybox, …) is not "nothing alive"
+    text = read.stdout
+    rows = {}
+    for line in text.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) < 5:
+            continue
+        if parts[2].startswith("Z"):
+            # A zombie is DEAD — it waits for its parent to reap it, and no
+            # signal will ever change its state. Counting one as "still alive"
+            # makes the kill loop spend its whole wait and then report a
+            # process as surviving that had already exited (#1845).
+            continue
+        try:
+            rows[int(parts[0])] = (int(parts[1]), parts[2], parts[3], parts[4])
+        except ValueError:
+            continue
+    tree, frontier = [], [pid]
+    if pid in rows:
+        row = rows[pid]
+        tree.append((pid, row[1], row[2], row[3]))
+    while frontier:
+        nxt = []
+        for parent in frontier:
+            for child, row in rows.items():
+                if row[0] == parent:
+                    tree.append((child, row[1], row[2], row[3]))
+                    nxt.append(child)
+        frontier = nxt
+    return tree
+
+
+def _signal_pid(pid, sig):
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass  # already gone (or not ours) — the next snapshot decides
+
+
+def kill_step_tree(pid, grace=STEP_KILL_GRACE, wait=STEP_KILL_WAIT):
+    """TERM, then KILL, a hung step and every process under it (forklift#1845).
+
+    The wrapper is not the point. In #1845 `dart:flutter_tools` futex-waited on
+    its own `dart:frontend_server` grandchild, so a kill aimed at the `flutter
+    test` parent leaves the compiler that deadlocked — and it is the one holding
+    `$FLUTTER_ROOT/bin/cache`, the tool cache every other lane on this host
+    needs. The wrapper is killed last, after its children, so nothing it is
+    waiting on survives it. Each pass re-snapshots the tree, because a TERMed
+    parent can spawn while the grace runs. Returns the pids that outlived the
+    KILL pass, or None when the tree could not be READ at all — in that case
+    only the wrapper this process owns is signalled, and the caller must say so
+    rather than claim the tree is gone (#1848 review).
+    """
+    first = step_tree_snapshot(pid)
+    if first is None:
+        # We cannot walk the tree: kill what we do own, and report the gap.
+        _signal_pid(pid, signal.SIGTERM)
+        time.sleep(grace)
+        _signal_pid(pid, signal.SIGKILL)
+        return None
+    tree = [row[0] for row in first]
+    for child in reversed(tree):
+        _signal_pid(child, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        snapshot = step_tree_snapshot(pid)
+        if snapshot is None:
+            return None
+        if not snapshot:
+            break
+        time.sleep(0.1)
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        snapshot = step_tree_snapshot(pid)
+        if snapshot is None:
+            return None
+        left = [row[0] for row in snapshot]
+        if not left:
+            return []
+        for child in reversed(left):
+            _signal_pid(child, signal.SIGKILL)
+        time.sleep(0.1)
+    snapshot = step_tree_snapshot(pid)
+    return None if snapshot is None else [row[0] for row in snapshot]
+
+
+def report_hung_step(pid, idle):
+    """Say WHY the step was judged hung — then kill its process tree.
+
+    The evidence #1845 had to gather by hand, printed by the run that needed it:
+    the step's tree with each process's state and CPU time. A deadlocked tree
+    shows every member sleeping (`futex_wait_queue`, `S`) at 0 CPU; a tree that
+    is merely slow shows work.
+    """
+    print(f"  {RED}step hung:{RESET} no output for {format_seconds(idle)} — the "
+          "window is output GROWTH, so a step that keeps printing is never cut "
+          "short (#1845)")
+    rows = step_tree_snapshot(pid)
+    if rows is None:
+        print(f"  {YELLOW}⚠{RESET} could not read the step's process tree "
+              "(the `ps` probe failed) — killing the wrapper only")
+    elif rows:
+        print(f"  {DIM}the step's process tree before the kill — a deadlocked "
+              f"tree sleeps at 0 CPU:{RESET}")
+        for row in rows:
+            print(f"  {DIM}  pid {row[0]:<8} stat {row[1]:<6} cpu {row[2]:>5}%  "
+                  f"time {row[3]}{RESET}")
+    left = kill_step_tree(pid)
+    if left is None:
+        print(f"  {YELLOW}⚠{RESET} descendants may survive — the tree could not "
+              "be read to confirm the kill")
+    elif left:
+        print(f"  {YELLOW}⚠{RESET} still alive after KILL: "
+              f"{', '.join(str(p) for p in left)}")
+    else:
+        print(f"  {GREEN}✓{RESET} the step's process tree is gone")
+
+
+def stream_command(cmd, cwd, env, cap=400_000, idle=0.0, deadline=None):
+    """Run a step, echo its output live, and return its outcome.
+
+    Returns (exit code, captured tail, hung_for, truncated, timed_out).
 
     Supplied secret values are replaced with *** on every echoed and captured
     line, as GitHub masks them in a run log (#708 review) — a step that prints
-    its env, or a tool that logs its credential, writes no token here.
+    its env, or a tool that logs its credential, writes no token here. The
+    masker holds back a chunk tail that could be the start of a secret, so a
+    MULTILINE credential is masked even though no single line holds it.
+
+    The step is read through `select` on the raw pipe, NOT `for line in
+    proc.stdout`: that iterator BLOCKS, so a step that stops printing parks the
+    gate in the read with nothing left to notice it (forklift#1845 — a
+    deadlocked `flutter test` compile sat there for 48 minutes). Reading bytes
+    also makes a progress DOT without a trailing newline count as activity,
+    which a line-oriented reader cannot see at all.
+
+    `hung_for` is the number of seconds of silence that closed the idle
+    window, or None when the step ended on its own (or `idle` is 0, the off
+    switch). `truncated` says the captured tail dropped output at `cap` — a
+    diagnostic classification must not treat it as complete. `timed_out` says
+    the job `deadline` (a time.monotonic() value) expired mid-step; its
+    process tree was killed.
     """
-    buf, total = [], 0
-    masks = [v for v in LOCAL_SECRETS.values() if v]
+    buf, total, dropped = [], 0, False
     proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, bufsize=1)
-    try:
-        for line in proc.stdout:
-            for m in masks:
-                if m in line:
-                    line = line.replace(m, "***")
-            sys.stdout.write(line)
+                            stderr=subprocess.STDOUT)
+    fd = proc.stdout.fileno()
+    pending = b""
+    last = time.monotonic()
+    hung_for = None
+    timed_out = False
+    secret_values = [v for v in LOCAL_SECRETS.values() if v]
+    secret_max = max((len(v) for v in secret_values), default=0)
+    carry = ""
+
+    def emit(text, final=False):
+        nonlocal total, dropped, carry
+        text = carry + text
+        carry = ""
+        if not final and secret_max > 1:
+            # Hold back the longest suffix that is still a proper prefix of
+            # some secret: the rest of it may be in the next chunk.
+            tail = text[-(secret_max - 1):]
+            keep = 0
+            for value in secret_values:
+                for k in range(min(len(value) - 1, len(tail)), keep, -1):
+                    if tail.endswith(value[:k]):
+                        keep = k
+                        break
+            if keep:
+                text, carry = text[:-keep], text[-keep:]
+        text = mask_secrets(text)
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        if text:
             if total < cap:
-                buf.append(line)
-                total += len(line)
+                buf.append(text)
+                total += len(text)
+            else:
+                dropped = True
+
+    try:
+        while True:
+            wait = 1.0
+            if idle:
+                remaining = idle - (time.monotonic() - last)
+                if remaining <= 0:
+                    hung_for = idle
+                    break
+                wait = min(wait, remaining)
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    timed_out = True
+                    break
+                wait = min(wait, left)
+            ready, _, _ = select.select([fd], [], [], max(wait, 0.0))
+            if not ready:
+                if proc.poll() is not None:
+                    # The STEP exited and the pipe is empty: the writer that
+                    # kept it open is a child the step backgrounded and
+                    # outlived it. Silence from a process that is already done
+                    # is not a hang — the step's own status is final (#1845).
+                    break
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break  # EOF: the step closed its own output
+            last = time.monotonic()
+            pending += chunk
+            if b"\n" in pending:
+                complete, _, pending = pending.rpartition(b"\n")
+                emit(complete.decode("utf-8", "replace") + "\n")
+        if pending:
+            # A final partial line is real output: flush it before the report,
+            # so a hang is diagnosed with the step's own last words on screen.
+            emit(pending.decode("utf-8", "replace"))
+            pending = b""
+        emit("", final=True)  # flush a tail held back as a possible secret
+        if timed_out:
+            print(f"  {RED}job timeout:{RESET} the job's timeout-minutes deadline "
+                  f"expired mid-step — killing the step's process tree")
+            kill_step_tree(proc.pid)
+        elif hung_for is not None:
+            report_hung_step(proc.pid, hung_for)
     finally:
         if proc.stdout:
             proc.stdout.close()
-        proc.wait()
-    return proc.returncode, "".join(buf)
-
+        # Bounded: a survivor in uninterruptible sleep (a killed compile still
+        # finishing an IO) would otherwise park the gate here forever — the very
+        # hang this watchdog exists to bound (#1848 review).
+        try:
+            proc.wait(timeout=STEP_KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=STEP_KILL_WAIT)
+            except subprocess.TimeoutExpired:
+                # Still unkillable (D state). Report it as killed rather than
+                # let a None code pass for the step's own status.
+                proc.returncode = -signal.SIGKILL
+    return proc.returncode, "".join(buf), hung_for, dropped, timed_out
 
 def ci_absent_prefixes():
     """Paths that exist here but not in CI's checkout: gitignored and untracked.
@@ -1829,6 +3315,131 @@ def tool_version(exe, args=("--version",)):
 VERSION_RE = re.compile(r"\d+\.\d+(?:\.\d+)*")
 
 
+# ------------------------------------------------ tree protection (#34, #38)
+# A step can mutate the checkout it is running in: `dart pub get` / `flutter
+# pub downgrade` rewrite the (here committed) pubspec.lock, and `dart analyze`
+# / `flutter analyze` rewrites an analysis_options.yaml that lacks the
+# build/platform excludes — it prints "Upgrading analysis_options.yaml to
+# exclude build and platform directories." CI runs every step in a throwaway
+# checkout, so the mutation dies with the job. This gate runs in the
+# operator's working tree, so without protection the mutation SURVIVES the
+# run and poisons it: a rewritten lockfile failed 23 test files on
+# arrrrny/zuraffa_ui#34, and the analyze upgrade lands as a dirty
+# analysis_options.yaml that the next `git add -A` ships (#38).
+#
+# THIS SCRIPT IS THE FLEET'S CANONICAL COPY: rollout-local-ci.sh `cp`s it over
+# every fleet repo's scripts/local_ci.sh (see its `install_one`), so the
+# protection has to live HERE or a rollout silently re-drops it in every repo —
+# which is exactly what happened twice: the AGENTS.md standardization rollouts
+# fd9fa10 (dropped #34) and f387f5b (dropped #38 again) each replaced the
+# script wholesale, and zuraffa_ui had to restore the block by hand both times
+# (25b375e, then ec472cf for arrrrny/zuraffa_ui#60). The wiring is pinned by
+# test/unit/test_local_ci_script_test.dart ("tree protection ... on the
+# canonical copy") so a future rewrite fails THERE, at the cause.
+#
+# The contract: every pubspec.lock and analysis_options.yaml under the repo
+# root is snapshotted before the first step and restored when the run ends —
+# byte-identical for files that existed, removed for files a step created,
+# recreated for files a step deleted. Mid-run, later steps still see the
+# mutated files, exactly as in CI. A protected file the snapshot could not
+# READ is neither rewritten nor removed: its pre-run content is unknown, so
+# the restore leaves it alone and counts it failed (review of #983) — the
+# alternative reads "no snapshot entry" as "a step created this" and unlinks
+# a file the run never touched.
+#
+# The guarantee is "on exit or TERM": the restore rides atexit, and the
+# SIGTERM/SIGINT handler registered in main() raises SystemExit on the way
+# out, so a gate `bounded-command.sh --timeout` TERMs still restores. A gate
+# KILLed after the grace window restores nothing — atexit never runs for a
+# SIGKILL, and unlike the per-run temp tree (#941 has a cache-sweep arm),
+# the protected files have no sweep backstop. Recover by hand there:
+# `git status --porcelain` names them, `git checkout -- pubspec.lock
+# analysis_options.yaml` puts them back.
+PROTECTED_NAMES = ("pubspec.lock", "analysis_options.yaml")
+PROTECTED_PRUNE = {".git", ".dart_tool", "build", "node_modules", "Pods"}
+
+
+def _walk_protected(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames
+                       if d not in PROTECTED_PRUNE and not d.startswith(".")]
+        for name in PROTECTED_NAMES:
+            if name in filenames:
+                yield Path(dirpath) / name
+
+
+def snapshot_protected_files(root):
+    """Every protected file under root -> its bytes, before any step runs.
+
+    Returns (found, unreadable). A file whose bytes could not be read comes
+    back in `unreadable`, never as a plain miss: the restore cannot tell a
+    snapshot miss from "this file did not exist before the run", and it reads
+    the latter as "a step created it" and unlinks it. So a mode-0000 file, a
+    broken symlink, an ACL denial or a mount hiccup would have been DELETED by
+    the restore while the summary reported it as a removal under the verdict
+    "a step's mutation never survives this run" (review of #983). Unknown is
+    not absent — those paths are skipped at restore time and warned about
+    here, so the operator learns that one file went unprotected.
+    """
+    found, unreadable = {}, set()
+    for path in _walk_protected(root):
+        try:
+            found[path] = path.read_bytes()
+        except OSError:
+            unreadable.add(path)
+            print(f"local_ci: WARNING could not read {path} while "
+                  "snapshotting — it was NOT snapshotted and will be left "
+                  "untouched when this run ends", file=sys.stderr)
+    return found, unreadable
+
+
+def restore_protected_files(snapshot, root, unreadable=()):
+    """Put every protected file back exactly as snapshotted.
+
+    Returns (rewritten, removed, recreated, failed): files a step mutated or
+    deleted are rewritten from the snapshot, files a step created are removed.
+    A path that was unreadable at snapshot time is SKIPPED and counted in
+    `failed`, because its pre-run content is unknown and `unlink` would
+    delete a file the run never touched. A restore that could not be applied
+    (permissions, file lock, disk full) is counted in `failed` and warned
+    about — a silent restore is no restore.
+    """
+    rewritten = removed = recreated = failed = 0
+    seen = set()
+    unreadable = set(unreadable)
+    for path in _walk_protected(root):
+        seen.add(path)
+        if path in unreadable:
+            failed += 1
+            print(f"local_ci: WARNING could not restore {path} "
+                  "(unreadable before the run — left untouched)",
+                  file=sys.stderr)
+            continue
+        try:
+            if path in snapshot:
+                if path.read_bytes() != snapshot[path]:
+                    path.write_bytes(snapshot[path])
+                    rewritten += 1
+            else:
+                path.unlink()
+                removed += 1
+        except OSError:
+            failed += 1
+            print(f"local_ci: WARNING could not restore {path}",
+                  file=sys.stderr)
+    for path, data in snapshot.items():
+        if path not in seen:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                recreated += 1
+            except OSError:
+                failed += 1
+                print(f"local_ci: WARNING could not restore {path}",
+                      file=sys.stderr)
+    return rewritten, removed, recreated, failed
+
+
 def version_of(text):
     """The version number inside a tool's `--version` banner."""
     m = VERSION_RE.search(text or "")
@@ -1867,6 +3478,19 @@ def clone_targets(body, base):
     return out
 
 
+def _is_within(path, root):
+    """True when `path` is `root` or a real descendant of it.
+
+    A string-prefix test reads the SIBLING `/work/repo-tools` as inside
+    `/work/repo`; resolved path components do not.
+    """
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def expand_matrix(matrix, ctx):
     """Matrix combos (cross product, then include/exclude), or None if unmodelled."""
     unresolved = []
@@ -1893,19 +3517,9 @@ def expand_matrix(matrix, ctx):
         combos = []  # every combination comes from `include`
     else:
         combos = [{}]
-    for entry in include:
-        if not isinstance(entry, dict):
-            return None
-        targets = [c for c in combos
-                   if all(k not in c or c[k] == v for k, v in entry.items())]
-        if targets:
-            for c in targets:
-                c.update(entry)  # no original value is overwritten — the targets filter already saw to that
-        else:
-            for c in (targets or [{}]):
-                merged = dict(c)
-                merged.update(entry)
-                combos.append(merged)
+    # GitHub applies `exclude` to the BASE combinations first, then
+    # `include` — so an include can add back a combination an exclude
+    # removed (docs: "All include combinations are processed after exclude").
     exclude = matrix.get("exclude") or []
     if exclude:
         if not isinstance(exclude, list):
@@ -1915,6 +3529,21 @@ def expand_matrix(matrix, ctx):
                 return None
             combos = [c for c in combos
                       if not all(k in c and c[k] == v for k, v in entry.items())]
+    # An include is matched against the ORIGINAL axis values, never against a
+    # combination an earlier include already mutated: `color: pink` for the
+    # cat combos overwrites the `color: green` an earlier include added, and
+    # `{fruit: banana}` appends a new entry instead of rewriting its twin.
+    originals = [dict(c) for c in combos]
+    for entry in include:
+        if not isinstance(entry, dict):
+            return None
+        targets = [live for orig, live in zip(originals, combos)
+                   if all(k not in orig or orig[k] == v for k, v in entry.items())]
+        if targets:
+            for c in targets:
+                c.update(entry)
+        else:
+            combos.append(dict(entry))
     return combos or [None]
 
 
@@ -2127,6 +3756,43 @@ def run(args):
     print(f"  event    : {args['event']} (simulated)")
     print(f"  platform : CI runs ubuntu-latest (Linux); this is {sys.platform}. "
           "Step set identical, platform not.")
+    # The host preflight comes before any step (forklift#941): the TMPDIR every
+    # step gets, the sqlite3 FFI remedy and the disk verdict are facts about THIS
+    # machine, so they are decided here — not discovered from 96 FFI failures or
+    # 42 "temporary directory" errors.
+    #
+    # `--plan` is a DRY RUN (forklift#941 review): it lists the steps and runs
+    # nothing, so it must not mkdtemp a real per-run TMPDIR (the wrapper TERMs a
+    # plan and the atexit handler never runs) and must not gain the exit-3
+    # failure mode on a full disk. `create=False` measures the host without
+    # creating anything, and the runner's own plan branch prints the steps.
+    try:
+        host = HostPreflight(create=not args["plan"])
+    except ValueError as exc:
+        return err(str(exc))
+    for line in host.plan_lines() if args["plan"] else host.banner_lines():
+        print(line)
+    # The idle window is the gate's bound on a step that stops producing output
+    # (forklift#1845). Read before anything runs, so a typo is a named usage
+    # error (exit 2) instead of a gate that quietly runs without its watchdog.
+    try:
+        step_idle = step_idle_seconds()
+    except ValueError as exc:
+        return err(str(exc))
+    if step_idle:
+        print(f"  step idle: a step silent for {format_seconds(step_idle)} is "
+              f"killed and reported as `step hung:` (#1845)")
+    else:
+        print(f"  {YELLOW}step idle: OFF (LOCAL_CI_STEP_IDLE_MINUTES=0) — a "
+              f"silent step waits for the caller's budget{RESET}")
+    if host.blocked and not args["plan"]:
+        # A real run cannot start on a host with no headroom; a PLAN still lists
+        # the steps — a dry run's job is to say what would happen, not to fail on
+        # a machine that happens to be tight right now (forklift#941 review).
+        print(f"\n{RED}local_ci: HOST BLOCKED — {host.blocked}{RESET}")
+        print("No step ran: this is a fact about the machine, not a verdict "
+              "about the repository.")
+        return 3
     if LOCAL_SECRETS:
         print(f"  secrets  : {', '.join(sorted(LOCAL_SECRETS))} supplied "
               "locally (values are not echoed)")
@@ -2137,11 +3803,34 @@ def run(args):
               f"{RESET}")
 
     runner = Runner(wf, doc, args)
+    runner.step_idle = step_idle
     runner.github = build_github(guess_slug(), run_git("rev-parse", "--abbrev-ref", "HEAD"),
                                  args["event"], str(doc.get("name") or ""),
                                  run_git("rev-parse", "HEAD"))
-    runner.runner_temp = tempfile.mkdtemp(prefix="local_ci_")
-    atexit.register(shutil.rmtree, runner.runner_temp, ignore_errors=True)
+    runner.host = host
+    # The runner's own temp tree lives INSIDE the run's private TMPDIR, so one
+    # cleanup removes everything the run created and nothing lands in the shared
+    # /tmp the gate just stopped using.
+    runner.runner_temp = tempfile.mkdtemp(prefix="local_ci_", dir=host.tmpdir)
+
+    # The gate is run under `bounded-command.sh --timeout`, which TERMs and then
+    # KILLs the process group on expiry — so `atexit` alone leaks the per-run
+    # TMPDIR (forklift#941 review). A signal handler reclaims it on the way out,
+    # and the cache sweep carries a `local_ci_*` arm as the backstop for a kill.
+    run_temp_dirs = [host.tmpdir, runner.runner_temp]
+
+    def _reclaim_run_temp(*_a):
+        for path in run_temp_dirs:
+            if path:
+                shutil.rmtree(path, ignore_errors=True)
+
+    for _sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(_sig, lambda *_a: (_reclaim_run_temp(),
+                                             sys.exit(128 + int(_a[0]))))
+        except (ValueError, OSError):
+            pass  # not the main thread (a test harness) — atexit still applies
+    atexit.register(_reclaim_run_temp)
     if runner.absent_prefixes:
         print(f"  note     : this checkout has {len(runner.absent_prefixes)} "
               "gitignored/untracked path(s) that CI's clean checkout does not "
@@ -2151,11 +3840,40 @@ def run(args):
     if run_git("status", "--porcelain"):
         print("  note     : working tree has uncommitted changes; CI runs the "
               "committed tree")
+    protected_snapshot = {}
+    protected_unreadable = set()
+    if not args["plan"]:
+        protected_snapshot, protected_unreadable = snapshot_protected_files(ROOT)
+        if protected_snapshot:
+            print(f"  note     : snapshotted {len(protected_snapshot)} "
+                  "protected file(s) (pubspec.lock, analysis_options.yaml) — "
+                  "steps that mutate them (pub get/downgrade, analyze) are "
+                  "restored when this run ends (#34, #38)")
+
+        def _restore_protected():
+            rewritten, removed, recreated, failed = restore_protected_files(
+                protected_snapshot, ROOT, protected_unreadable)
+            if rewritten or removed or recreated or failed:
+                verdict = ("a step's mutation never survives this run"
+                           if not failed else
+                           f"{failed} restore(s) FAILED — see the WARNING "
+                           "lines above")
+                print(f"\nlocal_ci: protected files vs their pre-run state "
+                      f"({rewritten} rewritten, {removed} removed, "
+                      f"{recreated} recreated, {failed} failed) — "
+                      f"{verdict} (#34, #38)")
+
+        atexit.register(_restore_protected)
     runner.run()
     runner.summary()
     if args["plan"]:
         print("(plan only — nothing was executed)")
-    return 1 if runner.out.failed else 0
+    # A red is still the most actionable verdict, so it outranks a hang when
+    # --keep-going produced both; 4 only when the run was cut short and nothing
+    # red was seen (#1845).
+    if runner.out.failed:
+        return 1
+    return 4 if runner.out.hung else 0
 
 
 if __name__ == "__main__":

@@ -17,8 +17,7 @@
 # Stages:
 #   1. guard          — the repo pubspec must carry no `dependency_overrides`.
 #   2. published      — a synthesized consumer depending on
-#                       `zuraffa_flutter: ^<repo version>` + dev
-#                       `zuraffa_codegen: ^<repo version>` resolves from
+#                       `zuraffa_flutter: ^<repo version>` resolves from
 #                       pub.dev, analyzes, and passes `flutter test`.
 #                       Skipped loudly when that version is not on pub.dev yet
 #                       (a version bump lands before its publish).
@@ -45,6 +44,7 @@
 #   tools/flutter_smoke_gate.sh --verify-guard   # also prove the negative path
 #   tools/flutter_smoke_gate.sh --guard-only     # override hygiene only
 #   tools/flutter_smoke_gate.sh --path-only      # skip the pub.dev consumer
+#   tools/flutter_smoke_gate.sh --published-only # skip the path consumer
 #   tools/flutter_smoke_gate.sh --repo <dir>     # gate another checkout
 
 set -euo pipefail
@@ -58,7 +58,9 @@ RUN_PATH=1
 VERIFY_GUARD=0
 
 usage() {
-  sed -n '30,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  # Extract by marker: slicing fixed header line numbers breaks whenever the
+  # header grows above the Usage block.
+  sed -n '/^# Usage:/,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -99,8 +101,10 @@ say "repo=$REPO_ROOT version=$VERSION core=$CORE_PIN"
 # ---------------------------------------------------------------- stage 1
 # `dependency_overrides` is a TOP-LEVEL pubspec key, so it starts at column 0.
 # An indented occurrence under a dependency name (e.g. a nested map) is not the
-# key pub reads, and a commented line is not an override either.
-OVERRIDE_RE='^(dependency_overrides)[[:space:]]*:'
+# key pub reads, and a commented line is not an override either. YAML reads a
+# quoted key as the same mapping key, so all three spellings count.
+OVERRIDE_RE="^(dependency_overrides|\"dependency_overrides\"|'dependency_overrides')[[:space:]]*:"
+
 
 guard_no_overrides() {
   local pubspec="$1"
@@ -111,16 +115,24 @@ guard_no_overrides() {
 }
 
 if [[ "$RUN_GUARD" == 1 ]]; then
-  say "stage 1/3: override guard — $PUBSPEC"
-  if ! guard_no_overrides "$PUBSPEC"; then
-    say "found: $(grep -nE "$OVERRIDE_RE" "$PUBSPEC" | head -3)"
-    fail "dependency_overrides present — the v8 line must resolve from pub.dev with zero overrides."
-  fi
+  say "stage 1/3: override guard — $PUBSPEC (+ pubspec_overrides.yaml when present)"
+  # Pub reads overrides from pubspec_overrides.yaml too, so a clean
+  # pubspec.yaml alone does not prove the zero-override property.
+  for candidate in "$PUBSPEC" "$REPO_ROOT/pubspec_overrides.yaml"; do
+    [[ -f "$candidate" ]] || continue
+    if ! guard_no_overrides "$candidate"; then
+      say "found: $(grep -nE "$OVERRIDE_RE" "$candidate" | head -3)"
+      fail "dependency_overrides present in $candidate — the v8 line must resolve from pub.dev with zero overrides."
+    fi
+  done
   say "stage 1 OK: zero dependency_overrides"
 fi
 
-command -v flutter >/dev/null 2>&1 || fail "flutter is not on PATH"
-say "flutter $(flutter --version 2>/dev/null | head -1)"
+if [[ "$RUN_PUBLISHED" == 1 || "$RUN_PATH" == 1 ]]; then
+  # --guard-only is override hygiene only: it must work without Flutter.
+  command -v flutter >/dev/null 2>&1 || fail "flutter is not on PATH"
+  say "flutter $(flutter --version 2>/dev/null | head -1)"
+fi
 
 write_consumer() {
   local dir="$1" zf_dep="$2"
@@ -146,7 +158,6 @@ $zf_dep
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  zuraffa_codegen: ^$VERSION
 YAML
 
   cat > "$dir/lib/main.dart" <<'DART'
@@ -222,14 +233,23 @@ TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/zfa-flutter-smoke.XXXXXX")"
 
 # ---------------------------------------------------------------- stage 2
 if [[ "$RUN_PUBLISHED" == 1 ]]; then
-  published=0
-  if command -v curl >/dev/null 2>&1; then
-    if curl -fsS --max-time 20 https://pub.dev/api/packages/zuraffa_flutter \
-        | grep -q "\"version\":\"$VERSION\""; then
-      published=1
-    fi
-  fi
-  if [[ "$published" == 1 ]]; then
+  command -v curl >/dev/null 2>&1 \
+    || fail "curl is required to check pub.dev for zuraffa_flutter $VERSION"
+  # Capture the body FIRST: `curl | grep -q` under pipefail dies on SIGPIPE
+  # once the response outgrows the pipe buffer, which reads as "not
+  # published" and silently skips this stage. The HTTP code separates a
+  # package that is not published (404, a legitimate skip) from a lookup
+  # that failed (anything else, which must not be read as unpublished).
+  raw="$(curl -sS --max-time 20 -w '\n%{http_code}' \
+    https://pub.dev/api/packages/zuraffa_flutter)" \
+    || fail "pub.dev lookup for zuraffa_flutter failed (curl could not complete the request)"
+  http="${raw##*$'\n'}"
+  resp="${raw%$'\n'*}"
+  if [[ "$http" == 404 ]]; then
+    say "stage 2/3: SKIP — zuraffa_flutter is not on pub.dev yet"
+  elif [[ "$http" != 200 ]]; then
+    fail "pub.dev lookup for zuraffa_flutter answered HTTP $http"
+  elif grep -q "\"version\":\"$VERSION\"" <<<"$resp"; then
     say "stage 2/3: published consumer — zuraffa_flutter ^$VERSION from pub.dev"
     write_consumer "$TMP_ROOT/published" "  zuraffa_flutter: ^$VERSION"
     run_consumer "published consumer (^$VERSION)" "$TMP_ROOT/published"

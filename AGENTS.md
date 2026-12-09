@@ -222,9 +222,16 @@ answer three different questions, and all three run in CI
 
 | Command | Question it answers |
 |---|---|
-| `zfa_codegen self-host verify --strict` | Is `lib/` byte-identical to what the generator emits? |
+| `zfa_codegen self-host verify --strict --zuraffa <dir> --zuraffa-flutter <dir> --core-barrel <path>` | Is `lib/` byte-identical to what the generator emits? |
 | `flutter test --concurrency=2` | Do the emitted bridges still behave (delegate, compose, const-construct, propagate)? |
 | `./tools/flutter_smoke_gate.sh --verify-guard` | Can a FRESH Flutter app consume this package from pub.dev with **zero `dependency_overrides`**? |
+
+Run the façade check the way CI does (the "facade is 100% generated" step in
+`.github/workflows/ci.yaml`): emit into a throwaway copy of `git archive HEAD`
+and pass `--zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target"
+--core-barrel "$core_barrel"`. From the repo root with no targets, the command
+defaults to `./zuraffa` and `./zuraffa_flutter` and refuses the missing target
+pubspecs before it ever checks this repository's `lib/`.
 
 `./scripts/local_ci.sh` runs the workflow's jobs locally (it parses
 `.github/workflows/*` at run time, so the two cannot drift). It is the merge

@@ -48,6 +48,19 @@ jobs:
         # the real tree is asserted clean afterwards.
         run: |
           set -euo pipefail
+          # `self-host verify` reads `git archive HEAD`, so an uncommitted
+          # change under lib/ or pubspec.yaml is invisible to it while every
+          # other step sees it: a mixed snapshot must never report a
+          # merge-gate pass. CI's checkout is always clean; this guard only
+          # fires in a developer's working tree (review of PR #34).
+          if ! git diff --quiet -- lib pubspec.yaml || \
+             ! git diff --cached --quiet -- lib pubspec.yaml; then
+            echo "uncommitted changes under lib/ or pubspec.yaml:" >&2
+            git --no-pager diff --stat -- lib pubspec.yaml >&2
+            git --no-pager diff --cached --stat -- lib pubspec.yaml >&2
+            echo "commit or stash them first — the facade check verifies HEAD" >&2
+            exit 1
+          fi
           dart pub global activate zuraffa_codegen
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
