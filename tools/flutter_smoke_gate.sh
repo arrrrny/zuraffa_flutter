@@ -83,13 +83,15 @@ fail() { say "FAIL: $*"; exit 1; }
 PUBSPEC="$REPO_ROOT/pubspec.yaml"
 [[ -f "$PUBSPEC" ]] || fail "no pubspec.yaml at $REPO_ROOT"
 
-VERSION="$(awk '/^version:/{gsub(/["\x27]/,"",$2); print $2; exit}' "$PUBSPEC")"
+# Strip surrounding quotes with `tr`, not an awk `\x27` escape: that escape is a
+# GNU awk extension and Ubuntu CI's default awk is mawk.
+VERSION="$(awk '/^version:/{print $2; exit}' "$PUBSPEC" | tr -d "\"'")"
 [[ -n "$VERSION" ]] || fail "pubspec.yaml declares no version:"
 
 # The kernel version the consumer pins. `zuraffa_flutter` re-exports `zuraffa`,
 # which constrains `zuraffa_core` — read the exact resolved core from the repo's
 # committed lock so the consumer builds the same v8 line this checkout resolves.
-CORE_PIN="$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/["\x27]/,"",$2); print $2; exit}' "$REPO_ROOT/pubspec.lock" 2>/dev/null || true)"
+CORE_PIN="$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{print $2; exit}' "$REPO_ROOT/pubspec.lock" 2>/dev/null | tr -d "\"'" || true)"
 [[ -n "$CORE_PIN" ]] || CORE_PIN="^$VERSION"
 
 say "repo=$REPO_ROOT version=$VERSION core=$CORE_PIN"
