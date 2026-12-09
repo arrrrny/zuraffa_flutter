@@ -41,17 +41,29 @@ jobs:
         run: ./tools/flutter_smoke_gate.sh --verify-guard
 
       - name: The facade is 100% generated
-        # `verify --strict` re-emits and diffs, failing on a differing file or on
-        # any extra file under lib/ the emitter never produced.
+        # `self-host emit` REWRITES the target pubspec (it drops the
+        # `dev_dependencies:` block), so it must never run against this
+        # checkout: a green verify here would leave the tree mutated for the
+        # next job. Emit + verify run against a throwaway copy of the repo and
+        # the real tree is asserted clean afterwards.
         run: |
           set -euo pipefail
           dart pub global activate zuraffa_codegen
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)
+          target="$scratch/checkout"
+          mkdir -p "$target"
+          git archive HEAD | tar -x -C "$target"
           dart pub global run zuraffa_codegen:zfa self-host emit \
-            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
           dart pub global run zuraffa_codegen:zfa self-host verify --strict \
-            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
+          # The emitter must not have touched the real checkout.
+          if ! git diff --quiet -- lib pubspec.yaml; then
+            echo "self-host emit mutated the checkout:" >&2
+            git --no-pager diff --stat -- lib pubspec.yaml >&2
+            exit 1
+          fi
