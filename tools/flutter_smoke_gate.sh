@@ -201,7 +201,9 @@ run_consumer() {
   local label="$1" dir="$2"
   say "stage: $label — flutter pub get"
   if ! ( cd "$dir" && flutter pub get ); then
-    fail "$label failed to resolve from pub.dev with zero dependency_overrides."
+    fail "$label failed to resolve. Read the resolver output above: an
+  unsatisfiable constraint is a pubspec/regression problem (the gate's job),
+  not an override. The consumer pubspec itself has no dependency_overrides."
   fi
   say "stage: $label — flutter analyze"
   ( cd "$dir" && flutter analyze --no-pub ) || fail "$label failed to analyze."
