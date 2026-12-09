@@ -25,10 +25,20 @@ jobs:
         run: flutter pub get
 
       - name: Format
-        run: dart format --output=none --set-exit-if-changed lib
+        run: dart format --output=none --set-exit-if-changed lib test
 
       - name: Analyze
         run: flutter analyze
+
+      - name: Test
+        # Concurrency is capped at 2 — this host's fleet guard (forklift#176).
+        run: flutter test --concurrency=2
+
+      - name: Zero-override Flutter consumer gate
+        # The emitted façade must be consumable from pub.dev with zero
+        # `dependency_overrides`; `--verify-guard` also proves the negative
+        # path (an injected override is refused). Issue #30.
+        run: ./tools/flutter_smoke_gate.sh --verify-guard
 
       - name: The facade is 100% generated
         # `verify --strict` re-emits and diffs, failing on a differing file or on
