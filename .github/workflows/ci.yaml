@@ -53,11 +53,16 @@ jobs:
           # other step sees it: a mixed snapshot must never report a
           # merge-gate pass. CI's checkout is always clean; this guard only
           # fires in a developer's working tree (review of PR #34).
+          # Untracked files count too: `git archive HEAD` omits them, so
+          # `lib/extra.dart` would be verified by nothing (review of PR #34).
+          untracked=$(git ls-files --others --exclude-standard -- lib)
           if ! git diff --quiet -- lib pubspec.yaml || \
-             ! git diff --cached --quiet -- lib pubspec.yaml; then
+             ! git diff --cached --quiet -- lib pubspec.yaml || \
+             [ -n "$untracked" ]; then
             echo "uncommitted changes under lib/ or pubspec.yaml:" >&2
             git --no-pager diff --stat -- lib pubspec.yaml >&2
             git --no-pager diff --cached --stat -- lib pubspec.yaml >&2
+            [ -z "$untracked" ] || printf 'untracked:\n%s\n' "$untracked" >&2
             echo "commit or stash them first — the facade check verifies HEAD" >&2
             exit 1
           fi

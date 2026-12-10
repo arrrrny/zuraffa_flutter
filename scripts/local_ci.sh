@@ -116,6 +116,7 @@ This is deliberately NOT a second copy of the workflow: it reads
 simulated event, and executes its jobs and steps in order.
 """
 import atexit
+import codecs
 import ctypes
 import glob
 import itertools
@@ -861,6 +862,12 @@ DISK_FULL_RE = re.compile(r"No space left on device|errno\s*=\s*28\b")
 # disk, so that red stays a red and only gets named.
 LOCAL_ONLY_HOST_CLASSES = ("sqlite3-ffi", "shared-kernel-cache")
 
+# What a host fact never produces: a failed ASSERTION. A capture that carries
+# one beside the fingerprint is a mixed result and must stay red (review of
+# #34) — e.g. a test that logs the SQLite loader error on purpose while
+# another test fails an expectation.
+ASSERTION_RE = re.compile(r"Expected:|Actual:|Which:|TestFailure|package:matcher")
+
 
 def host_fingerprint(output):
     """`(class, sentence)` for the host fact a failure output carries, or None."""
@@ -878,6 +885,26 @@ def host_fingerprint(output):
         return ("disk-full",
                 "the filesystem filled up while the step ran")
     return None
+
+
+def host_explains_failure(host, output):
+    """True only when the fingerprint is the WHOLE failure evidence in `output`.
+
+    A fingerprint alone is not proof it explains the nonzero exit: one log line
+    from a host fact next to a genuinely failing expectation is a mixed
+    capture. When an assertion marker survives outside the fingerprint's own
+    lines, the step keeps its red and the fingerprint only names the host fact
+    in the diagnostic.
+    """
+    if not host:
+        return False
+    own = {"sqlite3-ffi": SQLITE_FFI_RE,
+           "shared-kernel-cache": KERNEL_CACHE_RE}.get(host[0])
+    if own is None:
+        return False
+    return not any(ASSERTION_RE.search(line)
+                   for line in (output or "").splitlines()
+                   if not own.search(line))
 
 
 def disk_free_kib(path, attempts=DISK_PROBE_ATTEMPTS, total=DISK_PROBE_TOTAL,
@@ -1018,7 +1045,7 @@ def stale_kernel_caches(max_age_hours=DEFAULT_STALE_CACHE_HOURS, limit=3):
             found.append((path, kib, (time.time() - stat.st_mtime) / 3600))
         if len(found) >= max_probe:
             break
-    found.sort(key=lambda item: (item[1] is None, -(item[1] or 0)))
+    found.sort(key=lambda item: (item[1] is not None, -(item[1] or 0)))
     return found[:limit]
 
 
@@ -1241,14 +1268,29 @@ class HostPreflight:
         # The temp dir is decided BEFORE the sqlite plan (#1822): a real run has
         # to know where it may write before it can promise a symlink into it.
         self.tmpdir = None
-        if self.tmp_base and not self.verdict:
-            self.tmpdir = tempfile.mkdtemp(prefix="local_ci_", dir=self.tmp_base)
-        if not self.tmpdir and not self.verdict and create:
-            # No filesystem could be measured (no `df`, no readable mount). The
-            # old behaviour — the ambient temp dir — is the only one left, and it
-            # is not worth a verdict of its own; the banner names it as the
-            # unmeasured fallback it is.
-            self.tmpdir = tempfile.mkdtemp(prefix="local_ci_")
+        # A PLAN creates nothing: the wrapper TERMs a plan and the atexit
+        # handler never runs, so `--plan` must not mkdtemp (review of #34).
+        if not self.verdict and create:
+            # A candidate that is readable but NOT writable must not sink the
+            # run: the per-mount decision keeps one directory per filesystem,
+            # so a configured-but-unwritable LOCAL_CI_TMPDIR can be the only
+            # survivor while another candidate is usable. Try each in turn,
+            # then the ambient temp dir; only then is it a host error.
+            bases = ([self.tmp_base] if self.tmp_base else []) + tmpdir_candidates()
+            for base in bases:
+                try:
+                    self.tmpdir = tempfile.mkdtemp(prefix="local_ci_", dir=base)
+                    break
+                except OSError:
+                    continue
+            if not self.tmpdir:
+                try:
+                    self.tmpdir = tempfile.mkdtemp(prefix="local_ci_")
+                except OSError as exc:
+                    raise ValueError(
+                        "no writable temporary directory for this run "
+                        f"({exc}) — set LOCAL_CI_TMPDIR to a writable path"
+                    ) from exc
         self.sqlite_state, self.sqlite_payload = sqlite3_ffi_plan(
             sqlite3_search_dirs())
         self.remedy_dir = None
@@ -1636,6 +1678,25 @@ def _shell_commands(body):
         if current:
             commands.append(current)
     return commands
+
+
+def _apt_commands(body):
+    """The apt/apt-get argv lists in `body`, read from COMMAND HEADS only.
+
+    A comment that mentions apt (`# apt-get is not needed here`) is not a
+    command: the raw-body search once classified a test block as an apt block
+    and skipped the test (review of #34).
+    """
+    found = []
+    for argv in _shell_commands(body):
+        argv = list(argv)
+        while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
+            argv.pop(0)
+        while argv and argv[0] in ("sudo", "env"):
+            argv.pop(0)
+        if argv and os.path.basename(argv[0]) in ("apt", "apt-get"):
+            found.append(argv)
+    return found
 
 
 def _standalone_apt_install(body):
@@ -2103,6 +2164,17 @@ class Runner:
                 # A run stopped by a failure never finishes this job; its
                 # result is not a success for a dependent job.
                 return "failure"
+            if (self.job_deadline is not None
+                    and time.monotonic() >= self.job_deadline):
+                # The deadline can expire BETWEEN steps (or a previous step
+                # can leave it expired under --keep-going): no further step
+                # may launch. Record the timeout once, then stop this job's
+                # loop exactly as a cancelled CI job does (review of #34).
+                if not self.job_cut_short:
+                    head = (f"[{job_id} {n}/{len(steps)}] "
+                            + (step_label(step) if isinstance(step, dict) else ""))
+                    self.job_timed_out(head)
+                break
             if not isinstance(step, dict):
                 continue
             self.run_step(job_id, step, n, len(steps), wf_env, job_env, job_wd, combo)
@@ -2513,7 +2585,8 @@ class Runner:
                       f"the output is under {absent}, which CI's clean checkout does not "
                       f"have. Not a CI failure. Pass --strict to count it.{RESET}")
                 return
-            if host and host[0] in LOCAL_ONLY_HOST_CLASSES:
+            if (host and host[0] in LOCAL_ONLY_HOST_CLASSES
+                    and not truncated and host_explains_failure(host, output)):
                 self.out.local_only.append(f"{head} (exit {code}; {host[0]})")
                 print(f"{YELLOW}⚠ {took} {head} (exit {code}) — LOCAL ONLY: "
                       f"{host[1]}. A host fact, not a CI failure. Pass --strict to "
@@ -2772,7 +2845,7 @@ class Runner:
     # ----------------------------------------------------------------- apt step
 
     def apt_step(self, body, head):
-        if not re.search(r"\bapt(-get)?\b", body):
+        if not _apt_commands(body):
             return None
         print(f"\n{BRIGHT}▶ {head}{RESET}")
         if not _standalone_apt_install(body):
@@ -3104,7 +3177,8 @@ def stream_command(cmd, cwd, env, cap=400_000, idle=0.0, deadline=None):
     proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     fd = proc.stdout.fileno()
-    pending = b""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    pending = ""
     last = time.monotonic()
     hung_for = None
     timed_out = False
@@ -3138,6 +3212,24 @@ def stream_command(cmd, cwd, env, cap=400_000, idle=0.0, deadline=None):
             else:
                 dropped = True
 
+    def drain(text):
+        """Emit complete lines; keep the unterminated tail BOUNDED.
+
+        A command that prints progress without newlines used to grow `pending`
+        with ALL of its output before emit ever ran (review of #34): the
+        capture cap in emit only applies once text is emitted. The tail is
+        emitted once it is large, and masking still holds across that boundary
+        through emit's own lookbehind.
+        """
+        nonlocal pending
+        pending += text
+        if "\n" in pending:
+            complete, _, pending = pending.rpartition("\n")
+            emit(complete + "\n")
+        if len(pending) > 65536:
+            emit(pending)
+            pending = ""
+
     try:
         while True:
             wait = 1.0
@@ -3164,17 +3256,29 @@ def stream_command(cmd, cwd, env, cap=400_000, idle=0.0, deadline=None):
                 continue
             chunk = os.read(fd, 65536)
             if not chunk:
-                break  # EOF: the step closed its own output
+                # EOF ends the OUTPUT, not the step: a step may close its
+                # streams and keep working. Supervise its exit against the
+                # same idle/deadline bounds instead of falling into the fixed
+                # wait in `finally` (review of #34) — that wait could kill a
+                # step that still had job time, or run past the deadline
+                # without a timeout verdict.
+                while proc.poll() is None:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        timed_out = True
+                        break
+                    if idle and time.monotonic() - last > idle:
+                        hung_for = idle
+                        break
+                    time.sleep(0.05)
+                break
             last = time.monotonic()
-            pending += chunk
-            if b"\n" in pending:
-                complete, _, pending = pending.rpartition(b"\n")
-                emit(complete.decode("utf-8", "replace") + "\n")
+            drain(decoder.decode(chunk))
+        drain(decoder.decode(b"", final=True))
         if pending:
             # A final partial line is real output: flush it before the report,
             # so a hang is diagnosed with the step's own last words on screen.
-            emit(pending.decode("utf-8", "replace"))
-            pending = b""
+            emit(pending)
+            pending = ""
         emit("", final=True)  # flush a tail held back as a possible secret
         if timed_out:
             print(f"  {RED}job timeout:{RESET} the job's timeout-minutes deadline "
@@ -3438,6 +3542,60 @@ def restore_protected_files(snapshot, root, unreadable=()):
                 print(f"local_ci: WARNING could not restore {path}",
                       file=sys.stderr)
     return rewritten, removed, recreated, failed
+
+
+def acquire_checkout_lock(root):
+    """An exclusive inter-process lock for one checkout (review of #34).
+
+    The snapshot/restore pair rewrites protected files in place, so two gates
+    on the same checkout would otherwise interleave: B can snapshot A's
+    temporary bytes and, exiting last, restore them. The lock lives outside any
+    per-run TMPDIR (each run has its own) — in the checkout's git dir when
+    there is one. Returns the locked handle, or None when locking is
+    unavailable (the run then proceeds as before).
+    """
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    git_dir = root / ".git"
+    if git_dir.is_file():
+        # A worktree's .git is a file pointing at the real git dir.
+        try:
+            text = git_dir.read_text().strip()
+            if text.startswith("gitdir:"):
+                git_dir = (root / text.split(":", 1)[1].strip()).resolve()
+        except OSError:
+            pass
+    base = git_dir if git_dir.is_dir() else Path(tempfile.gettempdir())
+    path = base / "local_ci.lock"
+    try:
+        handle = open(path, "a+")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(f"local_ci: another run holds {path} — waiting for it",
+              file=sys.stderr)
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            handle.close()
+            return None
+    return handle
+
+
+def release_checkout_lock(handle):
+    if handle is None:
+        return
+    try:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except (ImportError, OSError):
+        pass
+    finally:
+        handle.close()
 
 
 def version_of(text):
@@ -3766,10 +3924,34 @@ def run(args):
     # plan and the atexit handler never runs) and must not gain the exit-3
     # failure mode on a full disk. `create=False` measures the host without
     # creating anything, and the runner's own plan branch prints the steps.
+    # Reclaiming what this run creates is registered BEFORE anything is
+    # created (review of #34): a usage error between the allocation and a
+    # trailing registration (an invalid LOCAL_CI_STEP_IDLE_MINUTES, say) used
+    # to leak the per-run TMPDIR on an ordinary exit.
+    run_temp_dirs = []
+
+    def _reclaim_run_temp(*_a):
+        for path in run_temp_dirs:
+            if path:
+                shutil.rmtree(path, ignore_errors=True)
+
+    # The gate is run under `bounded-command.sh --timeout`, which TERMs and then
+    # KILLs the process group on expiry — so `atexit` alone leaks the per-run
+    # TMPDIR (forklift#941 review). A signal handler reclaims it on the way out,
+    # and the cache sweep carries a `local_ci_*` arm as the backstop for a kill.
+    for _sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(_sig, lambda *_a: (_reclaim_run_temp(),
+                                             sys.exit(128 + int(_a[0]))))
+        except (ValueError, OSError):
+            pass  # not the main thread (a test harness) — atexit still applies
+    atexit.register(_reclaim_run_temp)
+
     try:
         host = HostPreflight(create=not args["plan"])
     except ValueError as exc:
         return err(str(exc))
+    run_temp_dirs.append(host.tmpdir)
     for line in host.plan_lines() if args["plan"] else host.banner_lines():
         print(line)
     # The idle window is the gate's bound on a step that stops producing output
@@ -3810,27 +3992,14 @@ def run(args):
     runner.host = host
     # The runner's own temp tree lives INSIDE the run's private TMPDIR, so one
     # cleanup removes everything the run created and nothing lands in the shared
-    # /tmp the gate just stopped using.
-    runner.runner_temp = tempfile.mkdtemp(prefix="local_ci_", dir=host.tmpdir)
+    # /tmp the gate just stopped using. A PLAN creates nothing (review of #34):
+    # it displays the path a real run would use.
+    if args["plan"]:
+        runner.runner_temp = Path(tempfile.gettempdir()) / "local_ci_runner"
+    else:
+        runner.runner_temp = tempfile.mkdtemp(prefix="local_ci_", dir=host.tmpdir)
+        run_temp_dirs.append(runner.runner_temp)
 
-    # The gate is run under `bounded-command.sh --timeout`, which TERMs and then
-    # KILLs the process group on expiry — so `atexit` alone leaks the per-run
-    # TMPDIR (forklift#941 review). A signal handler reclaims it on the way out,
-    # and the cache sweep carries a `local_ci_*` arm as the backstop for a kill.
-    run_temp_dirs = [host.tmpdir, runner.runner_temp]
-
-    def _reclaim_run_temp(*_a):
-        for path in run_temp_dirs:
-            if path:
-                shutil.rmtree(path, ignore_errors=True)
-
-    for _sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            signal.signal(_sig, lambda *_a: (_reclaim_run_temp(),
-                                             sys.exit(128 + int(_a[0]))))
-        except (ValueError, OSError):
-            pass  # not the main thread (a test harness) — atexit still applies
-    atexit.register(_reclaim_run_temp)
     if runner.absent_prefixes:
         print(f"  note     : this checkout has {len(runner.absent_prefixes)} "
               "gitignored/untracked path(s) that CI's clean checkout does not "
@@ -3842,27 +4011,44 @@ def run(args):
               "committed tree")
     protected_snapshot = {}
     protected_unreadable = set()
+    restore_protected = None
     if not args["plan"]:
+        # One checkout, one run: the snapshot/restore pair rewrites shared
+        # files (pubspec.lock, analysis_options.yaml), so concurrent gates on
+        # the same checkout must serialize or one run snapshots another's
+        # temporary bytes and restores them last (review of #34). Held from
+        # BEFORE the snapshot until AFTER the restore.
+        checkout_lock = acquire_checkout_lock(ROOT)
         protected_snapshot, protected_unreadable = snapshot_protected_files(ROOT)
         if protected_snapshot:
             print(f"  note     : snapshotted {len(protected_snapshot)} "
                   "protected file(s) (pubspec.lock, analysis_options.yaml) — "
                   "steps that mutate them (pub get/downgrade, analyze) are "
                   "restored when this run ends (#34, #38)")
+        restore_state = {"done": False}
 
         def _restore_protected():
-            rewritten, removed, recreated, failed = restore_protected_files(
-                protected_snapshot, ROOT, protected_unreadable)
-            if rewritten or removed or recreated or failed:
-                verdict = ("a step's mutation never survives this run"
-                           if not failed else
-                           f"{failed} restore(s) FAILED — see the WARNING "
-                           "lines above")
-                print(f"\nlocal_ci: protected files vs their pre-run state "
-                      f"({rewritten} rewritten, {removed} removed, "
-                      f"{recreated} recreated, {failed} failed) — "
-                      f"{verdict} (#34, #38)")
+            """Restore, release the checkout lock, and return the failed count."""
+            if restore_state["done"]:
+                return 0
+            restore_state["done"] = True
+            try:
+                rewritten, removed, recreated, failed = restore_protected_files(
+                    protected_snapshot, ROOT, protected_unreadable)
+                if rewritten or removed or recreated or failed:
+                    verdict = ("a step's mutation never survives this run"
+                               if not failed else
+                               f"{failed} restore(s) FAILED — see the WARNING "
+                               "lines above")
+                    print(f"\nlocal_ci: protected files vs their pre-run state "
+                          f"({rewritten} rewritten, {removed} removed, "
+                          f"{recreated} recreated, {failed} failed) — "
+                          f"{verdict} (#34, #38)")
+                return failed
+            finally:
+                release_checkout_lock(checkout_lock)
 
+        restore_protected = _restore_protected
         atexit.register(_restore_protected)
     runner.run()
     runner.summary()
@@ -3873,7 +4059,14 @@ def run(args):
     # red was seen (#1845).
     if runner.out.failed:
         return 1
-    return 4 if runner.out.hung else 0
+    if runner.out.hung:
+        return 4
+    # Restoration runs BEFORE the success verdict, so a restore failure is a
+    # nonzero exit instead of an atexit line printed after exit 0 (review of
+    # #34). The atexit registration stays as the fallback for early exits.
+    if restore_protected is not None and restore_protected():
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -99,16 +99,28 @@ CORE_PIN="$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{print $2; exit}' 
 say "repo=$REPO_ROOT version=$VERSION core=$CORE_PIN"
 
 # ---------------------------------------------------------------- stage 1
-# `dependency_overrides` is a TOP-LEVEL pubspec key, so it starts at column 0.
-# An indented occurrence under a dependency name (e.g. a nested map) is not the
-# key pub reads, and a commented line is not an override either. YAML reads a
-# quoted key as the same mapping key, so all three spellings count.
-OVERRIDE_RE="^(dependency_overrides|\"dependency_overrides\"|'dependency_overrides')[[:space:]]*:"
+# `dependency_overrides` is a ROOT mapping key. A YAML document's root mapping
+# may itself be indented (Pub accepts it), so the anchor is the root mapping's
+# OWN indentation, read from the first key line — not column 0. Nested keys sit
+# deeper and stay exempt, and a commented line is not an override either. YAML
+# reads a quoted key as the same mapping key, so all three spellings count.
+override_re() {
+  local pubspec="$1" line indent root=0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" =~ ^(---|\.\.\.)[[:space:]]*$ ]] && continue
+    indent="${line%%[![:space:]]*}"
+    root=${#indent}
+    break
+  done < "$pubspec"
+  printf "^[ ]{%d}(dependency_overrides|\"dependency_overrides\"|'dependency_overrides')[[:space:]]*:" "$root"
+}
 
 
 guard_no_overrides() {
-  local pubspec="$1"
-  if grep -qE "$OVERRIDE_RE" "$pubspec"; then
+  local pubspec="$1" re
+  re="$(override_re "$pubspec")"
+  if grep -qE "$re" "$pubspec"; then
     return 1
   fi
   return 0
@@ -121,7 +133,8 @@ if [[ "$RUN_GUARD" == 1 ]]; then
   for candidate in "$PUBSPEC" "$REPO_ROOT/pubspec_overrides.yaml"; do
     [[ -f "$candidate" ]] || continue
     if ! guard_no_overrides "$candidate"; then
-      say "found: $(grep -nE "$OVERRIDE_RE" "$candidate" | head -3)"
+      re="$(override_re "$candidate")"
+      say "found: $(grep -nE "$re" "$candidate" | head -3)"
       fail "dependency_overrides present in $candidate — the v8 line must resolve from pub.dev with zero overrides."
     fi
   done
