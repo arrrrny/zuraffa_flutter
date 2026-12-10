@@ -82,6 +82,15 @@ done
 say() { printf '[flutter-smoke-gate] %s\n' "$*"; }
 fail() { say "FAIL: $*"; exit 1; }
 
+# A path as ONE YAML scalar. An unquoted `/tmp/review #34/repo` parses as
+# `/tmp/review` (the `#` starts a comment), so the consumer would resolve a
+# different package. Single quotes make everything literal; the only escape
+# YAML needs inside them is ' -> ''.
+yaml_scalar() {
+  local value="$1"
+  printf "'%s'" "${value//\'/\'\'}"
+}
+
 PUBSPEC="$REPO_ROOT/pubspec.yaml"
 [[ -f "$PUBSPEC" ]] || fail "no pubspec.yaml at $REPO_ROOT"
 
@@ -113,7 +122,11 @@ override_re() {
     root=${#indent}
     break
   done < "$pubspec"
-  printf "^[ ]{%d}(dependency_overrides|\"dependency_overrides\"|'dependency_overrides')[[:space:]]*:" "$root"
+  # `[{]?` covers the root mapping written as a flow mapping
+  # (`{dependency_overrides: {zuraffa: {path: …}}}`): the key is the same root
+  # key, only the container syntax differs. A nested key still sits deeper (or
+  # behind another key) and stays exempt.
+  printf "^[ ]{%d}[{]?[ ]*(dependency_overrides|\"dependency_overrides\"|'dependency_overrides')[[:space:]]*:" "$root"
 }
 
 
@@ -275,7 +288,7 @@ fi
 if [[ "$RUN_PATH" == 1 ]]; then
   say "stage 3/3: path consumer — zuraffa_flutter path: $REPO_ROOT"
   write_consumer "$TMP_ROOT/path" "  zuraffa_flutter:
-    path: $REPO_ROOT"
+    path: $(yaml_scalar "$REPO_ROOT")"
   run_consumer "path consumer ($REPO_ROOT)" "$TMP_ROOT/path"
 fi
 

@@ -1,5 +1,10 @@
 ## Unreleased
 
+- **The lock resolves the kernel line the smoke gate checks.** `zuraffa_core`
+  moves to `8.0.0-dev.18` with `zorphy_annotation 3.3.4`: the dev.17 kernel
+  declares `zorphy_annotation: ^3.3.3`, and 3.3.4 added extension members that
+  collide with its own, so a synthesized consumer no longer compiled.
+  `flutter analyze` and the 9 tests stay green on the new line.
 - **Zero-override Flutter consumer smoke gate** (`tools/flutter_smoke_gate.sh`,
   issue #30): proves a fresh Flutter app resolves `zuraffa_flutter` (and the
   `zuraffa` core it re-exports) **from pub.dev with zero

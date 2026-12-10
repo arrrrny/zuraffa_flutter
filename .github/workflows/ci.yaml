@@ -79,6 +79,18 @@ jobs:
           dart pub global run zuraffa_codegen:zfa self-host verify --strict \
             --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
+          # The emitter drops `dev_dependencies:` when it rewrites the target
+          # pubspec, and verifying the copy it just rewrote cannot see that
+          # drift. Assert the drop is the ONLY pubspec change it made, so any
+          # other emitter regression is caught here instead of hidden. The
+          # block itself should be retained by the emitter (upstream fix).
+          awk '/^dev_dependencies:/{skip=1; next}
+               skip && /^[^[:space:]#]/{skip=0}
+               !skip' pubspec.yaml > "$scratch/pubspec-expected.yaml"
+          if ! diff -u "$scratch/pubspec-expected.yaml" "$target/pubspec.yaml"; then
+            echo "self-host emit changed the pubspec beyond the known dev_dependencies drop:" >&2
+            exit 1
+          fi
           # The emitter must not have touched the real checkout.
           if ! git diff --quiet -- lib pubspec.yaml; then
             echo "self-host emit mutated the checkout:" >&2

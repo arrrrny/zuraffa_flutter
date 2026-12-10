@@ -253,10 +253,18 @@ def _scalar(tok):
 
 
 def _looks_like_pair(rest):
-    """`key: value` / `key:` — but not a plain scalar that merely contains a colon."""
-    if rest[:1] in ("'", '"', "[", "{"):
+    """`key: value` / `key:` — but not a plain scalar that merely contains a colon.
+
+    A quoted key (`- "run": exit 1`) is the same mapping entry as its bare
+    spelling: rejecting every entry that starts with a quote made parse_seq
+    return it as a string, which run_combo then silently skipped (review of
+    #34). A flow collection (`[...]`, `{...}`) is not this compact-mapping
+    shape: `_scalar` reads the flow mapping itself.
+    """
+    if rest[:1] in ("[", "{"):
         return False
-    return bool(re.match(r"^[A-Za-z_][\w.\-]*\s*:(?:\s|$)", rest))
+    return bool(re.match(r"^(?:'[^']*'|\"[^\"]*\"|[A-Za-z_][\w.\-]*)\s*:(?:\s|$)",
+                         rest))
 
 
 def _next_content(lines, i):
@@ -660,7 +668,11 @@ def eval_condition(text, ctx, unresolved):
     if t == "success()":
         return ctx.get("job_ok", True)
     if t == "failure()":
-        return not ctx.get("job_ok", True)
+        # At job scope the recorded prerequisite outcomes are the fact: a need
+        # that FAILED makes failure() true, a need that was SKIPPED does not
+        # (GitHub's failure() detects an actual ancestor failure). The key is
+        # absent at step scope, where the job's own state decides.
+        return ctx.get("job_failed", not ctx.get("job_ok", True))
     for op, fn in (("||", any), ("&&", all)):
         parts = _split_top(t, op)
         if len(parts) > 1:
@@ -2063,15 +2075,20 @@ class Runner:
             needs = needs or []
             recorded = {n: outcomes[n] for n in needs if n in outcomes}
             needs_ok = all(o == "success" for o in recorded.values())
+            # A prerequisite that was SKIPPED blocks an ordinary dependent
+            # exactly like a failed one, but `failure()` must not read it as an
+            # ancestor failure (review of #34) — the two facts are kept apart.
+            needs_failed = any(o == "failure" for o in recorded.values())
             cond = str(job.get("if", "") or "") if isinstance(job, dict) else ""
             if recorded and not needs_ok and not STATUS_FN_RE.search(cond):
                 self.skip_job(job_id, "needs " + ", ".join(
                     f"{n}={recorded[n]}" for n in needs if n in recorded))
                 outcomes[job_id] = "skipped"
                 continue
-            outcomes[job_id] = self.run_job(job_id, job, wf_env, needs_ok)
+            outcomes[job_id] = self.run_job(job_id, job, wf_env, needs_ok,
+                                           needs_failed)
 
-    def run_job(self, job_id, job, wf_env, needs_ok=True):
+    def run_job(self, job_id, job, wf_env, needs_ok=True, needs_failed=False):
         if not isinstance(job, dict):
             self.skip_job(job_id, "job is not a mapping")
             return "skipped"
@@ -2083,7 +2100,8 @@ class Runner:
         if combos is None:
             self.skip_job(job_id, "strategy.matrix is dynamic — could not be expanded")
             return "skipped"
-        results = [self.run_combo(job_id, job, wf_env, combo, needs_ok)
+        results = [self.run_combo(job_id, job, wf_env, combo, needs_ok,
+                                  needs_failed)
                    for combo in combos]
         if "failure" in results:
             return "failure"
@@ -2091,7 +2109,8 @@ class Runner:
             return "success"
         return "skipped"
 
-    def run_combo(self, job_id, job, wf_env, combo, needs_ok=True):
+    def run_combo(self, job_id, job, wf_env, combo, needs_ok=True,
+                  needs_failed=False):
         label = job_id if not combo else f"{job_id} [matrix: " + ", ".join(
             f"{k}={v}" for k, v in combo.items()) + "]"
         # `if: false` is a condition, not an absent key; and at job scope
@@ -2102,6 +2121,7 @@ class Runner:
             probe = []
             job_ctx = self.ctx_for(wf_env, {}, {}, combo)
             job_ctx["job_ok"] = needs_ok
+            job_ctx["job_failed"] = needs_failed
             verdict = eval_condition(cond, job_ctx, probe)
             if verdict is not True:
                 self.skip_job(label, f"if: {cond}" +
@@ -2175,7 +2195,18 @@ class Runner:
                             + (step_label(step) if isinstance(step, dict) else ""))
                     self.job_timed_out(head)
                 break
+            if self.job_cut_short:
+                # The idle watchdog or the deadline killed a step: CI would
+                # have cancelled this job, so no later step may run even when
+                # --keep-going keeps the RUN alive for independent jobs
+                # (review of #34).
+                break
             if not isinstance(step, dict):
+                # An unreadable step is not "nothing to do": silently
+                # continuing let the gate pass without running it (a quoted
+                # key used to parse as a string, review of #34).
+                self.fail(f"[{job_id} {n}/{len(steps)}] (invalid step entry)",
+                          "a step must be a mapping", None)
                 continue
             self.run_step(job_id, step, n, len(steps), wf_env, job_env, job_wd, combo)
         # A job-level continue-on-error makes GitHub record the job as
@@ -2765,7 +2796,11 @@ class Runner:
             if pattern in uses:
                 if pattern == "rust-toolchain":
                     self.note_pinned_toolchain(wants)
-                self.assert_toolchain(head, tool, version_keys, vargs, wants, job_wd)
+                soft = soft_setting(
+                    step.get("continue-on-error"),
+                    getattr(self, "current_ctx", None) or self.base_ctx(None))
+                self.assert_toolchain(head, tool, version_keys, vargs, wants,
+                                      job_wd, soft)
                 return
 
         print(f"\n{YELLOW}▶ {head}{RESET}\n  {YELLOW}SKIP{RESET} action {uses} "
@@ -2793,12 +2828,30 @@ class Runner:
         if value:
             self.pinned_toolchain = value
 
-    def assert_toolchain(self, head, tool, version_keys, vargs, wants, job_wd):
+    def assert_toolchain(self, head, tool, version_keys, vargs, wants, job_wd,
+                         soft=False):
         print(f"\n{BRIGHT}▶ {head}{RESET}")
         exe = shutil.which(tool)
-        got_line = tool_version(exe, vargs)
-        got = version_of(got_line) or got_line
         ctx = getattr(self, "current_ctx", None) or self.base_ctx(None)
+        # The version probe is work under the job's deadline like any step: a
+        # final setup step starting with one second left must not outlive
+        # timeout-minutes inside a 60s probe (review of #34). The probe gets
+        # the remaining budget; an expired one is the job timeout.
+        got_line = ""
+        if exe:
+            probe_timeout = 60
+            if self.job_deadline is not None:
+                remaining = self.job_deadline - time.monotonic()
+                if remaining <= 0:
+                    self.job_timed_out(head)
+                    return
+                probe_timeout = min(probe_timeout, remaining)
+            got_line = tool_version(exe, vargs, timeout=probe_timeout)
+            if (self.job_deadline is not None
+                    and time.monotonic() >= self.job_deadline):
+                self.job_timed_out(head)
+                return
+        got = version_of(got_line) or got_line
         wants_version, version_key = None, None
         for key in version_keys:
             if key in wants:
@@ -2822,8 +2875,12 @@ class Runner:
                 self.out.skipped.append(f"{head}: {version_key} {rel} not found")
                 return
         if not exe:
-            self.out.failed.append(f"{head} ({tool} not installed)")
-            print(f"  {RED}✗{RESET} {tool} is NOT installed — this step would fail in CI too")
+            # The same failure handler a shell step uses, with the evaluated
+            # continue-on-error: an untolerated missing tool must mark the job
+            # failed (so implicit-success steps and dependents do not treat it
+            # as a pass), while a tolerated one stays advisory (review of #34).
+            self.fail(head, f"{tool} is NOT installed — this step would fail "
+                            "in CI too", None, soft=soft)
             return
         self.report_toolchain_targets(head, tool, wants)
         if not wants_version or wants_version.lower() in ("stable", "beta", "dev",
@@ -2858,8 +2915,19 @@ class Runner:
             self.out.skipped.append(f"{head}: apt block mixed with other commands")
             return True
         print(f"  {YELLOW}SKIP{RESET} apt-get is Linux-only; checking the local equivalent")
-        names = [a or b or c for a, b, c in
-                 re.findall(r"'([\w.+-]+)'|\"([\w.+-]+)\"|([A-Za-z][\w.+-]*-dev)\b", body)]
+        # Package names come from the PARSED install arguments, exactly as the
+        # shell would pass them: a quoted name and a bare one are the same
+        # package, and `sudo apt-get install -y sqlite3` must probe sqlite3 too
+        # (the old body regex only saw quoted names or `*-dev`) (review of #34).
+        names = []
+        for argv in _apt_commands(body):
+            words = argv[1:]
+            if "install" not in words:
+                continue
+            for word in words[words.index("install") + 1:]:
+                if word.startswith("-"):
+                    continue
+                names.append(word.split("=", 1)[0])
         for name in dict.fromkeys(names):
             equiv = APT_EQUIVALENTS.get(name)
             if not equiv:
@@ -2977,6 +3045,16 @@ class Runner:
         if SECRETS_BLANKED:
             print(f"  {YELLOW}·{RESET} secrets blanked (no local value): "
                   f"{', '.join(SECRETS_BLANKED)}")
+
+
+def _secret_spans(text, value):
+    """`(start, end)` of every occurrence of `value` in `text` (overlaps too)."""
+    spans = []
+    start = text.find(value)
+    while start != -1:
+        spans.append((start, start + len(value)))
+        start = text.find(value, start + 1)
+    return spans
 
 
 def mask_secrets(text):
@@ -3200,6 +3278,21 @@ def stream_command(cmd, cwd, env, cap=400_000, idle=0.0, deadline=None):
                     if tail.endswith(value[:k]):
                         keep = k
                         break
+            # Never split a COMPLETE match: if the held suffix starts inside
+            # one (a secret that ends with a proper prefix of itself, e.g.
+            # "abab"), neither the emitted part nor the flush would ever hold
+            # the full match, and both print unmasked (review of #34). Give
+            # back just enough that every complete match stays whole; a
+            # match ending exactly at the boundary is still held, so secrets
+            # that genuinely span chunks stay covered.
+            while keep:
+                boundary = len(text) - keep
+                straddling = [e for value in secret_values
+                              for s, e in _secret_spans(text, value)
+                              if s < boundary < e]
+                if not straddling:
+                    break
+                keep = min(keep, len(text) - max(straddling))
             if keep:
                 text, carry = text[:-keep], text[-keep:]
         text = mask_secrets(text)
@@ -3405,11 +3498,12 @@ def step_label(step):
     return (first[:70] if first else "(unnamed step)")
 
 
-def tool_version(exe, args=("--version",)):
+def tool_version(exe, args=("--version",), timeout=60):
     if not exe:
         return ""
     try:
-        out = subprocess.run([exe, *args], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([exe, *args], capture_output=True, text=True,
+                             timeout=timeout)
         text = (out.stdout or "") + (out.stderr or "")
         return text.strip().split("\n")[0].strip()
     except Exception:
@@ -3497,6 +3591,30 @@ def snapshot_protected_files(root):
     return found, unreadable
 
 
+def replace_bytes(path, data):
+    """Atomically replace `path`'s bytes with `data`.
+
+    A direct `write_bytes` truncates first, so a write that fails partway
+    (EFBIG on a file-size limit, ENOSPC, a killed process) leaves the
+    protected file truncated or half-written and the restore has nothing to
+    recover from (review of #34). The snapshot is written to a temporary file
+    beside the destination, closed successfully, then renamed over it: a
+    failed write leaves the destination untouched.
+    """
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".local_ci",
+                              dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def restore_protected_files(snapshot, root, unreadable=()):
     """Put every protected file back exactly as snapshotted.
 
@@ -3522,7 +3640,7 @@ def restore_protected_files(snapshot, root, unreadable=()):
         try:
             if path in snapshot:
                 if path.read_bytes() != snapshot[path]:
-                    path.write_bytes(snapshot[path])
+                    replace_bytes(path, snapshot[path])
                     rewritten += 1
             else:
                 path.unlink()
@@ -3535,7 +3653,7 @@ def restore_protected_files(snapshot, root, unreadable=()):
         if path not in seen:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
+                replace_bytes(path, data)
                 recreated += 1
             except OSError:
                 failed += 1
@@ -3935,14 +4053,29 @@ def run(args):
             if path:
                 shutil.rmtree(path, ignore_errors=True)
 
+    # Protected-file restoration state, shared with the signal handler below:
+    # `restoring` defers a termination that would abandon a half-finished
+    # restore, `pending` is the signal to re-raise once it completes, and
+    # `done` is set only AFTER the restore really finished (review of #34).
+    restore_state = {"done": False, "restoring": False, "pending": None}
+
     # The gate is run under `bounded-command.sh --timeout`, which TERMs and then
     # KILLs the process group on expiry — so `atexit` alone leaks the per-run
     # TMPDIR (forklift#941 review). A signal handler reclaims it on the way out,
     # and the cache sweep carries a `local_ci_*` arm as the backstop for a kill.
+    def _on_signal(signum, *_a):
+        if restore_state["restoring"]:
+            # The restore owns the protected files right now: remember the
+            # termination and re-raise it after the restore, never exit into
+            # a half-restored checkout.
+            restore_state["pending"] = signum
+            return
+        _reclaim_run_temp()
+        sys.exit(128 + int(signum))
+
     for _sig in (signal.SIGTERM, signal.SIGINT):
         try:
-            signal.signal(_sig, lambda *_a: (_reclaim_run_temp(),
-                                             sys.exit(128 + int(_a[0]))))
+            signal.signal(_sig, _on_signal)
         except (ValueError, OSError):
             pass  # not the main thread (a test harness) — atexit still applies
     atexit.register(_reclaim_run_temp)
@@ -3995,7 +4128,14 @@ def run(args):
     # /tmp the gate just stopped using. A PLAN creates nothing (review of #34):
     # it displays the path a real run would use.
     if args["plan"]:
-        runner.runner_temp = Path(tempfile.gettempdir()) / "local_ci_runner"
+        # Display-only, and no tempfile.gettempdir(): its first call tries to
+        # CREATE a probe file and raises when no candidate is writable, which
+        # would stop a plan before it printed a step (review of #34). The
+        # preflight already measured the base a real run would use; a host
+        # with none gets a fixed placeholder.
+        display_base = host.tmpdir or host.tmp_base
+        runner.runner_temp = (Path(display_base, "local_ci_runner")
+                              if display_base else Path("local_ci_runner"))
     else:
         runner.runner_temp = tempfile.mkdtemp(prefix="local_ci_", dir=host.tmpdir)
         run_temp_dirs.append(runner.runner_temp)
@@ -4025,13 +4165,11 @@ def run(args):
                   "protected file(s) (pubspec.lock, analysis_options.yaml) — "
                   "steps that mutate them (pub get/downgrade, analyze) are "
                   "restored when this run ends (#34, #38)")
-        restore_state = {"done": False}
-
         def _restore_protected():
             """Restore, release the checkout lock, and return the failed count."""
             if restore_state["done"]:
                 return 0
-            restore_state["done"] = True
+            restore_state["restoring"] = True
             try:
                 rewritten, removed, recreated, failed = restore_protected_files(
                     protected_snapshot, ROOT, protected_unreadable)
@@ -4046,7 +4184,21 @@ def run(args):
                           f"{verdict} (#34, #38)")
                 return failed
             finally:
+                # Checkout links go while the lock is still held: released
+                # first, another run could acquire it and trust a link this
+                # callback then deletes (review of #34).
+                _remove_checkout_links()
                 release_checkout_lock(checkout_lock)
+                restore_state["done"] = True
+                restore_state["restoring"] = False
+                pending = restore_state["pending"]
+                if pending:
+                    # A termination that arrived mid-restore is honoured now,
+                    # with the default disposition, from a normal or an
+                    # atexit path alike.
+                    restore_state["pending"] = None
+                    signal.signal(pending, signal.SIG_DFL)
+                    os.kill(os.getpid(), pending)
 
         restore_protected = _restore_protected
         atexit.register(_restore_protected)
