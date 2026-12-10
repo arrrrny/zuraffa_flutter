@@ -1,3 +1,31 @@
+## Unreleased
+
+- **The lock resolves the kernel line the smoke gate checks.** `zuraffa_core`
+  moves to `8.0.0-dev.18` with `zorphy_annotation 3.3.4`: the dev.17 kernel
+  declares `zorphy_annotation: ^3.3.3`, and 3.3.4 added extension members that
+  collide with its own, so a synthesized consumer no longer compiled.
+  `flutter analyze` and the 9 tests stay green on the new line.
+- **Zero-override Flutter consumer smoke gate** (`tools/flutter_smoke_gate.sh`,
+  issue #30): proves a fresh Flutter app resolves `zuraffa_flutter` (and the
+  `zuraffa` core it re-exports) **from pub.dev with zero
+  `dependency_overrides`**, analyzes, and renders all five emitted bridges
+  under `flutter test`. The gate refuses an injected override, and that
+  negative path runs on every CI invocation (`--verify-guard`).
+- **The committed lock now resolves the v8 line it declares.** `pubspec.yaml`
+  asked for `zuraffa: ^8.0.0-dev.14` while `pubspec.lock` still pinned
+  `8.0.0-dev.13`/`zuraffa_core 8.0.0-dev.13`; `flutter pub get
+  --enforce-lockfile` failed with `Unable to satisfy pubspec.yaml using
+  pubspec.lock`. Regenerated: `zuraffa` and `zuraffa_core` both `8.0.0-dev.14`.
+- **First behavioural test suite** (`test/bridges_test.dart`, 9 tests): the
+  emitted façade previously shipped with no tests, so `flutter test` failed
+  with `Test directory "test" not found`. The suite pins what the five bridges
+  *do* — delegate to their builder, compose in one tree, stay
+  `const`-constructible `StatelessWidget`s, and let a builder exception
+  propagate out of the frame.
+- **CI runs the test suite and the smoke gate**; the format step now covers
+  `test/` alongside `lib/`, and `scripts/local_ci.sh` runs the same jobs
+  locally.
+
 ## [8.0.0-dev.17] - 2026-12-10
 
 ### Changed

@@ -25,23 +25,63 @@ jobs:
         run: flutter pub get
 
       - name: Format
-        run: dart format --output=none --set-exit-if-changed lib
+        run: dart format --output=none --set-exit-if-changed lib test
 
       - name: Analyze
         run: flutter analyze
 
+      - name: Test
+        # Concurrency is capped at 2 — this host's fleet guard (forklift#176).
+        run: flutter test --concurrency=2
+
+      - name: Zero-override Flutter consumer gate
+        # The emitted façade must be consumable from pub.dev with zero
+        # `dependency_overrides`; `--verify-guard` also proves the negative
+        # path (an injected override is refused). Issue #30.
+        run: ./tools/flutter_smoke_gate.sh --verify-guard
+
       - name: The facade is 100% generated
-        # `verify --strict` re-emits and diffs, failing on a differing file or on
-        # any extra file under lib/ the emitter never produced.
+        # `self-host emit` REWRITES the target pubspec (it drops the
+        # `dev_dependencies:` block), so it must never run against this
+        # checkout: a green verify here would leave the tree mutated for the
+        # next job. Emit + verify run against a throwaway copy of the repo and
+        # the real tree is asserted clean afterwards.
         run: |
           set -euo pipefail
+          # `self-host verify` reads `git archive HEAD`, so an uncommitted
+          # change under lib/ or pubspec.yaml is invisible to it while every
+          # other step sees it: a mixed snapshot must never report a
+          # merge-gate pass. CI's checkout is always clean; this guard only
+          # fires in a developer's working tree (review of PR #34).
+          # Untracked files count too: `git archive HEAD` omits them, so
+          # `lib/extra.dart` would be verified by nothing (review of PR #34).
+          untracked=$(git ls-files --others --exclude-standard -- lib)
+          if ! git diff --quiet -- lib pubspec.yaml || \
+             ! git diff --cached --quiet -- lib pubspec.yaml || \
+             [ -n "$untracked" ]; then
+            echo "uncommitted changes under lib/ or pubspec.yaml:" >&2
+            git --no-pager diff --stat -- lib pubspec.yaml >&2
+            git --no-pager diff --cached --stat -- lib pubspec.yaml >&2
+            [ -z "$untracked" ] || printf 'untracked:\n%s\n' "$untracked" >&2
+            echo "commit or stash them first — the facade check verifies HEAD" >&2
+            exit 1
+          fi
           dart pub global activate zuraffa_codegen
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)
+          target="$scratch/checkout"
+          mkdir -p "$target"
+          git archive HEAD | tar -x -C "$target"
           dart pub global run zuraffa_codegen:zfa self-host emit \
-            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
           dart pub global run zuraffa_codegen:zfa self-host verify --strict \
-            --zuraffa "$scratch/zuraffa" --zuraffa-flutter . \
+            --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
+          # The emitter must not have touched the real checkout.
+          if ! git diff --quiet -- lib pubspec.yaml; then
+            echo "self-host emit mutated the checkout:" >&2
+            git --no-pager diff --stat -- lib pubspec.yaml >&2
+            exit 1
+          fi

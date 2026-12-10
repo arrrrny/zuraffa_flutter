@@ -213,3 +213,48 @@ This applies to every Dart/Flutter repo in the fleet. A repo whose publish
 flow already runs the lockfile dance (see each repo's `PUBLISH.md`) still owes
 the chore issue for whatever `pub outdated` reports.
 <!-- dependency-bump-rule:end -->
+<!-- smoke-gate:begin -->
+## The emit gate, the test gate, and the zero-override consumer gate
+
+`lib/` is emitted, so "it compiles" is not the whole gate. Three commands
+answer three different questions, and all three run in CI
+(`.github/workflows/ci.yaml`) and locally:
+
+| Command | Question it answers |
+|---|---|
+| `zfa_codegen self-host verify --strict --zuraffa <dir> --zuraffa-flutter <dir> --core-barrel <path>` | Is `lib/` byte-identical to what the generator emits? |
+| `flutter test --concurrency=2` | Do the emitted bridges still behave (delegate, compose, const-construct, propagate)? |
+| `./tools/flutter_smoke_gate.sh --verify-guard` | Can a FRESH Flutter app consume this package from pub.dev with **zero `dependency_overrides`**? |
+
+Run the façade check the way CI does (the "facade is 100% generated" step in
+`.github/workflows/ci.yaml`): emit into a throwaway copy of `git archive HEAD`
+and pass `--zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target"
+--core-barrel "$core_barrel"`. From the repo root with no targets, the command
+defaults to `./zuraffa` and `./zuraffa_flutter` and refuses the missing target
+pubspecs before it ever checks this repository's `lib/`.
+
+`./scripts/local_ci.sh` runs the workflow's jobs locally (it parses
+`.github/workflows/*` at run time, so the two cannot drift). It is the merge
+gate for this repo.
+
+**Why the smoke gate exists.** `flutter pub get` in THIS checkout can succeed
+for the wrong reason: a path override or a stale lock hides every constraint
+regression from the graph a real consumer resolves. The gate materializes a
+throwaway app under `$TMPDIR`, resolves it from pub.dev, and runs
+`flutter pub get` + `flutter analyze` + `flutter test` there. It also proves
+its own negative path — an injected `dependency_overrides` block must be
+refused, and that assertion runs on every CI invocation.
+
+**The gate pins `zuraffa_core` to the lock's resolved version.** On a v8
+prerelease line the kernel genuinely skews: the published
+`zuraffa 8.0.0-dev.14` declares `zuraffa_core: ^8.0.0-dev.14` but does not
+compile against `8.0.0-dev.15` (arrrrny/zuraffa#2388). The pin is a normal
+pub.dev constraint in the consumer's own pubspec — never a
+`dependency_overrides` entry — so the zero-override property stays real.
+Drop the pin once #2388 ships a matching `zuraffa`.
+
+**Gotcha that cost a cycle:** the consumer pubspec is written from an
+**unquoted** heredoc, so a backtick in a YAML comment is executed by the shell
+and its output (a `zfa` usage dump) lands inside `pubspec.yaml`. Keep
+shell metacharacters out of generated YAML comments, or quote the heredoc.
+<!-- smoke-gate:end -->
