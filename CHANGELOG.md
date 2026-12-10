@@ -1,3 +1,11 @@
+## 8.0.0-dev.20
+
+- **Re-emitted against `zuraffa_codegen 8.0.0-dev.18` / `zuraffa_core
+  8.0.0-dev.20`.** The tree had drifted: `lib/` was stamped `dev.14` while the
+  package declared dev.19, and the v7 `test/` tree still imported the retired
+  library. Both are gone — `lib/` is now generator output only, verified
+  byte-identical by `zfa self-host verify --strict`.
+
 ## [8.0.0-dev.19] - 2026-12-10
 
 ### Changed
