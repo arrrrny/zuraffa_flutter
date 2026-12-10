@@ -1,3 +1,11 @@
+## [8.0.0-dev.17] - 2026-12-10
+
+### Changed
+
+- **`zuraffa: ^8.0.0-dev.17`**, released in lockstep with the core package from
+  the same driver. Flutter had sat three dev releases behind; it now moves with
+  the fleet.
+
 ## 8.0.0-dev.14
 
 - **Re-emitted against `zuraffa_codegen 8.0.0-dev.14`** from
