@@ -1,3 +1,11 @@
+## [8.0.0-dev.19] - 2026-12-10
+
+### Changed
+
+- **Aligned to `zuraffa: ^8.0.0-dev.19`.** The Flutter facade re-resolves against
+  the Layer 3 runtime at the same dev line, so the bridges are exercised against
+  the facade that core 8.0.0-dev.19 and zorphy 3.3.5 produce.
+
 ## Unreleased
 
 - **The lock resolves the kernel line the smoke gate checks.** `zuraffa_core`
