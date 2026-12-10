@@ -31,9 +31,10 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
-      - name: Test
-        # Concurrency is capped at 2 — this host's fleet guard (forklift#176).
-        run: flutter test --concurrency=2
+      # No test step: the facade is six emitted files with no test tree (v7's
+      # tests live on v7-maintenance). `flutter test` with no test directory
+      # fails, so the step tested nothing. The proof here is `flutter analyze`
+      # plus the byte-for-byte verify gate below.
 
       - name: Zero-override Flutter consumer gate
         # The emitted façade must be consumable from pub.dev with zero
