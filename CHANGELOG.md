@@ -1,3 +1,11 @@
+## [8.0.0-dev.21] - 2026-12-10
+
+### Changed
+
+- **On the fleet's dev.21 line.** `zuraffa: ^8.0.0-dev.21`.
+- Re-emitted against `zuraffa_core` 8.0.0-dev.21 (`zfa self-host emit`), so the
+  tree is byte-identical to its emitter again.
+
 ## 8.0.0-dev.20
 
 - **Re-emitted against `zuraffa_codegen 8.0.0-dev.18` / `zuraffa_core
