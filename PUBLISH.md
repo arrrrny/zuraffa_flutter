@@ -5,7 +5,7 @@
 ## Package Manager
 
 - **Type**: `pub.dev`
-- **Packages**: `zuraffa_flutter` (Flutter code-generation package; the CLI lives in `~/Developer/zuraffa`)
+- **Packages**: `zuraffa_flutter` (Flutter facade; the `zfa` CLI lives in `~/Developer/zuraffa_codegen`)
 - **Public packages**: `zuraffa_flutter`
 - **Private packages**: none in this repo
 - **Note**: this repo has no release scripts of its own. The coordinated release
@@ -17,8 +17,8 @@ There are no `scripts/` release helpers here. The release is driven from
 `~/Developer/zuraffa`:
 
 - **Release core + this package**: `~/Developer/zuraffa/scripts/publish.sh <version>`
-  (also rebuilds the `zuraffa-zed` WASM extension, commits/tags/pushes `zuraffa`,
-  then bumps and publishes `zuraffa_flutter` at the same version)
+  (commits/tags/pushes `zuraffa`, then bumps and publishes `zuraffa_flutter` at
+  the same version)
 - **GitHub binaries (optional)**: `~/Developer/zuraffa/scripts/release.sh <version>`
 - **Back to local path deps (optional)**: `~/Developer/zuraffa/scripts/restore_dev.sh`
 
@@ -41,7 +41,9 @@ Manual variant, if the driver cannot be used:
 1. Bump `version:` in `pubspec.yaml` and add the `## [<version>]` section at the
    top of `CHANGELOG.md`; pin `zuraffa: ^<version>` to the freshly published core.
 2. Verify: `dart pub publish --dry-run` must report **0 warnings**.
-3. Verify: `flutter analyze` and `flutter test --concurrency=2`.
+3. Verify: `flutter analyze` and `(cd verification && flutter test --concurrency=2)`
+   (the widget tests live in the sibling `verification/` harness; the root
+   package has no `test/` tree).
 4. Commit `Prepare for publishing version <version>`, push, open a PR, merge.
 5. Tag the merge commit on `master`: `git tag -a v<version> -m "zuraffa_flutter <version>"`
    and `git push origin v<version>`.
@@ -56,15 +58,16 @@ unprefixed tags here — that convention belongs to `zuraffa_ui`, a different re
 
 ## Notes and gotchas
 
-- **`dart pub publish` uploads the working tree, not git.** This repo has **no
-  `.pubignore`**, so ordinary `.gitignore` semantics apply. (Contrast
-  `zuraffa_ui`, where `.pubignore` *replaces* `.gitignore` rather than stacking on
-  it.) Publish from a clean checkout so `build/`, `coverage/` and generated
-  artifacts stay out of the archive.
-- **`AGENTS.md` is untracked and not gitignored**, so it is uploaded with the
-  package. Add it to `.gitignore` (or add a `.pubignore`) if agent instructions
-  should not ship to consumers.
-- **Test concurrency is capped at 2** (`flutter test --concurrency=2`) — the
+- **`dart pub publish` uploads the working tree, not git.** This repo has a
+  `.pubignore`, which **replaces** `.gitignore` for the publish set (they do not
+  stack): every gitignored path is repeated there, and repo-only content
+  (`.specify/`, `.zread/`, `tools/`, `scripts/`, `verification/`, `AGENTS.md`)
+  is excluded explicitly. A test in `verification/test/pubignore_test.dart`
+  guards the mirror. Publish from a clean checkout anyway so untracked build
+  output cannot slip in.
+- **`AGENTS.md` is tracked but excluded from the archive** by `.pubignore`, so
+  agent instructions do not ship to consumers.
+- **Test concurrency is capped at 2** (`(cd verification && flutter test --concurrency=2)`) — the
   machine is shared. Running several suites at once produces spurious failures
   (e.g. `test/vpc/plugins/vpc_records_test.dart` fails under load and passes in
   isolation). Re-run a suspect file alone before treating it as a regression.

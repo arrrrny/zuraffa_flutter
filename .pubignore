@@ -1,10 +1,21 @@
 # `dart pub publish` prefers `.pubignore` over `.gitignore`, so every ignored
-# path is repeated here alongside the verification harness: it is a sibling
-# dev package (nested pubspec, lockfile, tests) and must not ship inside the
-# facade archive (review of PR #39).
+# path is repeated here first: if this file exists, `.gitignore` no longer
+# applies on its own.
+#
+# Then repo-only content: tracked, but not part of the package a consumer
+# installs. `verification/` is the sibling harness (nested pubspec, lockfile,
+# tests); `.specify/`, `.zread/`, `tools/`, `scripts/` and the agent/release
+# docs are development state, never package content.
 .dart_tool/
 coverage/
 *.iml
 build/
 .kimi-code/
 verification/
+/.specify/
+/.zread/
+/tools/
+/scripts/
+/.github/
+/AGENTS.md
+/PUBLISH.md
