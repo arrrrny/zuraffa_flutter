@@ -1,12 +1,11 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.23
+version: 8.0.0-dev.25
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
-  sdk: ^3.11.0
+  sdk: ^3.13.0
   flutter: '>=3.0.0'
 dependencies:
   flutter:
     sdk: flutter
-  go_router: ^14.0.0
-  zuraffa: 8.0.0-dev.23
+  zuraffa: 8.0.0-dev.25

@@ -1,3 +1,11 @@
+## [8.0.0-dev.24] - 2026-12-11
+
+### Added
+
+- Re-emitted against `zuraffa 8.0.0-dev.24` and `zuraffa_core 8.0.0-dev.25`: the
+  bridges carry the kernel's cursor-aware sync surface and the widened Layer 3
+  barrel, and the package analyzes clean against the kernel it publishes with.
+
 ## [8.0.0-dev.23] - 2026-12-11
 
 ### Changed
