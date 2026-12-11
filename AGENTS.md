@@ -223,8 +223,15 @@ answer three different questions, and all three run in CI
 | Command | Question it answers |
 |---|---|
 | `zfa_codegen self-host verify --strict --zuraffa <dir> --zuraffa-flutter <dir> --core-barrel <path>` | Is `lib/` byte-identical to what the generator emits? |
-| `flutter test --concurrency=2` | Do the emitted bridges still behave (delegate, compose, const-construct, propagate)? |
+| `(cd verification && flutter test --concurrency=2)` | Do the emitted bridges still behave (delegate with their own context, compose, rebuild, const-construct, propagate)? |
 | `./tools/flutter_smoke_gate.sh --verify-guard` | Can a FRESH Flutter app consume this package from pub.dev with **zero `dependency_overrides`**? |
+
+**The widget tests live in `verification/`.** The root `pubspec.yaml` is
+emitter-owned and cannot carry `dev_dependencies` (the emitter drops that block
+on every emit), so the test tree is a sibling package that depends on the facade
+by path and declares `flutter_test` itself. CI resolves, analyzes and tests it
+there; the root `analysis_options.yaml` is likewise hand-maintained until the
+emitter learns to write it.
 
 Run the façade check the way CI does (the "facade is 100% generated" step in
 `.github/workflows/ci.yaml`): emit into a throwaway copy of `git archive HEAD`

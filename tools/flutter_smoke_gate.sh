@@ -199,6 +199,11 @@ void main() => runApp(
 DART
 
   cat > "$dir/test/smoke_test.dart" <<'DART'
+// The consumer-side behaviour gate (issue #36): a fresh app must not only
+// render through the bridges, it must see each bridge do its one job with
+// its own context, rebuild when handed a new builder, and let a builder
+// failure escape the frame. A bridge that ignored its builder and returned a
+// fixed child would pass a render-only assertion; these tests go red on it.
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
@@ -210,13 +215,51 @@ Widget _host(Widget child) => Directionality(
       child: child,
     );
 
+/// Every bridge the facade exports, keyed by the class name the barrel uses.
+final Map<String, Widget Function(WidgetBuilder)> _bridges =
+    <String, Widget Function(WidgetBuilder)>{
+      'CleanView': (builder) => CleanView(builder: builder),
+      'ControlledWidget': (builder) => ControlledWidget(builder: builder),
+      'ZfaSignalBuilder': (builder) => ZfaSignalBuilder(builder: builder),
+      'ZuraffaAppRunner': (builder) => ZuraffaAppRunner(builder: builder),
+      'FlutterUncaughtErrorBridge': (builder) =>
+          FlutterUncaughtErrorBridge(builder: builder),
+    };
+
 void main() {
   test('the barrel re-exports the zuraffa core surface', () {
     final Result<int, AppFailure> ok = const Result.ok(30);
+    final Result<int, AppFailure> err = Result.err(
+      AppFailure.notFound(message: 'missing'),
+    );
     expect(ok.isOk, isTrue);
+    expect(err.isErr, isTrue);
+    expect(err.errorOrNull?.message, 'missing');
   });
 
-  testWidgets('all five Layer 3 bridges render their builder', (tester) async {
+  for (final entry in _bridges.entries) {
+    testWidgets('${entry.key} delegates to its builder exactly once', (
+      tester,
+    ) async {
+      var calls = 0;
+      late BuildContext seen;
+      await tester.pumpWidget(
+        _host(
+          entry.value((context) {
+            calls++;
+            seen = context;
+            return const Text('leaf');
+          }),
+        ),
+      );
+      expect(find.text('leaf'), findsOneWidget);
+      expect(calls, 1);
+      // The builder must run with the bridge's own context, not an outer one.
+      expect(seen.widget.runtimeType.toString(), entry.key);
+    });
+  }
+
+  testWidgets('all five Layer 3 bridges compose in one tree', (tester) async {
     await tester.pumpWidget(
       _host(
         CleanView(
@@ -231,6 +274,29 @@ void main() {
       ),
     );
     expect(find.text('leaf'), findsOneWidget);
+    expect(find.byType(CleanView), findsOneWidget);
+    expect(find.byType(ControlledWidget), findsOneWidget);
+    expect(find.byType(ZfaSignalBuilder), findsOneWidget);
+    expect(find.byType(ZuraffaAppRunner), findsOneWidget);
+    expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
+  });
+
+  testWidgets('a new builder rebuilds the bridge', (tester) async {
+    await tester.pumpWidget(_host(CleanView(builder: (_) => const Text('one'))));
+    expect(find.text('one'), findsOneWidget);
+
+    await tester.pumpWidget(_host(CleanView(builder: (_) => const Text('two'))));
+    expect(find.text('two'), findsOneWidget);
+    expect(find.text('one'), findsNothing);
+  });
+
+  testWidgets('a builder exception propagates out of the frame', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(CleanView(builder: (_) => throw StateError('builder failed'))),
+    );
+    expect(tester.takeException(), isStateError);
   });
 }
 DART
