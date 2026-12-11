@@ -1,0 +1,10 @@
+# `dart pub publish` prefers `.pubignore` over `.gitignore`, so every ignored
+# path is repeated here alongside the verification harness: it is a sibling
+# dev package (nested pubspec, lockfile, tests) and must not ship inside the
+# facade archive (review of PR #39).
+.dart_tool/
+coverage/
+*.iml
+build/
+.kimi-code/
+verification/

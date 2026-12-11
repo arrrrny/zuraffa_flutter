@@ -1,0 +1,19 @@
+name: zuraffa_flutter_verification
+description: Behavioural verification harness for the emitted zuraffa_flutter facade.
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+  flutter: '>=3.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The facade under test, resolved from this checkout.
+  zuraffa_flutter:
+    path: ..
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

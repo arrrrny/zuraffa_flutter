@@ -24,17 +24,35 @@ jobs:
       - name: Resolve
         run: flutter pub get
 
-      # No format gate: `lib/` is emitter output pinned byte-for-byte by the
-      # verify step below. The formatter is not the contract, and the emitter
-      # does not format every file it writes (tracked in zuraffa_codegen).
+      - name: Format
+        # `lib/` plus the verification harness: the emitted tree and every
+        # hand-written Dart file in this repo are formatted. The emitter
+        # output is pinned byte-for-byte by the verify step below, so this is
+        # the style gate for what the emitter produces today.
+        run: dart format --output=none --set-exit-if-changed lib verification
 
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --fatal-infos
 
-      # No test step: the facade is six emitted files with no test tree (v7's
-      # tests live on v7-maintenance). `flutter test` with no test directory
-      # fails, so the step tested nothing. The proof here is `flutter analyze`
-      # plus the byte-for-byte verify gate below.
+      - name: Resolve verification harness
+        # The harness is a sibling package: the emitted root pubspec cannot
+        # carry `dev_dependencies` (the emitter drops that block), so
+        # `flutter_test` lives here.
+        working-directory: verification
+        # The harness lockfile is committed: enforce it, so a transitive bump
+        # can never silently analyze/test a different graph than the one
+        # reviewed (review of PR #39).
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze verification harness
+        working-directory: verification
+        run: flutter analyze --fatal-infos
+
+      - name: Widget tests
+        # Behavioural tests for the emitted bridges. Concurrency is capped at
+        # 2 — this host's fleet guard (forklift#176).
+        working-directory: verification
+        run: flutter test --concurrency=2
 
       - name: Zero-override Flutter consumer gate
         # The emitted façade must be consumable from pub.dev with zero
@@ -68,7 +86,14 @@ jobs:
             echo "commit or stash them first — the facade check verifies HEAD" >&2
             exit 1
           fi
-          dart pub global activate zuraffa_codegen
+          # PINNED (issue #36): an unpinned activation lets a later codegen
+          # release retroactively fail historical runs on master. This is the
+          # version the committed facade verifies against byte-for-byte;
+          # bump it together with a re-emit.
+          # CHANGELOG [8.0.0-dev.23] names zuraffa_codegen 8.0.0-dev.23, but
+          # that version is not on pub.dev yet; dev.22 verifies this tree
+          # byte-identically, so it is the pin until dev.23 is published.
+          dart pub global activate zuraffa_codegen 8.0.0-dev.22
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)
