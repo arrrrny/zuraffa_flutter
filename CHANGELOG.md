@@ -1,3 +1,13 @@
+## [8.0.0-dev.23] - 2026-12-11
+
+### Changed
+
+- **Re-emitted from `zuraffa_codegen 8.0.0-dev.23`** against `zuraffa
+  8.0.0-dev.23` and `zuraffa_core 8.0.0-dev.23` (7 files: the five bridges plus
+  the barrel). `zfa self-host emit` followed by `verify --strict` reports the
+  committed facade byte-identical to its emitter for both Layer 3 targets.
+- **`zuraffa: 8.0.0-dev.23`** (exact pin, as the emitter renders it).
+
 ## [8.0.0-dev.22] - 2026-12-11
 
 ### Changed
