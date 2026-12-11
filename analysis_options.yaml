@@ -19,6 +19,12 @@
 analyzer:
   exclude:
     - build/**
+    # The verification harness is its own package: it has its own
+    # analysis_options.yaml and is analyzed by its own CI step. Without this
+    # exclude the root analyze descends into it BEFORE its `flutter pub get`
+    # (CI order) and resolves `flutter_test`/`flutter_lints` against the root
+    # package config, where they do not exist.
+    - verification/**
 
 linter:
   rules:
