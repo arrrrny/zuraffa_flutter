@@ -1,3 +1,9 @@
+## [8.0.0-dev.26] - 2026-12-11
+
+### Changed
+
+- Re-emitted against `zuraffa 8.0.0-dev.26` with `zuraffa_codegen 8.0.0-dev.26`.
+
 ## [8.0.0-dev.25] - 2026-12-11
 
 ### Added
