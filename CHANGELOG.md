@@ -60,7 +60,7 @@
   `8.0.0-dev.13`/`zuraffa_core 8.0.0-dev.13`; `flutter pub get
   --enforce-lockfile` failed with `Unable to satisfy pubspec.yaml using
   pubspec.lock`. Regenerated: `zuraffa` and `zuraffa_core` both `8.0.0-dev.14`.
-- **First behavioural test suite** (`test/bridges_test.dart`, 9 tests): the
+- **First behavioural test suite** (`verification/test/bridges_test.dart`, 9 tests): the
   emitted façade previously shipped with no tests, so `flutter test` failed
   with `Test directory "test" not found`. The suite pins what the five bridges
   *do* — delegate to their builder, compose in one tree, stay
