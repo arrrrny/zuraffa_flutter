@@ -19,3 +19,7 @@ verification/
 /.github/
 /AGENTS.md
 /PUBLISH.md
+
+# Unreferenced store badges (kept for future use, never shipped)
+/assets/app-store-badge.png
+/assets/google-play-badge.png

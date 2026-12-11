@@ -46,9 +46,9 @@ and calls it with the widget's own `BuildContext`:
 | --- | --- |
 | `CleanView` | Renders a view builder |
 | `ControlledWidget` | Renders a controlled widget builder |
-| `ZfaSignalBuilder` | Renders a signal-driven builder |
+| `ZfaSignalBuilder` | Calls its builder; it does not track signals |
 | `ZuraffaAppRunner` | Root runner for a Zuraffa app |
-| `FlutterUncaughtErrorBridge` | Bridges uncaught errors into the widget tree |
+| `FlutterUncaughtErrorBridge` | Calls its builder; it does not catch errors |
 
 ```dart
 import 'package:flutter/widgets.dart';
@@ -87,8 +87,8 @@ Common commands in a Zuraffa project:
 
 ```bash
 zfa init                 # initialize a project
-zfa make <plugin[:Target]>   # run one generator plugin
-zfa verify               # verify the generated tree
+zfa make plugin[:Target] # run one generator plugin
+zfa verify               # run pub get, analyze and test in the project
 zfa catalog              # list the available plugins and symbols
 zfa doctor               # inspect local tooling and project health
 ```
