@@ -12,11 +12,40 @@
 // Deliberately `flutter/widgets.dart` only, matching the emitted bridges: the
 // v8 facade has no Material dependency, so the gate must not acquire one.
 
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 Widget _leaf(BuildContext _) => const Text('leaf');
+
+/// The bridge classes the facade emits, derived from the bridge files in
+/// lib/src/bridges/ so a newly emitted bridge cannot slip in untested.
+Set<String> _emittedBridgeClasses() {
+  // The harness is a sibling package, so '../lib/src/bridges/' reaches the
+  // facade's bridge directory from this test file's location.
+  final bridgesDir = Directory('../lib/src/bridges');
+  if (!bridgesDir.existsSync()) {
+    throw StateError(
+      'lib/src/bridges/ not found — run from verification/ root',
+    );
+  }
+  return bridgesDir
+      .listSync()
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.dart'))
+      .map((f) {
+        final base = f.uri.pathSegments.last.replaceFirst('.dart', '');
+        return _pascalCase(base);
+      })
+      .toSet();
+}
+
+String _pascalCase(String snake) => snake
+    .split('_')
+    .map((part) => part[0].toUpperCase() + part.substring(1))
+    .join();
 
 Future<void> _pump(WidgetTester tester, Widget child) {
   return tester.pumpWidget(
@@ -50,6 +79,21 @@ void main() {
   });
 
   group('bridges', () {
+    test('covers every emitted bridge', () {
+      // A sixth bridge emitted by zuraffa_codegen must fail this harness
+      // until it is added to `_bridges` (and tools/flutter_smoke_gate.sh):
+      // every per-bridge test below iterates the map, so an uncovered bridge
+      // would otherwise pass silently (review of PR #39).
+      final emitted = _emittedBridgeClasses();
+      expect(
+        _bridges.keys.toSet(),
+        emitted,
+        reason:
+            'the emitted bridge set changed: add the new bridge to '
+            '`_bridges` here and to tools/flutter_smoke_gate.sh',
+      );
+    });
+
     for (final entry in _bridges.entries) {
       final name = entry.key;
       final create = entry.value;

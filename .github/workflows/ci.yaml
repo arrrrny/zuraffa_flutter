@@ -39,7 +39,10 @@ jobs:
         # carry `dev_dependencies` (the emitter drops that block), so
         # `flutter_test` lives here.
         working-directory: verification
-        run: flutter pub get
+        # The harness lockfile is committed: enforce it, so a transitive bump
+        # can never silently analyze/test a different graph than the one
+        # reviewed (review of PR #39).
+        run: flutter pub get --enforce-lockfile
 
       - name: Analyze verification harness
         working-directory: verification
