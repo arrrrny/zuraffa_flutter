@@ -1,3 +1,11 @@
+## [8.0.0-dev.33] - 2026-12-13
+
+### Changed
+
+- Re-emitted against `zuraffa_core 8.0.0-dev.33` with `zuraffa_codegen
+  8.0.0-dev.33`, pinned to `zuraffa 8.0.0-dev.33`; the CI generator pin moves
+  with the emit.
+
 ## [8.0.0-dev.32] - 2026-12-13
 
 ### Changed
