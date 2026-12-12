@@ -90,10 +90,12 @@ jobs:
           # release retroactively fail historical runs on master. This is the
           # version the committed facade verifies against byte-for-byte;
           # bump it together with a re-emit.
-          # CHANGELOG [8.0.0-dev.23] names zuraffa_codegen 8.0.0-dev.23, but
-          # that version is not on pub.dev yet; dev.22 verifies this tree
-          # byte-identically, so it is the pin until dev.23 is published.
-          dart pub global activate zuraffa_codegen 8.0.0-dev.22
+          # dev.22 was the pin until 8.0.0-dev.30: everything between them
+          # emitted a barrel that withheld the slice states and the signal
+          # seams these bridges name, so this tree did not analyze. dev.30 is
+          # the first generator whose emission this facade verifies against
+          # byte-for-byte and compiles.
+          dart pub global activate zuraffa_codegen 8.0.0-dev.30
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)

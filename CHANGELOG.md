@@ -1,3 +1,34 @@
+## [8.0.0-dev.30] - 2026-12-13
+
+### Changed
+
+- Re-emitted against `zuraffa_core 8.0.0-dev.30` and pinned to `zuraffa
+  8.0.0-dev.30`. The facade jumps from dev.26 because everything between the
+  two emitted a barrel that withheld the slice states (`AsyncSliceIdle` /
+  `Loading` / `Ready` / `Failed`) and the signal seams (`ZfaEffect`,
+  `ZfaSignalLeakDetector`) these bridges name: the tree carried 13
+  `undefined_class` errors and did not analyze at all.
+- The bridges now carry the richer contracts core dev.28 introduced:
+  `CleanView` renders the slot its `AsyncSlice` is in, `ControlledWidget`
+  scopes a `ZfaController` and rebuilds on a state write, `ZfaSignalBuilder`
+  subscribes to a `ZfaSignal` or a `ZfaComputed`, `ZuraffaAppRunner` awaits
+  a bootstrap and exposes its loading/error slots, and
+  `FlutterUncaughtErrorBridge` takes a `child`.
+
+### Tests
+
+- **The verification harness asserts the emitted behaviour, not an older
+  signature.** Each bridge is exercised against the contract it now has (the
+  four `CleanView` slots, a controller handed to its builder and a rebuild on
+  its state write, a signal write rebuilding a subtree, a failed bootstrap
+  reaching the error slot), and the bridge-coverage set is derived from
+  `lib/src/bridges/` so a sixth bridge cannot land untested.
+- **The zero-override consumer gate compiles against the new API.** Its
+  throwaway app is rewritten to the current constructors, and its compose
+  assertion names the generic bridges with their type arguments —
+  `find.byType` compares the exact runtime type, so `find.byType(CleanView)`
+  never matches `CleanView<String>`.
+
 ## [8.0.0-dev.26] - 2026-12-11
 
 ### Changed

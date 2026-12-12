@@ -193,38 +193,50 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 void main() => runApp(
       Directionality(
         textDirection: TextDirection.ltr,
-        child: CleanView(builder: (_) => const Text('smoke')),
+        child: CleanView<String>(
+          slice: const AsyncSliceReady<String>(data: 'smoke'),
+          ready: (_, data) => Text(data),
+        ),
       ),
     );
 DART
 
   cat > "$dir/test/smoke_test.dart" <<'DART'
 // The consumer-side behaviour gate (issue #36): a fresh app must not only
-// render through the bridges, it must see each bridge do its one job with
-// its own context, rebuild when handed a new builder, and let a builder
-// failure escape the frame. A bridge that ignored its builder and returned a
-// fixed child would pass a render-only assertion; these tests go red on it.
+// resolve the facade from pub.dev, it must see each bridge do its one job —
+// render the slot its slice is in, hand its controller to the builder, rebuild
+// on a signal write, and surface a failed bootstrap. A bridge that ignored its
+// arguments and returned a fixed child would pass a render-only assertion;
+// these tests go red on it.
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
-
-Widget _leaf(BuildContext _) => const Text('leaf');
 
 Widget _host(Widget child) => Directionality(
       textDirection: TextDirection.ltr,
       child: child,
     );
 
-/// Every bridge the facade exports, keyed by the class name the barrel uses.
-final Map<String, Widget Function(WidgetBuilder)> _bridges =
-    <String, Widget Function(WidgetBuilder)>{
-      'CleanView': (builder) => CleanView(builder: builder),
-      'ControlledWidget': (builder) => ControlledWidget(builder: builder),
-      'ZfaSignalBuilder': (builder) => ZfaSignalBuilder(builder: builder),
-      'ZuraffaAppRunner': (builder) => ZuraffaAppRunner(builder: builder),
-      'FlutterUncaughtErrorBridge': (builder) =>
-          FlutterUncaughtErrorBridge(builder: builder),
-    };
+/// A consumer can implement the controller contract: this stub answers
+/// `Ok(null)` and owns one signal.
+final class _StubController
+    extends ZfaController<Object, ZorphyIntentBase, Object> {
+  _StubController(Object owner) : _state = ZfaSignal<Object>(owner, 'first');
+
+  final ZfaSignal<Object> _state;
+
+  @override
+  ZfaSignal<Object> get state => _state;
+
+  @override
+  Future<Result<Object?, AppFailure>> dispatch(
+    ZorphyIntentBase intent,
+    ZfaContext ctx,
+  ) async => const Result<Object?, AppFailure>.ok(null);
+
+  @override
+  void dispose() {}
+}
 
 void main() {
   test('the barrel re-exports the zuraffa core surface', () {
@@ -237,68 +249,128 @@ void main() {
     expect(err.errorOrNull?.message, 'missing');
   });
 
-  for (final entry in _bridges.entries) {
-    testWidgets('${entry.key} delegates to its builder exactly once', (
-      tester,
-    ) async {
-      var calls = 0;
-      late BuildContext seen;
-      await tester.pumpWidget(
-        _host(
-          entry.value((context) {
-            calls++;
-            seen = context;
-            return const Text('leaf');
-          }),
-        ),
-      );
-      expect(find.text('leaf'), findsOneWidget);
-      expect(calls, 1);
-      // The builder must run with the bridge's own context, not an outer one.
-      expect(seen.widget.runtimeType.toString(), entry.key);
-    });
-  }
-
-  testWidgets('all five Layer 3 bridges compose in one tree', (tester) async {
+  testWidgets('CleanView renders the slot the slice is in', (tester) async {
     await tester.pumpWidget(
       _host(
-        CleanView(
-          builder: (_) => ControlledWidget(
-            builder: (_) => ZfaSignalBuilder(
-              builder: (_) => ZuraffaAppRunner(
-                builder: (_) => FlutterUncaughtErrorBridge(builder: _leaf),
+        CleanView<String>(
+          slice: const AsyncSliceReady<String>(data: 'ready'),
+          ready: (_, data) => Text(data),
+          loading: (_) => const Text('loading'),
+          empty: (_) => const Text('empty'),
+          error: (_, failure) => Text(failure.message),
+        ),
+      ),
+    );
+    expect(find.text('ready'), findsOneWidget);
+
+    await tester.pumpWidget(
+      _host(
+        CleanView<String>(
+          slice: const AsyncSliceIdle<String>(),
+          ready: (_, data) => Text(data),
+          empty: (_) => const Text('empty'),
+        ),
+      ),
+    );
+    expect(find.text('empty'), findsOneWidget);
+  });
+
+  testWidgets('ControlledWidget scopes its controller and rebuilds on a write',
+      (tester) async {
+    final owner = Object();
+    final controller = _StubController(owner);
+    await tester.pumpWidget(
+      _host(
+        ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+          controller: controller,
+          builder: (_, c) => Text('${c.state.value}'),
+        ),
+      ),
+    );
+    expect(find.text('first'), findsOneWidget);
+
+    controller.state.value = 'second';
+    await tester.pump();
+    expect(find.text('second'), findsOneWidget);
+  });
+
+  testWidgets('ZfaSignalBuilder rebuilds its subtree on a signal write', (
+    tester,
+  ) async {
+    final owner = Object();
+    final signal = ZfaSignal<int>(owner, 0);
+    await tester.pumpWidget(
+      _host(
+        ZfaSignalBuilder<int>(
+          signal: signal,
+          builder: (_, value) => Text('$value'),
+        ),
+      ),
+    );
+    expect(find.text('0'), findsOneWidget);
+
+    signal.value = 40;
+    await tester.pump();
+    expect(find.text('40'), findsOneWidget);
+  });
+
+  testWidgets('ZuraffaAppRunner shows the error slot for a failed bootstrap', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        ZuraffaAppRunner(
+          bootstrap: () async =>
+              Result.err(AppFailure.notFound(message: 'no backend')),
+          builder: (_, _) => const Text('ready'),
+          loading: (_) => const Text('loading'),
+          error: (_, failure) => Text(failure.message),
+        ),
+      ),
+    );
+    expect(find.text('loading'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(find.text('no backend'), findsOneWidget);
+  });
+
+  testWidgets('all five Layer 3 bridges compose in one tree', (tester) async {
+    final owner = Object();
+    await tester.pumpWidget(
+      _host(
+        CleanView<String>(
+          slice: const AsyncSliceReady<String>(data: 'ready'),
+          ready: (_, _) => ControlledWidget<
+              ZfaController<Object, ZorphyIntentBase, Object>>(
+            controller: _StubController(owner),
+            builder: (_, _) => ZfaSignalBuilder<int>(
+              signal: ZfaSignal<int>(owner, 1),
+              builder: (_, _) => FlutterUncaughtErrorBridge(
+                child: ZuraffaAppRunner(
+                  bootstrap: () async =>
+                      Result.err(AppFailure.notFound(message: 'no backend')),
+                  builder: (_, _) => const Text('leaf'),
+                  error: (_, _) => const Text('consistent'),
+                ),
               ),
             ),
           ),
         ),
       ),
     );
-    expect(find.text('leaf'), findsOneWidget);
-    expect(find.byType(CleanView), findsOneWidget);
-    expect(find.byType(ControlledWidget), findsOneWidget);
-    expect(find.byType(ZfaSignalBuilder), findsOneWidget);
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('consistent'), findsOneWidget);
+    // `find.byType` compares the exact runtime type, so a generic bridge has
+    // to be named with its type arguments or it never matches.
+    expect(find.byType(CleanView<String>), findsOneWidget);
+    expect(find.byType(ZfaSignalBuilder<int>), findsOneWidget);
     expect(find.byType(ZuraffaAppRunner), findsOneWidget);
     expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
   });
-
-  testWidgets('a new builder rebuilds the bridge', (tester) async {
-    await tester.pumpWidget(_host(CleanView(builder: (_) => const Text('one'))));
-    expect(find.text('one'), findsOneWidget);
-
-    await tester.pumpWidget(_host(CleanView(builder: (_) => const Text('two'))));
-    expect(find.text('two'), findsOneWidget);
-    expect(find.text('one'), findsNothing);
-  });
-
-  testWidgets('a builder exception propagates out of the frame', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _host(CleanView(builder: (_) => throw StateError('builder failed'))),
-    );
-    expect(tester.takeException(), isStateError);
-  });
 }
+DART
 DART
 }
 

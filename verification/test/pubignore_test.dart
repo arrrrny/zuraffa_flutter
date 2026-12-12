@@ -30,12 +30,11 @@ Directory _facadeRoot() {
   return Directory('../');
 }
 
-List<String> _patterns(String name) =>
-    File('${_facadeRoot().path}$name')
-        .readAsLinesSync()
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty && !line.startsWith('#'))
-        .toList();
+List<String> _patterns(String name) => File('${_facadeRoot().path}$name')
+    .readAsLinesSync()
+    .map((line) => line.trim())
+    .where((line) => line.isNotEmpty && !line.startsWith('#'))
+    .toList();
 
 void main() {
   test('.pubignore repeats every .gitignore pattern', () {

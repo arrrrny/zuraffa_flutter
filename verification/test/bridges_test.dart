@@ -1,9 +1,10 @@
 // Behaviour contract for the emitted Layer 3 bridges (issue #36).
 //
 // `lib/` is emitted by zuraffa_codegen, so this harness is the facade's
-// behavioural gate: it asserts what the emitted bridges DO (delegate to their
-// builder with their own BuildContext, compose, rebuild on a new builder,
-// propagate builder exceptions) rather than how the generator writes them.
+// behavioural gate: it asserts what the emitted bridges DO (render the slot the
+// slice is in, hand their controller to the builder, rebuild on a signal write,
+// compose, surface a failed bootstrap) rather than how the generator writes
+// them.
 //
 // It is a sibling package because the root pubspec is emitter-owned: the
 // emitter drops `dev_dependencies` on every emit, so `flutter_test` cannot be
@@ -17,8 +18,6 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
-
-Widget _leaf(BuildContext _) => const Text('leaf');
 
 /// The bridge classes the facade emits, derived from the bridge files in
 /// lib/src/bridges/ so a newly emitted bridge cannot slip in untested.
@@ -47,22 +46,44 @@ String _pascalCase(String snake) => snake
     .map((part) => part[0].toUpperCase() + part.substring(1))
     .join();
 
+/// The bridge classes this harness exercises. A sixth bridge emitted by
+/// zuraffa_codegen must fail `covers every emitted bridge` until it is added
+/// here (and to tools/flutter_smoke_gate.sh).
+const Set<String> _coveredBridgeClasses = <String>{
+  'CleanView',
+  'ControlledWidget',
+  'FlutterUncaughtErrorBridge',
+  'ZfaSignalBuilder',
+  'ZuraffaAppRunner',
+};
+
 Future<void> _pump(WidgetTester tester, Widget child) {
   return tester.pumpWidget(
     Directionality(textDirection: TextDirection.ltr, child: child),
   );
 }
 
-/// Every emitted bridge, keyed by the class name the barrel exports.
-final Map<String, Widget Function(WidgetBuilder)> _bridges =
-    <String, Widget Function(WidgetBuilder)>{
-      'CleanView': (builder) => CleanView(builder: builder),
-      'ControlledWidget': (builder) => ControlledWidget(builder: builder),
-      'ZfaSignalBuilder': (builder) => ZfaSignalBuilder(builder: builder),
-      'ZuraffaAppRunner': (builder) => ZuraffaAppRunner(builder: builder),
-      'FlutterUncaughtErrorBridge': (builder) =>
-          FlutterUncaughtErrorBridge(builder: builder),
-    };
+/// A controller that answers `dispatch` with `Ok(null)` and owns one signal,
+/// so the harness never needs a generated feature to prove the bridge hands a
+/// controller down and rebuilds on its state.
+final class _StubController
+    extends ZfaController<Object, ZorphyIntentBase, Object> {
+  _StubController(Object owner) : _state = ZfaSignal<Object>(owner, 'first');
+
+  final ZfaSignal<Object> _state;
+
+  @override
+  ZfaSignal<Object> get state => _state;
+
+  @override
+  Future<Result<Object?, AppFailure>> dispatch(
+    ZorphyIntentBase intent,
+    ZfaContext ctx,
+  ) async => const Result<Object?, AppFailure>.ok(null);
+
+  @override
+  void dispose() {}
+}
 
 void main() {
   group('barrel', () {
@@ -80,100 +101,163 @@ void main() {
 
   group('bridges', () {
     test('covers every emitted bridge', () {
-      // A sixth bridge emitted by zuraffa_codegen must fail this harness
-      // until it is added to `_bridges` (and tools/flutter_smoke_gate.sh):
-      // every per-bridge test below iterates the map, so an uncovered bridge
-      // would otherwise pass silently (review of PR #39).
-      final emitted = _emittedBridgeClasses();
       expect(
-        _bridges.keys.toSet(),
-        emitted,
+        _coveredBridgeClasses,
+        _emittedBridgeClasses(),
         reason:
-            'the emitted bridge set changed: add the new bridge to '
-            '`_bridges` here and to tools/flutter_smoke_gate.sh',
+            'the emitted bridge set changed: exercise the new bridge here '
+            'and in tools/flutter_smoke_gate.sh',
       );
     });
 
-    for (final entry in _bridges.entries) {
-      final name = entry.key;
-      final create = entry.value;
-
-      testWidgets('$name delegates to its builder exactly once', (
-        tester,
-      ) async {
-        var calls = 0;
-        late BuildContext seen;
+    group('CleanView', () {
+      testWidgets('renders the ready slot for a ready slice', (tester) async {
         await _pump(
           tester,
-          create((context) {
-            calls++;
-            seen = context;
-            return const Text('leaf');
-          }),
+          CleanView<String>(
+            slice: const AsyncSliceReady<String>(data: 'payload'),
+            ready: (_, data) => Text(data),
+          ),
+        );
+
+        expect(find.text('payload'), findsOneWidget);
+      });
+
+      testWidgets('renders the loading slot while loading', (tester) async {
+        await _pump(
+          tester,
+          CleanView<String>(
+            slice: const AsyncSliceLoading<String>(),
+            ready: (_, data) => Text(data),
+            loading: (_) => const Text('loading'),
+          ),
+        );
+
+        expect(find.text('loading'), findsOneWidget);
+      });
+
+      testWidgets('renders the empty slot for an idle slice', (tester) async {
+        await _pump(
+          tester,
+          CleanView<String>(
+            slice: const AsyncSliceIdle<String>(),
+            ready: (_, data) => Text(data),
+            empty: (_) => const Text('empty'),
+          ),
+        );
+
+        expect(find.text('empty'), findsOneWidget);
+      });
+
+      testWidgets('renders the error slot for a failed slice', (tester) async {
+        await _pump(
+          tester,
+          CleanView<String>(
+            slice: AsyncSliceFailed<String>(
+              failure: AppFailure.notFound(message: 'gone'),
+            ),
+            ready: (_, data) => Text(data),
+            error: (_, failure) => Text(failure.message),
+          ),
+        );
+
+        expect(find.text('gone'), findsOneWidget);
+      });
+    });
+
+    group('ControlledWidget', () {
+      testWidgets('hands its controller to the builder', (tester) async {
+        final owner = Object();
+        final controller = _StubController(owner);
+        Object? seen;
+        await _pump(
+          tester,
+          ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+            controller: controller,
+            builder: (_, c) {
+              seen = c;
+              return const Text('controlled');
+            },
+          ),
+        );
+
+        expect(find.text('controlled'), findsOneWidget);
+        expect(seen, same(controller));
+      });
+
+      testWidgets('rebuilds the builder when the controller state changes', (
+        tester,
+      ) async {
+        final owner = Object();
+        final controller = _StubController(owner);
+        await _pump(
+          tester,
+          ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+            controller: controller,
+            builder: (_, c) => Text('${c.state.value}'),
+          ),
+        );
+        expect(find.text('first'), findsOneWidget);
+
+        controller.state.value = 'second';
+        await tester.pump();
+
+        expect(find.text('second'), findsOneWidget);
+      });
+    });
+
+    group('ZfaSignalBuilder', () {
+      testWidgets('rebuilds its subtree when the signal changes', (
+        tester,
+      ) async {
+        final owner = Object();
+        final signal = ZfaSignal<int>(owner, 0);
+        await _pump(
+          tester,
+          ZfaSignalBuilder<int>(
+            signal: signal,
+            builder: (_, value) => Text('$value'),
+          ),
+        );
+        expect(find.text('0'), findsOneWidget);
+
+        signal.value = 40;
+        await tester.pump();
+
+        expect(find.text('40'), findsOneWidget);
+      });
+    });
+
+    group('FlutterUncaughtErrorBridge', () {
+      testWidgets('renders its child', (tester) async {
+        await _pump(
+          tester,
+          const FlutterUncaughtErrorBridge(child: Text('leaf')),
         );
 
         expect(find.text('leaf'), findsOneWidget);
-        expect(calls, 1);
-        // The builder runs with the bridge's own element context, not an
-        // outer one: that is what lets a future bridge read or scope state.
-        expect(seen.widget.runtimeType.toString(), name);
-        expect(seen.mounted, isTrue);
       });
-
-      testWidgets('$name rebuilds when handed a new builder', (tester) async {
-        await _pump(tester, create((_) => const Text('one')));
-        expect(find.text('one'), findsOneWidget);
-
-        await _pump(tester, create((_) => const Text('two')));
-        expect(find.text('two'), findsOneWidget);
-        expect(find.text('one'), findsNothing);
-      });
-
-      testWidgets('$name propagates a builder exception out of the frame', (
-        tester,
-      ) async {
-        await _pump(tester, create((_) => throw StateError('builder failed')));
-
-        expect(tester.takeException(), isStateError);
-      });
-
-      test('$name is a StatelessWidget', () {
-        expect(create(_leaf), isA<StatelessWidget>());
-      });
-    }
-
-    testWidgets('all five bridges compose in one tree', (tester) async {
-      await _pump(
-        tester,
-        CleanView(
-          builder: (_) => ControlledWidget(
-            builder: (_) => ZfaSignalBuilder(
-              builder: (_) => ZuraffaAppRunner(
-                builder: (_) => FlutterUncaughtErrorBridge(builder: _leaf),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('leaf'), findsOneWidget);
-      expect(find.byType(CleanView), findsOneWidget);
-      expect(find.byType(ControlledWidget), findsOneWidget);
-      expect(find.byType(ZfaSignalBuilder), findsOneWidget);
-      expect(find.byType(ZuraffaAppRunner), findsOneWidget);
-      expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
     });
 
-    test('every bridge is const-constructible', () {
-      const bridges = <Widget>[
-        CleanView(builder: _leaf),
-        ControlledWidget(builder: _leaf),
-        ZfaSignalBuilder(builder: _leaf),
-        ZuraffaAppRunner(builder: _leaf),
-        FlutterUncaughtErrorBridge(builder: _leaf),
-      ];
+    group('ZuraffaAppRunner', () {
+      testWidgets('shows the loading slot then the error slot', (tester) async {
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () async =>
+                Result.err(AppFailure.notFound(message: 'no backend')),
+            builder: (_, _) => const Text('ready'),
+            loading: (_) => const Text('loading'),
+            error: (_, failure) => Text(failure.message),
+          ),
+        );
 
-      expect(bridges, hasLength(5));
+        expect(find.text('loading'), findsOneWidget);
+
+        await tester.pumpAndSettle();
+
+        expect(find.text('no backend'), findsOneWidget);
+      });
     });
   });
 }
