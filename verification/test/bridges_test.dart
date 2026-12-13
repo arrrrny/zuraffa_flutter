@@ -825,9 +825,8 @@ void main() {
 
       test('bootstrap dispose is idempotent', () async {
         final module = _TrackingModule('dispose');
-        final bootstrap = (await _boot(
-          modules: <ZfaModule>[module],
-        )).valueOrNull!;
+        final bootstrap = (await _boot(modules: <ZfaModule>[module]))
+            .valueOrNull!;
 
         await bootstrap.dispose();
         await bootstrap.dispose();
