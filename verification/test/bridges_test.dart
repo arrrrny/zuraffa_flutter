@@ -593,7 +593,11 @@ void main() {
 
         await _pump(
           tester,
-          const ZfaScope<int>(value: 1, child: _ScopeProbe()),
+          // Non-const outer scope: a *distinct* instance carrying an equal
+          // value, so `Element.updateChild` does not short-circuit on widget
+          // identity and `updateShouldNotify` is actually consulted. A
+          // canonicalized const widget would never reach it.
+          ZfaScope<int>(value: int.parse('1'), child: const _ScopeProbe()),
         );
         expect(
           probe.dependencyChanges,
@@ -678,8 +682,14 @@ void main() {
         await tester.pumpWidget(const SizedBox());
 
         expect(detector.watchedCount, 0);
-        final afterUnmount = await detector.verify(() async {});
-        expect(afterUnmount.passed, isTrue);
+        // A write after unmount must not reach a disposed effect: if the
+        // effect were still subscribed, its callback would `setState` on the
+        // disposed state and throw.
+        expect(
+          () => signal.value = 1,
+          returnsNormally,
+          reason: 'a write after unmount must not reach disposed state',
+        );
       });
     });
 

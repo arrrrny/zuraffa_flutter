@@ -4,7 +4,9 @@ publish_to: none
 
 environment:
   sdk: ^3.11.0
-  flutter: '>=3.0.0'
+  # go_router (dev-only, for the composition proof) requires Flutter 3.29+,
+  # so the harness declares the floor it actually resolves against.
+  flutter: '>=3.29.0'
 
 dependencies:
   flutter:

@@ -67,6 +67,7 @@ void main() {
       final auth = Auth();
       final observer = RecordingObserver();
       final router = _buildRouter(auth, observer);
+      addTearDown(router.dispose);
       final composition = AppComposition(auth, router);
 
       await tester.pumpWidget(
