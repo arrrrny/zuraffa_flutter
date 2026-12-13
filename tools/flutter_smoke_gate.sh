@@ -376,7 +376,6 @@ void main() {
   });
 }
 DART
-DART
 }
 
 run_consumer() {
