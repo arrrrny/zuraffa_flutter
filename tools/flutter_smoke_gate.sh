@@ -281,7 +281,8 @@ void main() {
     final controller = _StubController(owner);
     await tester.pumpWidget(
       _host(
-        ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+        ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>
+            .value(
           controller: controller,
           builder: (_, c) => Text('${c.state.value}'),
         ),
@@ -324,7 +325,7 @@ void main() {
               Result.err(AppFailure.notFound(message: 'no backend')),
           builder: (_, _) => const Text('ready'),
           loading: (_) => const Text('loading'),
-          error: (_, failure) => Text(failure.message),
+          error: (_, failure, _) => Text(failure.message),
         ),
       ),
     );
@@ -334,23 +335,26 @@ void main() {
     expect(find.text('no backend'), findsOneWidget);
   });
 
-  testWidgets('all five Layer 3 bridges compose in one tree', (tester) async {
+  testWidgets('all six Layer 3 bridges compose in one tree', (tester) async {
     final owner = Object();
     await tester.pumpWidget(
       _host(
-        CleanView<String>(
-          slice: const AsyncSliceReady<String>(data: 'ready'),
-          ready: (_, _) => ControlledWidget<
-              ZfaController<Object, ZorphyIntentBase, Object>>(
-            controller: _StubController(owner),
-            builder: (_, _) => ZfaSignalBuilder<int>(
-              signal: ZfaSignal<int>(owner, 1),
-              builder: (_, _) => FlutterUncaughtErrorBridge(
-                child: ZuraffaAppRunner(
-                  bootstrap: () async =>
-                      Result.err(AppFailure.notFound(message: 'no backend')),
-                  builder: (_, _) => const Text('leaf'),
-                  error: (_, _) => const Text('consistent'),
+        ZfaScope<String>(
+          value: 'scoped',
+          child: CleanView<String>(
+            slice: const AsyncSliceReady<String>(data: 'ready'),
+            ready: (_, _) => ControlledWidget<
+                    ZfaController<Object, ZorphyIntentBase, Object>>.value(
+              controller: _StubController(owner),
+              builder: (_, _) => ZfaSignalBuilder<int>(
+                signal: ZfaSignal<int>(owner, 1),
+                builder: (_, _) => FlutterUncaughtErrorBridge(
+                  child: ZuraffaAppRunner(
+                    bootstrap: () async =>
+                        Result.err(AppFailure.notFound(message: 'no backend')),
+                    builder: (_, _) => const Text('leaf'),
+                    error: (_, _, _) => const Text('consistent'),
+                  ),
                 ),
               ),
             ),
@@ -364,6 +368,7 @@ void main() {
     expect(find.text('consistent'), findsOneWidget);
     // `find.byType` compares the exact runtime type, so a generic bridge has
     // to be named with its type arguments or it never matches.
+    expect(find.byType(ZfaScope<String>), findsOneWidget);
     expect(find.byType(CleanView<String>), findsOneWidget);
     expect(find.byType(ZfaSignalBuilder<int>), findsOneWidget);
     expect(find.byType(ZuraffaAppRunner), findsOneWidget);

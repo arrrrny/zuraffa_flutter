@@ -53,6 +53,7 @@ const Set<String> _coveredBridgeClasses = <String>{
   'CleanView',
   'ControlledWidget',
   'FlutterUncaughtErrorBridge',
+  'ZfaScope',
   'ZfaSignalBuilder',
   'ZuraffaAppRunner',
 };
@@ -172,7 +173,9 @@ void main() {
         Object? seen;
         await _pump(
           tester,
-          ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+          ControlledWidget<
+            ZfaController<Object, ZorphyIntentBase, Object>
+          >.value(
             controller: controller,
             builder: (_, c) {
               seen = c;
@@ -192,7 +195,9 @@ void main() {
         final controller = _StubController(owner);
         await _pump(
           tester,
-          ControlledWidget<ZfaController<Object, ZorphyIntentBase, Object>>(
+          ControlledWidget<
+            ZfaController<Object, ZorphyIntentBase, Object>
+          >.value(
             controller: controller,
             builder: (_, c) => Text('${c.state.value}'),
           ),
@@ -203,6 +208,61 @@ void main() {
         await tester.pump();
 
         expect(find.text('second'), findsOneWidget);
+      });
+    });
+
+    group('ZfaScope', () {
+      testWidgets('of reads the value the nearest scope carries', (
+        tester,
+      ) async {
+        late String seen;
+        await _pump(
+          tester,
+          ZfaScope<String>(
+            value: 'scoped',
+            child: Builder(
+              builder: (context) {
+                seen = ZfaScope.of<String>(context);
+                return const Text('scope');
+              },
+            ),
+          ),
+        );
+
+        expect(seen, 'scoped');
+        expect(find.text('scope'), findsOneWidget);
+      });
+
+      testWidgets('maybeOf answers null outside a scope subtree', (
+        tester,
+      ) async {
+        String? outside = 'unset';
+        String? inside;
+        await _pump(
+          tester,
+          Column(
+            children: [
+              Builder(
+                builder: (context) {
+                  outside = ZfaScope.maybeOf<String>(context);
+                  return const Text('outside');
+                },
+              ),
+              ZfaScope<int>(
+                value: 7,
+                child: Builder(
+                  builder: (context) {
+                    inside = ZfaScope.of<int>(context).toString();
+                    return const Text('inside');
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+
+        expect(outside, isNull);
+        expect(inside, '7');
       });
     });
 
@@ -248,7 +308,7 @@ void main() {
                 Result.err(AppFailure.notFound(message: 'no backend')),
             builder: (_, _) => const Text('ready'),
             loading: (_) => const Text('loading'),
-            error: (_, failure) => Text(failure.message),
+            error: (_, failure, _) => Text(failure.message),
           ),
         );
 

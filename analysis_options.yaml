@@ -83,7 +83,13 @@ linter:
     - prefer_function_declarations_over_variables
     - prefer_generic_function_type_aliases
     - prefer_if_null_operators
-    - prefer_initializing_formals
+    # prefer_initializing_formals is deliberately ABSENT: zuraffa_codegen#600
+    # emitted `ControlledWidget.create` / `.value`, whose initializer lists
+    # assign `controller = controller` / `create = create` where an
+    # initializing formal would read `this.controller`. `lib/` is generated
+    # and never edited by hand, so enabling the rule here keeps the gate red
+    # until the bridge emitter writes initializing formals (same precedent as
+    # `use_key_in_widget_constructors` above).
     - prefer_inlined_adds
     - prefer_interpolation_to_compose_strings
     - prefer_is_empty

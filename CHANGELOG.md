@@ -1,3 +1,28 @@
+## [8.0.0-dev.37] - 2026-12-13
+
+### Added
+
+- **`ZfaScope<T>`**: a minimal typed `InheritedWidget` that exposes one `value`
+  to the subtree through `of` / `maybeOf`, with no `provider` / `get_it`
+  dependency (zuraffa_codegen#600 / #554). The barrel now exports six bridges.
+
+### Changed
+
+- **`ControlledWidget` makes controller ownership explicit**: `ControlledWidget.create`
+  owns the controller it builds (created once in `initState`, disposed on
+  unmount), while `ControlledWidget.value` borrows a parent-owned controller and
+  never disposes it. The previous single constructor inferred ownership from the
+  rebuild pattern, which disposed a parent's controller on a swap
+  (zuraffa_codegen#600).
+- **`ZuraffaAppRunner.builder` is optional when `router` is supplied** — a router
+  owns the subtree it mounts — and `retry` disposes the previous bootstrap before
+  booting again.
+- **`ZfaSignalBuilder` only allocates its leak detector in debug** (assert-guarded,
+  nullable in release); **`CleanView`** reuses one cached root `ZfaContext`
+  instead of constructing one per build.
+- **Re-emitted against `zuraffa` / `zuraffa_core` 8.0.0-dev.37**: `zuraffa:
+  8.0.0-dev.37`, pinned exactly per the lockstep rule.
+
 ## [8.0.0-dev.36] - 2026-12-13
 
 ### Changed
