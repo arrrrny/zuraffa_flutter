@@ -56,6 +56,30 @@ Manual variant, if the driver cannot be used:
 **`v`-prefixed semver**: `v6.1.0`, `v6.3.0`, `v7.0.0`, `v7.0.1`. Do not use
 unprefixed tags here — that convention belongs to `zuraffa_ui`, a different repo.
 
+## Coverage gate — exempt, by name
+
+This repository is the fleet's one **named** line-coverage exemption, and a
+release reviewer should know it before asking why there is no floor file here.
+
+Every other package in the fleet holds its `lib/` to a committed floor through
+`bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"` (the gate is
+`zuraffa_ci`'s `zci coverage`). This repository has no shim, no
+`coverage-floor.txt`, and no gate step — **because there is no `test/` directory
+to measure.** `lib/` is emitted; the emitter cannot emit a test tree; and the
+root `pubspec.yaml` is emitter-owned, dropping `dev_dependencies` on every emit,
+so a suite cannot live at the package root. The only suite is `verification/`,
+which runs on `flutter test`, while `zci coverage` drives `dart test` — a
+`flutter_test` suite that binds `TestWidgetsFlutterBinding` needs the Flutter
+engine the `dart` CLI does not provide.
+
+It is recorded in `zuraffa_ci/docs/coverage-fleet.md` (every repository, its
+measured percentage, its floor, and this exemption with its reason) and
+`zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this repository
+disappears from that record. The reasoning in full is in `AGENTS.md`, section
+"The line-coverage gate: this repository is out of it, by name". The facade's
+behaviour is still gated by `verification/`'s widget tests, the strict emit
+diff, and the zero-override consumer gate.
+
 ## Notes and gotchas
 
 - **`dart pub publish` uploads the working tree, not git.** This repo has a
