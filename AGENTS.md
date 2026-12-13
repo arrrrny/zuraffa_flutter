@@ -287,15 +287,21 @@ file, and no gate step, and here is the whole reason:**
 > measures a single line.
 
 That is a **named** exemption, not a silent skip. It is stated in this section
-and in `PUBLISH.md`, and the fleet record is planned to carry it:
+and in `PUBLISH.md`, and the fleet record carries it — both files are merged:
 
-- `zuraffa_ci/docs/coverage-fleet.md` (planned) will be the fleet record: every
-  repository, its measured percentage, its floor, whether its shim exists, and
-  this exemption with its reason. It is the file a reviewer reads to answer
-  "is 100% enforced everywhere?".
-- `zuraffa_ci/test/coverage_floor_ratchet_test.dart` (planned) will fail if this
-  repository disappears from that record, so the exemption cannot be quietly
-  forgotten.
+- `zuraffa_ci/docs/coverage-fleet.md` is the fleet record: every repository, its
+  measured percentage, its floor, whether its shim exists, and this exemption
+  with its reason. It is the file a reviewer reads to answer "is 100% enforced
+  everywhere?". This repository's row reads **exempt, by name**, and the
+  section under it is the text above.
+- `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this repository
+  disappears from that record, so the exemption cannot be quietly forgotten.
+
+Verified against this checkout when the record landed: there is no `test/` at
+the package root, the root `pubspec.yaml` has no `dev_dependencies` block, and
+`zci coverage` here exits **2** with `coverage: no test/ directory under
+…/zuraffa_flutter — there is no suite to measure`. The exemption is a measured
+absence, not an assumption.
 
 The behaviour the facade exists to provide is still gated — by `verification/`'s
 widget tests, the strict emit diff, and the zero-override consumer gate (the
