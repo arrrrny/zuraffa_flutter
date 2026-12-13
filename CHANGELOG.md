@@ -1,3 +1,21 @@
+## [8.0.0-dev.38] - 2026-12-13
+
+### Changed
+
+- **Re-emitted at `zuraffa` / `zuraffa_core` 8.0.0-dev.38**, by
+  `zuraffa_codegen` 8.0.0-dev.38: `zuraffa: 8.0.0-dev.38`, pinned exactly per the
+  lockstep rule, with every bridge stamped `source:zuraffa_core@8.0.0-dev.38`.
+- **`ControlledWidget.create` builds its owned controller in
+  `didChangeDependencies`** (zuraffa_codegen#607 / #608), so the
+  `create(context)` callback may read inherited widgets — `initState` forbids
+  `dependOnInheritedWidgetOfExactType`, so a `create` that read a scope threw
+  there. A `_created` guard keeps it once.
+- **`CleanView`, `ZfaScope`, `ZfaSignalBuilder` and `ZuraffaAppRunner` drop their
+  per-build allocations and one duplicate guard** (zuraffa_codegen#607 / #608).
+  This is the first archive to carry those fixes: dev.37 was emitted before them.
+- **Takes the kernel's breaking `ZfaPluginContract` conversion**
+  (`zuraffa_core` #322, dev.38); the migration is in the kernel CHANGELOG.
+
 ## [8.0.0-dev.37] - 2026-12-13
 
 ### Added
