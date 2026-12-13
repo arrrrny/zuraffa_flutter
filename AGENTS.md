@@ -268,10 +268,11 @@ shell metacharacters out of generated YAML comments, or quote the heredoc.
 
 ## The line-coverage gate: this repository is out of it, by name
 
-Every other package in this fleet holds its `lib/` to a committed coverage floor
-through `bash scripts/check_coverage.sh --min "$(cat coverage-floor.txt)"`, where
-the gate itself is `zuraffa_ci`'s `zci coverage` — one published implementation,
-a one-line adapter per repository. **This repository has no such shim, no floor
+The fleet is adopting one line-coverage gate: a package holds its `lib/` to a
+committed coverage floor through `bash scripts/check_coverage.sh --min "$(cat
+coverage-floor.txt)"`, where the gate itself is `zuraffa_ci`'s `zci coverage` —
+one published implementation, a one-line adapter per repository (`zuraffa_core`
+carries the first shim today). **This repository has no such shim, no floor
 file, and no gate step, and here is the whole reason:**
 
 > **There is no `test/` directory to measure.** `lib/` is emitted, the emitter
@@ -285,16 +286,16 @@ file, and no gate step, and here is the whole reason:**
 > `--test-dir verification/test` therefore fails on the runner, before it
 > measures a single line.
 
-That is a **named** exemption, not a silent skip, and it is recorded in three
-places:
+That is a **named** exemption, not a silent skip. It is stated in this section
+and in `PUBLISH.md`, and the fleet record is planned to carry it:
 
-- `zuraffa_ci/docs/coverage-fleet.md` is the fleet record: every repository, its
-  measured percentage, its floor, whether its shim exists, and this exemption
-  with its reason. It is the file a reviewer reads to answer "is 100% enforced
-  everywhere?".
-- `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this repository
-  disappears from that record, so the exemption cannot be quietly forgotten.
-- This section and `PUBLISH.md` state it in the repository it applies to.
+- `zuraffa_ci/docs/coverage-fleet.md` (planned) will be the fleet record: every
+  repository, its measured percentage, its floor, whether its shim exists, and
+  this exemption with its reason. It is the file a reviewer reads to answer
+  "is 100% enforced everywhere?".
+- `zuraffa_ci/test/coverage_floor_ratchet_test.dart` (planned) will fail if this
+  repository disappears from that record, so the exemption cannot be quietly
+  forgotten.
 
 The behaviour the facade exists to provide is still gated — by `verification/`'s
 widget tests, the strict emit diff, and the zero-override consumer gate (the
