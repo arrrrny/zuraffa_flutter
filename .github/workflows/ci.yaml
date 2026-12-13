@@ -95,10 +95,13 @@ jobs:
           # seams these bridges name, so this tree did not analyze. dev.30 is
           # the first generator whose emission this facade verifies against
           # byte-for-byte and compiles.
-          # dev.37 is the pin since the six-bridge facade (ZfaScope): dev.33
-          # and dev.36 emit five bridges and drift on zfa_scope.dart, while
-          # dev.37 reproduces the committed tree byte-identically.
-          dart pub global activate zuraffa_codegen 8.0.0-dev.37
+          # The pin lives in `tool/zfa_self_host_gate/pubspec.yaml`, the way the
+          # Dart sibling does it, not as a literal here: the literal read dev.33
+          # while the facade had been re-emitted by dev.37, so `verify --strict`
+          # reported DRIFT in `lib/src/bridges/zfa_scope.dart` on a tree whose
+          # only defect was the pin.
+          codegen_version=$(awk '/^  zuraffa_codegen:/{print $2}' tool/zfa_self_host_gate/pubspec.yaml)
+          dart pub global activate zuraffa_codegen "$codegen_version"
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)

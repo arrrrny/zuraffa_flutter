@@ -1,0 +1,27 @@
+# The self-host gate's resolver — the same shape as `zuraffa`'s
+# `tool/zfa_self_host_gate`, so this repository's pipeline cannot pin a codegen
+# release by hand and forget it.
+#
+# `zuraffa_codegen` is the only generator this facade is built with, and it is
+# deliberately NOT a dependency of the ROOT package: the root is the emitted
+# facade, and the emitter is release tooling, not runtime code. This package
+# depends on codegen only, so `dart run zuraffa_codegen:zfa self-host …`
+# resolves from here and `.github/workflows/ci.yaml` reads the exact pin out of
+# this file instead of carrying a literal.
+#
+# A literal is what broke the gate: `ci.yaml` pinned dev.33 while the committed
+# facade had been re-emitted by dev.37, so `self-host verify --strict` reported
+# `DRIFT in 1 file(s): lib/src/bridges/zfa_scope.dart` on a tree whose only
+# defect was the pin — and the release it blocked was already published. A
+# declared dependency cannot drift silently: bumping it is a diff, and
+# `dart pub get` fails on a version pub.dev does not serve.
+#
+# Raise this pin with every codegen release whose self-host emission moves.
+name: zfa_self_host_gate
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  zuraffa_codegen: 8.0.0-dev.37
