@@ -1,3 +1,10 @@
+## [8.0.0-dev.35] - 2026-12-13
+
+### Changed
+
+- Re-emitted against zuraffa 8.0.0-dev.35 and zuraffa_core 8.0.0-dev.35; no bridge
+  API change.
+
 ## [8.0.0-dev.34] - 2026-12-13
 
 ### Changed
