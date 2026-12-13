@@ -17,3 +17,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Integration-test-only: the facade itself never depends on go_router (the
+  # Layer 3 boundary keeps it out), but the composition proof drives a real
+  # GoRouter through ZuraffaAppRunner. Never add this to the root pubspec.
+  go_router: ^16.3.0
