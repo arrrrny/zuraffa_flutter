@@ -65,9 +65,9 @@ this repository is out of it, by name" (short form: there is no `test/`
 directory at the package root to measure, and `zci coverage` drives `dart test`
 while the only suite runs on `flutter test`). The fleet is adopting the gate
 behind a one-line `scripts/check_coverage.sh` adapter over `zuraffa_ci`'s
-`zci coverage`, with `zuraffa_core` carrying the first shim today; this
-exemption is planned to be recorded in `zuraffa_ci/docs/coverage-fleet.md`,
-with `zuraffa_ci/test/coverage_floor_ratchet_test.dart` planned to fail if this
+`zci coverage`, with `zuraffa_core` carrying the reference adapter; this
+exemption **is** recorded in `zuraffa_ci/docs/coverage-fleet.md` (row "exempt,
+by name"), and `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this
 repository disappears from that record. The facade's behaviour is still gated
 by `verification/`'s widget tests, the strict emit diff, and the zero-override
 consumer gate.
