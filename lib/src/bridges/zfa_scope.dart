@@ -13,20 +13,20 @@ final class ZfaScope<T extends Object> extends InheritedWidget {
 
   final T value;
 
-  /// The value scoped by the nearest [ZfaScope] of type `T`.
-  static T of<T extends Object>(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<ZfaScope<T>>();
+  /// The value scoped by the nearest [ZfaScope] of type `S`.
+  static S of<S extends Object>(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<ZfaScope<S>>();
     if (scope == null) {
       throw FlutterError(
-        'ZfaScope.of<$T>() called outside a ZfaScope<$T> subtree',
+        'ZfaScope.of<$S>() called outside a ZfaScope<$S> subtree',
       );
     }
     return scope.value;
   }
 
   /// The value scoped by the nearest [ZfaScope], if any.
-  static T? maybeOf<T extends Object>(BuildContext context) {
-    return context.dependOnInheritedWidgetOfExactType<ZfaScope<T>>()?.value;
+  static S? maybeOf<S extends Object>(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<ZfaScope<S>>()?.value;
   }
 
   @override

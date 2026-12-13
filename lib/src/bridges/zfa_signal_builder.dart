@@ -85,13 +85,21 @@ final class ZfaSignalBuilderState<T> extends State<ZfaSignalBuilder<T>> {
   /// The detector watching this widget's reactive island.
   ///
   /// The detector is allocated only in debug/test builds (asserts
-  /// enabled), so this accessor is only valid there. The
+  /// enabled), so this accessor is only valid there and throws a
+  /// [StateError] naming that contract otherwise. The
   /// verification harness drops the widget, runs a collection
   /// pressure pass and reads `verify(...)` from this detector. It
   /// reads it off the public [ZfaSignalBuilderState], so a harness
   /// outside this library can name the type it calls.
   ZfaSignalLeakDetector leakDetector() {
-    return _leaks!;
+    final leaks = _leaks;
+    if (leaks == null) {
+      throw StateError(
+        'leakDetector() is debug/test-only: the detector is allocated only '
+        'when asserts are enabled',
+      );
+    }
+    return leaks;
   }
 
   @override

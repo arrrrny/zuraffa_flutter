@@ -70,6 +70,7 @@ final class _ZuraffaAppRunnerState extends State<ZuraffaAppRunner> {
     try {
       final result = await widget.bootstrap();
       if (!mounted) {
+        await result.valueOrNull?.dispose();
         return;
       }
       setState(() {

@@ -9,7 +9,11 @@ import 'package:zuraffa/zuraffa.dart';
 /// The feature-view shell: it renders the [AsyncSlice] slot the slice
 /// is in and scopes a [ZfaContext] for the subtree, so a view never
 /// reaches for an ambient context of its own.
-final class CleanView<T> extends StatelessWidget {
+///
+/// With no ancestor scope, each mounted element falls back to its own
+/// root [ZfaContext] — never one shared app-wide — so fallback
+/// dispatches keep distinct trace identity and cancellation.
+final class CleanView<T> extends StatefulWidget {
   const CleanView({
     super.key,
     required this.slice,
@@ -19,8 +23,6 @@ final class CleanView<T> extends StatelessWidget {
     this.error,
     this.context,
   });
-
-  static final ZfaContext _rootContext = ZfaContext.root();
 
   final AsyncSlice<T> slice;
 
@@ -38,22 +40,32 @@ final class CleanView<T> extends StatelessWidget {
   static ZfaContext of(BuildContext context) {
     final scope = context
         .dependOnInheritedWidgetOfExactType<_ZfaContextScope>();
-    return scope?.context ?? _rootContext;
+    return scope?.context ?? ZfaContext.root();
   }
+
+  @override
+  State<CleanView<T>> createState() {
+    return _CleanViewState<T>();
+  }
+}
+
+final class _CleanViewState<T> extends State<CleanView<T>> {
+  final ZfaContext _rootContext = ZfaContext.root();
 
   @override
   Widget build(BuildContext context) {
     final inherited = context
         .dependOnInheritedWidgetOfExactType<_ZfaContextScope>();
-    final child = switch (slice) {
-      AsyncSliceIdle<T>() => empty?.call(context) ?? const SizedBox.shrink(),
+    final child = switch (widget.slice) {
+      AsyncSliceIdle<T>() =>
+        widget.empty?.call(context) ?? const SizedBox.shrink(),
       AsyncSliceLoading<T>() =>
-        loading?.call(context) ?? const SizedBox.shrink(),
-      AsyncSliceReady<T>(:final data) => ready(context, data),
+        widget.loading?.call(context) ?? const SizedBox.shrink(),
+      AsyncSliceReady<T>(:final data) => widget.ready(context, data),
       AsyncSliceFailed<T>(:final failure) =>
-        error?.call(context, failure) ?? const SizedBox.shrink(),
+        widget.error?.call(context, failure) ?? const SizedBox.shrink(),
     };
-    final scoped = this.context;
+    final scoped = widget.context;
     if (scoped != null) {
       return _ZfaContextScope(context: scoped, child: child);
     }

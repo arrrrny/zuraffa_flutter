@@ -12,8 +12,10 @@ import 'clean_view.dart';
 /// [builder] whenever the controller's state signal changes.
 ///
 /// [ControlledWidget.create] owns its controller: it is created once
-/// in `initState` and disposed on unmount. [ControlledWidget.value]
-/// borrows a controller the parent owns and never disposes it.
+/// in `didChangeDependencies` (so the `create(context)` callback may
+/// read inherited widgets, which `initState` forbids) and disposed
+/// on unmount. [ControlledWidget.value] borrows a controller the
+/// parent owns and never disposes it.
 final class ControlledWidget<
   C extends ZfaController<Object, ZorphyIntentBase, Object>
 >
@@ -77,9 +79,27 @@ final class _ControlledWidgetState<
 
   bool _started = false;
 
+  bool _created = false;
+
   @override
   void initState() {
     super.initState();
+    if (widget.create == null) {
+      _bind();
+    }
+  }
+
+  /// Creates an owned controller here rather than in `initState`:
+  /// `create(context)` may depend on an inherited widget, and
+  /// `BuildContext.dependOnInheritedWidgetOfExactType` must not be
+  /// called from `initState`. The `_created` guard keeps it once.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_created || widget.create == null) {
+      return;
+    }
+    _created = true;
     _bind();
   }
 
