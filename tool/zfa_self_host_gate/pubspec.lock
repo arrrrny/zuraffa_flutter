@@ -349,10 +349,10 @@ packages:
     dependency: "direct main"
     description:
       name: zuraffa_codegen
-      sha256: "4d28981455c937c97ebb11468673fd1bf16512a623a1e15ca0382e4132891a43"
+      sha256: "33ec531bc5f75b2b1acf6636dc0709c6590fb0e7727fff0d935b234acff2f9c0"
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.37"
+    version: "8.0.0-dev.38"
   zuraffa_core:
     dependency: transitive
     description:
