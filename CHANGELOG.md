@@ -1,3 +1,17 @@
+## [8.0.0-dev.40] - 2026-12-15
+
+### Changed
+
+- **Re-emitted at `zuraffa` / `zuraffa_core` 8.0.0-dev.40**, by
+  `zuraffa_codegen` 8.0.0-dev.37 (this repo's self-host pin): `zuraffa:`
+  `8.0.0-dev.40`, pinned exactly per the lockstep rule, with every bridge
+  stamped `source:zuraffa_core@8.0.0-dev.40`. The facade moves with the kernel
+  and the core facade, which closed the `8.0.0-dev.N` skew on the line.
+- **`verification/pubspec.lock` moves with it** (`zuraffa` 8.0.0-dev.40,
+  `zuraffa_core` 8.0.0-dev.40, `zorphy_annotation` 3.9.3). The harness lock is
+  committed and CI enforces it, so a stale one fails the resolve before any
+  widget test runs.
+
 ## [8.0.0-dev.38] - 2026-12-13
 
 ### Changed
