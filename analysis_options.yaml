@@ -11,10 +11,8 @@
 # `flutter analyze --fatal-infos` (CI) turns every rule violation into a red
 # gate; the emitted lib/ currently passes all enabled rules.
 #
-# `use_key_in_widget_constructors` is deliberately ABSENT: the emitted bridge
-# constructors take no `super.key` yet, and `lib/` is generated (never edited
-# by hand), so enabling it here would keep the gate permanently red. It turns
-# on when arrrrny/zuraffa_flutter#35 adds `super.key` to the emitters.
+# `use_key_in_widget_constructors` is enabled: every emitted bridge widget
+# constructor takes `super.key`, so the rule is clean on `lib/`.
 
 analyzer:
   exclude:
@@ -86,10 +84,13 @@ linter:
     # prefer_initializing_formals is deliberately ABSENT: zuraffa_codegen#600
     # emitted `ControlledWidget.create` / `.value`, whose initializer lists
     # assign `controller = controller` / `create = create` where an
-    # initializing formal would read `this.controller`. `lib/` is generated
-    # and never edited by hand, so enabling the rule here keeps the gate red
-    # until the bridge emitter writes initializing formals (same precedent as
-    # `use_key_in_widget_constructors` above).
+    # initializing formal would read `this.controller`. The fields are
+    # nullable while the parameters are required and non-null, so `this.x`
+    # would widen the constructor's parameter to nullable. `lib/` is
+    # generated and never edited by hand, so enabling the rule here keeps the
+    # gate red until the bridge emitter writes initializing formals (same
+    # precedent as `use_key_in_widget_constructors` above, which became clean
+    # once the emitters added `super.key`).
     - prefer_inlined_adds
     - prefer_interpolation_to_compose_strings
     - prefer_is_empty
@@ -129,6 +130,7 @@ linter:
     - use_build_context_synchronously
     - use_full_hex_values_for_flutter_colors
     - use_function_type_syntax_for_parameters
+    - use_key_in_widget_constructors
     - use_null_aware_elements
     - use_rethrow_when_possible
     - use_string_in_part_of_directives

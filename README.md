@@ -25,7 +25,7 @@ tree byte-for-byte against the generator.
 
 ```yaml
 dependencies:
-  zuraffa_flutter: ^8.0.0-dev.37
+  zuraffa_flutter: ^8.0.0-dev.38
 ```
 
 ```dart
@@ -38,17 +38,18 @@ You do **not** need to list `zuraffa` separately: this package re-exports it.
 
 ## What the facade provides
 
-The v8 facade is the five Layer 3 bridges below, plus the `zuraffa` core
-re-export. Every bridge is a `StatelessWidget` that takes a `WidgetBuilder`
-and calls it with the widget's own `BuildContext`:
+The v8 facade is the six Layer 3 bridges below, plus the `zuraffa` core
+re-export. They are real widgets, not pass-through placeholders: each one
+scopes or observes something for the subtree it mounts.
 
 | Widget | Purpose |
 | --- | --- |
-| `CleanView` | Renders a view builder |
-| `ControlledWidget` | Renders a controlled widget builder |
-| `ZfaSignalBuilder` | Calls its builder; it does not track signals |
-| `ZuraffaAppRunner` | Root runner for a Zuraffa app |
-| `FlutterUncaughtErrorBridge` | Calls its builder; it does not catch errors |
+| `CleanView<T>` | Renders the `AsyncSlice<T>` slot (ready / loading / empty / error) and scopes a `ZfaContext` for the subtree |
+| `ControlledWidget<C>` | Exposes a `ZfaController` through `of` / `dispatch` and rebuilds on its state changes; `.create` owns the controller, `.value` borrows one |
+| `ZfaScope<T>` | A minimal typed `InheritedWidget` (`of` / `maybeOf`) with no `provider` or `get_it` dependency |
+| `ZfaSignalBuilder<T>` | Subscribes to a `ZfaSignal` or `ZfaComputed` and rebuilds only the subtree its builder returns |
+| `ZuraffaAppRunner` | Boots the app: awaits `bootstrap`, mounts the `ZfaContainer` scope, then the router seam or builder |
+| `FlutterUncaughtErrorBridge` | Funnels `FlutterError.onError` and `PlatformDispatcher.onError` into `AppFailure` while mounted, restoring both on teardown |
 
 ```dart
 import 'package:flutter/widgets.dart';
@@ -56,21 +57,27 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 void main() {
   runApp(
-    ZuraffaAppRunner(
-      builder: (context) => CleanView(
-        builder: (context) => const ControlledWidget(
-          builder: _leaf,
+    FlutterUncaughtErrorBridge(
+      onFailure: (failure) => debugPrint(failure.message),
+      child: ZuraffaAppRunner(
+        bootstrap: () => ZuraffaBootstrap.run(
+          descriptors: const <ZorphyEntityDescriptor>[],
+          persistence: ZfaPersistenceDescriptor.inMemory(),
+        ),
+        loading: (_) => const Text('loading'),
+        builder: (context, bootstrap) => CleanView<String>(
+          slice: const AsyncSliceReady<String>(data: 'hello'),
+          ready: (context, data) => Text(data),
         ),
       ),
     ),
   );
 }
-
-Widget _leaf(BuildContext context) => const SizedBox.shrink();
 ```
 
-Each bridge composes with the others, is `const`-constructible, and rebuilds
-when it receives a new builder.
+A bridge composes with the others and rebuilds when its inputs change; see
+`verification/test/` for the behavioural proof of each one, including a real
+`GoRouter` composition.
 
 ---
 
@@ -108,8 +115,16 @@ flutter pub get
 dart format --output=none --set-exit-if-changed lib verification
 flutter analyze --fatal-infos
 (cd verification && flutter pub get --enforce-lockfile && flutter test --concurrency=2)
+(cd verification && dart run api_summary --package-path .. --check --allow-non-public-types)
 ./tools/flutter_smoke_gate.sh --verify-guard   # zero-override consumer gate
 ./scripts/local_ci.sh                         # the whole CI workflow, locally
+```
+
+`api.txt` is the committed public-API golden. Regenerate it in the same PR
+whenever an exported declaration changes:
+
+```bash
+(cd verification && dart run api_summary --package-path .. --write)
 ```
 
 See `AGENTS.md` for the emitter and verification workflow.

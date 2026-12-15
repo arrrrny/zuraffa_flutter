@@ -3,10 +3,12 @@ description: Behavioural verification harness for the emitted zuraffa_flutter fa
 publish_to: none
 
 environment:
-  sdk: ^3.11.0
-  # go_router (dev-only, for the composition proof) requires Flutter 3.29+,
-  # so the harness declares the floor it actually resolves against.
-  flutter: '>=3.29.0'
+  # Aligned with the root facade's declared Dart floor: the harness takes the
+  # facade by path, so it can never resolve on a Dart older than the facade
+  # allows. Dart 3.13.0 ships with Flutter 3.47.0, which also covers
+  # go_router (dev-only, for the composition proof) at Flutter 3.29+.
+  sdk: ^3.13.0
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
@@ -19,6 +21,12 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # The public-API golden (`api.txt` at the repo root) is generated and
+  # checked with this tool. The root pubspec is emitter-owned and cannot
+  # carry `dev_dependencies`, so the pin lives here, in the harness's
+  # committed lockfile, exactly like `zuraffa_codegen` lives in
+  # `tool/zfa_self_host_gate`.
+  api_summary: ^1.3.1
   # Integration-test-only: the facade itself never depends on go_router (the
   # Layer 3 boundary keeps it out), but the composition proof drives a real
   # GoRouter through ZuraffaAppRunner. Never add this to the root pubspec.

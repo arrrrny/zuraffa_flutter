@@ -2,6 +2,11 @@
 # what `zuraffa_codegen` produces, and that the produced package still compiles.
 name: CI
 
+# Least privilege: every job only reads the checkout (the emit check writes
+# to a throwaway copy under $TMPDIR). No workflow here needs write scope.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [master]
@@ -15,9 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
 
@@ -47,6 +52,19 @@ jobs:
       - name: Analyze verification harness
         working-directory: verification
         run: flutter analyze --fatal-infos
+
+      - name: Public API summary matches the golden
+        # `api.txt` is the committed public-API contract of the facade: a
+        # change that adds, removes or reshapes an exported declaration fails
+        # here until the golden is regenerated in the same PR
+        # (`dart run api_summary --package-path .. --write` from
+        # `verification/`). The root pubspec is emitter-owned and cannot carry
+        # `dev_dependencies`, so the checker resolves from the harness, which
+        # pins it in its committed lockfile. `--allow-non-public-types` is
+        # deliberate: the kernel's public signatures name generated companion
+        # extensions the barrels do not export.
+        working-directory: verification
+        run: dart run api_summary --package-path .. --check --allow-non-public-types
 
       - name: Widget tests
         # Behavioural tests for the emitted bridges. Concurrency is capped at
