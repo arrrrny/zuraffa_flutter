@@ -57,17 +57,20 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 void main() {
   runApp(
-    FlutterUncaughtErrorBridge(
-      onFailure: (failure) => debugPrint(failure.message),
-      child: ZuraffaAppRunner(
-        bootstrap: () => ZuraffaBootstrap.run(
-          descriptors: const <ZorphyEntityDescriptor>[],
-          persistence: ZfaPersistenceDescriptor.inMemory(),
-        ),
-        loading: (_) => const Text('loading'),
-        builder: (context, bootstrap) => CleanView<String>(
-          slice: const AsyncSliceReady<String>(data: 'hello'),
-          ready: (context, data) => Text(data),
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: FlutterUncaughtErrorBridge(
+        onFailure: (failure) => debugPrint(failure.message),
+        child: ZuraffaAppRunner(
+          bootstrap: () => ZuraffaBootstrap.run(
+            descriptors: const <ZorphyEntityDescriptor>[],
+            persistence: ZfaPersistenceDescriptor.inMemory(),
+          ),
+          loading: (_) => const Text('loading'),
+          builder: (context, bootstrap) => CleanView<String>(
+            slice: const AsyncSliceReady<String>(data: 'hello'),
+            ready: (context, data) => Text(data),
+          ),
         ),
       ),
     ),
