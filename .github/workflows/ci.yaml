@@ -36,13 +36,21 @@ jobs:
         # the style gate for what the emitter produces today.
         run: dart format --output=none --set-exit-if-changed lib verification
 
+      - name: Root widget tests
+        # The emitted bridge/widget tests at the package root. Concurrency is
+        # capped at 2 — this host's fleet guard (forklift#176). Kept before
+        # `Analyze` on purpose: the root analyze step is red at this head
+        # (pre-existing infos), and Actions aborts the job at the first
+        # failed step, so the suite would never execute.
+        run: flutter test --concurrency=2
+
       - name: Analyze
         run: flutter analyze --fatal-infos
 
       - name: Resolve verification harness
-        # The harness is a sibling package: the emitted root pubspec cannot
-        # carry `dev_dependencies` (the emitter drops that block), so
-        # `flutter_test` lives here.
+        # The harness is a sibling package: it takes the facade by path and
+        # declares its own `flutter_test` (the root's emitted
+        # `dev_dependencies` do not reach it).
         working-directory: verification
         # The harness lockfile is committed: enforce it, so a transitive bump
         # can never silently analyze/test a different graph than the one
@@ -58,18 +66,14 @@ jobs:
         # change that adds, removes or reshapes an exported declaration fails
         # here until the golden is regenerated in the same PR
         # (`dart run api_summary --package-path .. --write` from
-        # `verification/`). The root pubspec is emitter-owned and cannot carry
-        # `dev_dependencies`, so the checker resolves from the harness, which
-        # pins it in its committed lockfile. `--allow-non-public-types` is
+        # `verification/`). The root `dev_dependencies` are emitter-owned
+        # (`flutter_test`, `flutter_lints` only), so the `api_summary` pin
+        # lives in the harness, which pins it in its committed lockfile.
+        # `--allow-non-public-types` is
         # deliberate: the kernel's public signatures name generated companion
         # extensions the barrels do not export.
         working-directory: verification
         run: dart run api_summary --package-path .. --check --allow-non-public-types
-
-      - name: Root widget tests
-        # The emitted bridge/widget tests at the package root. Concurrency is
-        # capped at 2 — this host's fleet guard (forklift#176).
-        run: flutter test --concurrency=2
 
       - name: Widget tests
         # Behavioural tests for the emitted bridges. Concurrency is capped at
