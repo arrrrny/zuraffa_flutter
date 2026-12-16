@@ -136,10 +136,7 @@ final class _StubController
   }
 }
 
-final class _StubIntent implements ZorphyIntentBase {
-  @override
-  String intentDigest() => 'stub-intent';
-}
+final class _StubIntent implements ZorphyIntentBase {}
 
 /// Reads the nearest [CleanView] context in `didChangeDependencies`, so a
 /// parent rebuild that does NOT notify dependents leaves
