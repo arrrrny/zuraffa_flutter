@@ -3,12 +3,12 @@ description: Behavioural verification harness for the emitted zuraffa_flutter fa
 publish_to: none
 
 environment:
-  # Aligned with the root facade's declared Dart floor: the harness takes the
-  # facade by path, so it can never resolve on a Dart older than the facade
-  # allows. Dart 3.13.0 ships with Flutter 3.47.0, which also covers
-  # go_router (dev-only, for the composition proof) at Flutter 3.29+.
-  sdk: ^3.13.0
-  flutter: '>=3.47.0'
+  # Aligned with the root facade's declared floors, which are emitter-owned:
+  # the harness takes the facade by path, so it can never resolve on a Dart or
+  # Flutter older than the facade allows. go_router (dev-only, for the
+  # composition proof) needs Flutter 3.29+, well below this floor.
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
 
 dependencies:
   flutter:

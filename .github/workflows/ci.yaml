@@ -66,6 +66,11 @@ jobs:
         working-directory: verification
         run: dart run api_summary --package-path .. --check --allow-non-public-types
 
+      - name: Root widget tests
+        # The emitted bridge/widget tests at the package root. Concurrency is
+        # capped at 2 — this host's fleet guard (forklift#176).
+        run: flutter test --concurrency=2
+
       - name: Widget tests
         # Behavioural tests for the emitted bridges. Concurrency is capped at
         # 2 — this host's fleet guard (forklift#176).
