@@ -335,9 +335,9 @@ final class _WindowProbeState extends State<_WindowProbe> {
   Widget build(BuildContext context) => Text(scope?.windowId ?? 'none');
 }
 
-/// Records what each field resolved during its build, so a test can read the
-/// violation the [ZfaFormField] handed down without threading a callback
-/// through a const tree.
+/// Mounts the real [ZfaFormField] and records the violation its builder is
+/// handed, so the tests below exercise the bridge instead of re-implementing
+/// its resolution.
 final class _FieldProbe extends StatelessWidget {
   const _FieldProbe({required this.field});
 
@@ -348,8 +348,13 @@ final class _FieldProbe extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    seenByField[field] = ZfaViolationScope.violationFor(context, field);
-    return Text(field);
+    return ZfaFormField(
+      field: field,
+      builder: (_, violation) {
+        seenByField[field] = violation;
+        return Text(field);
+      },
+    );
   }
 }
 
@@ -463,8 +468,22 @@ void main() {
       // it to the emitted set keeps the two gates in step: a newly emitted
       // bridge fails here until it is composed there too.
       final script = File('../tools/flutter_smoke_gate.sh').readAsStringSync();
+      const begin = '// composition-list:begin';
+      const end = '// composition-list:end';
+      final start = script.indexOf(begin);
+      final stop = script.indexOf(end);
+      expect(
+        start,
+        isNonNegative,
+        reason: 'the smoke gate must mark its composition list',
+      );
+      expect(
+        stop,
+        greaterThan(start),
+        reason: 'the composition-list markers must bracket the list',
+      );
       final composed = RegExp(r'find\.byType\((\w+)')
-          .allMatches(script)
+          .allMatches(script.substring(start, stop))
           .map((match) => match[1]!)
           .toSet();
       final emitted = _emittedBridgeClasses();
@@ -1823,8 +1842,8 @@ void main() {
         );
 
         _driveToPaused(tester.binding);
+        addTearDown(() => _restoreLifecycle(tester.binding));
         await tester.pump();
-        _restoreLifecycle(tester.binding);
 
         expect(pauses, 1);
       });
@@ -2093,15 +2112,20 @@ void main() {
 
         expect(second.watchedWheres, hasLength(1));
         first.controllers.single.add(<_TestEntity>[const _TestEntity('stale')]);
-        second.controllers.single.add(<_TestEntity>[const _TestEntity('live')]);
         await tester.idle();
         await tester.pump();
 
         expect(
           received,
-          1,
+          0,
           reason: 'the first adapter subscription must be cancelled',
         );
+
+        second.controllers.single.add(<_TestEntity>[const _TestEntity('live')]);
+        await tester.idle();
+        await tester.pump();
+
+        expect(received, 1, reason: 'the replacement adapter still delivers');
       });
     });
 

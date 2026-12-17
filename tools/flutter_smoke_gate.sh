@@ -513,6 +513,7 @@ void main() {
     // `find.byType` compares the exact runtime type, so a generic bridge has
     // to be named with its type arguments or it never matches. One row per
     // bridge in lib/src/bridges/, so this list and that directory agree.
+    // composition-list:begin
     expect(find.byType(ZfaScope<String>), findsOneWidget);
     expect(find.byType(ZfaMarketScope), findsOneWidget);
     expect(find.byType(ZfaWindowScope), findsOneWidget);
@@ -537,6 +538,7 @@ void main() {
     expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
     expect(find.byType(ZuraffaAppRunner), findsOneWidget);
     expect(find.byType(ZfaFormField), findsOneWidget);
+    // composition-list:end
 
     // The two polling bridges own periodic timers; unmounting cancels them.
     await tester.pumpWidget(const SizedBox());
