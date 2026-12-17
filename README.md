@@ -118,7 +118,7 @@ flutter pub get
 dart format --output=none --set-exit-if-changed lib verification
 flutter analyze --fatal-infos
 (cd verification && flutter pub get --enforce-lockfile && flutter test --concurrency=2)
-(cd verification && dart run api_summary --package-path .. --check --allow-non-public-types)
+(cd verification && zci api-golden check --package-path ..)
 ./tools/flutter_smoke_gate.sh --verify-guard   # zero-override consumer gate
 ./scripts/local_ci.sh                         # the whole CI workflow, locally
 ```
@@ -127,7 +127,7 @@ flutter analyze --fatal-infos
 whenever an exported declaration changes:
 
 ```bash
-(cd verification && dart run api_summary --package-path .. --write)
+(cd verification && zci api-golden write --package-path ..)
 ```
 
 See `AGENTS.md` for the emitter and verification workflow.
