@@ -55,14 +55,14 @@
 #   2. a sibling `../zuraffa_ci`      — the usual development layout
 #   3. the published package          — `dart pub global activate` once, then
 #      `dart pub global run`. Pin it with a caret $ZURAFFA_CI_VERSION
-#      (default ^1.0.0).
+#      (default ^1.2.0).
 #
 # The third path is what makes a fresh clone work: no sibling checkout, no
 # dependency in this repository's pubspec, one activation per machine.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CI_VERSION="${ZURAFFA_CI_VERSION:-^1.0.0}"
+CI_VERSION="${ZURAFFA_CI_VERSION:-^1.2.0}"
 
 # The caller's flags, minus the retired simulator's. See the header: each one
 # is dropped because the engine already behaves the way the flag asked for.
@@ -130,7 +130,7 @@ fi
 # would read as octal (08).
 CARET_PIN='^\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
-    echo "local_ci: ZURAFFA_CI_VERSION must be a caret pin like ^1.0.0 (got: $CI_VERSION)" >&2
+    echo "local_ci: ZURAFFA_CI_VERSION must be a caret pin like ^1.2.0 (got: $CI_VERSION)" >&2
     exit 2
 fi
 
