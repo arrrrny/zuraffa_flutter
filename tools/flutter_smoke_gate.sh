@@ -217,6 +217,18 @@ Widget _host(Widget child) => Directionality(
       child: child,
     );
 
+/// A real container from a real bootstrap, so the window scope is exercised
+/// with the production artifact; the bootstrap is disposed with the test.
+Future<ZfaContainer> _bootContainer() async {
+  final bootstrap = (await ZuraffaBootstrap.run(
+    descriptors: const <ZorphyEntityDescriptor>[],
+    modules: const <ZfaModule>[],
+    persistence: ZfaPersistenceDescriptor.inMemory(),
+  )).valueOrNull!;
+  addTearDown(bootstrap.dispose);
+  return bootstrap.container;
+}
+
 /// A consumer can implement the controller contract: this stub answers
 /// `Ok(null)` and owns one signal.
 final class _StubController
@@ -335,8 +347,36 @@ void main() {
     expect(find.text('no backend'), findsOneWidget);
   });
 
-  testWidgets('all six Layer 3 bridges compose in one tree', (tester) async {
+  testWidgets('ZfaWindowScope hands its window identity to descendants', (
+    tester,
+  ) async {
+    final container = await _bootContainer();
+    late ZfaWindowScope seen;
+    await tester.pumpWidget(
+      _host(
+        ZfaWindowScope(
+          windowId: 'smoke-window',
+          profileId: 'smoke-profile',
+          container: container,
+          child: Builder(
+            builder: (context) {
+              seen = ZfaWindowScope.of(context);
+              return const Text('window');
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(seen.windowId, 'smoke-window');
+    expect(seen.profileId, 'smoke-profile');
+    expect(seen.container, same(container));
+    expect(find.text('window'), findsOneWidget);
+  });
+
+  testWidgets('all seven Layer 3 bridges compose in one tree', (tester) async {
     final owner = Object();
+    final container = await _bootContainer();
     await tester.pumpWidget(
       _host(
         ZfaScope<String>(
@@ -348,12 +388,16 @@ void main() {
               controller: _StubController(owner),
               builder: (_, _) => ZfaSignalBuilder<int>(
                 signal: ZfaSignal<int>(owner, 1),
-                builder: (_, _) => FlutterUncaughtErrorBridge(
-                  child: ZuraffaAppRunner(
-                    bootstrap: () async =>
-                        Result.err(AppFailure.notFound(message: 'no backend')),
-                    builder: (_, _) => const Text('leaf'),
-                    error: (_, _, _) => const Text('consistent'),
+                builder: (_, _) => ZfaWindowScope(
+                  windowId: 'smoke-window',
+                  container: container,
+                  child: FlutterUncaughtErrorBridge(
+                    child: ZuraffaAppRunner(
+                      bootstrap: () async =>
+                          Result.err(AppFailure.notFound(message: 'no backend')),
+                      builder: (_, _) => const Text('leaf'),
+                      error: (_, _, _) => const Text('consistent'),
+                    ),
                   ),
                 ),
               ),
@@ -371,6 +415,7 @@ void main() {
     expect(find.byType(ZfaScope<String>), findsOneWidget);
     expect(find.byType(CleanView<String>), findsOneWidget);
     expect(find.byType(ZfaSignalBuilder<int>), findsOneWidget);
+    expect(find.byType(ZfaWindowScope), findsOneWidget);
     expect(find.byType(ZuraffaAppRunner), findsOneWidget);
     expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
   });
