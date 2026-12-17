@@ -81,6 +81,14 @@ jobs:
           dart pub global activate zuraffa_ci "$ZURAFFA_CI_VERSION"
           echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
 
+      - name: Assert the zuraffa_ci engine
+        # The golden verdict must name its checker: `version` prints the exact
+        # resolved release into the log, and `--satisfies` refuses an engine
+        # outside the declared caret before the golden step trusts its answer.
+        run: |
+          zci version
+          zci version --satisfies "$ZURAFFA_CI_VERSION"
+
       - name: Public API summary matches the golden
         # `api.txt` is the committed public-API contract of the facade: a
         # change that adds, removes or reshapes an exported declaration fails
