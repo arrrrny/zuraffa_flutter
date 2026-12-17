@@ -9,9 +9,7 @@
 # then this file is hand-maintained and must track flutter_lints.
 #
 # `flutter analyze --fatal-infos` (CI) turns every rule violation into a red
-# gate. Rules the current emission violates are deliberately omitted from the
-# list below, each with the emitter gap that keeps it off; they come back as
-# the emitters are fixed.
+# gate; the emitted lib/ currently passes all enabled rules.
 #
 # `use_key_in_widget_constructors` is enabled: every emitted bridge widget
 # constructor takes `super.key`, so the rule is clean on `lib/`.
@@ -31,12 +29,7 @@ linter:
     - annotate_overrides
     - avoid_empty_else
     - avoid_function_literals_in_foreach_calls
-    # avoid_init_to_null is deliberately ABSENT: the self-host emission
-    # writes redundant null initializers (`Object? _value = null;` in
-    # zfa_feature_flag_builder, `String? tabId = null` / `profileId = null`
-    # parameters in zfa_navigation). `lib/` is generated and never edited by
-    # hand, so enabling the rule here keeps the gate red until the emitters
-    # drop those initializers (arrrrny/zuraffa_codegen#856).
+    - avoid_init_to_null
     - avoid_print
     - avoid_relative_lib_imports
     - avoid_renaming_method_parameters
@@ -113,17 +106,8 @@ linter:
     - sized_box_for_whitespace
     - slash_for_doc_comments
     - sort_child_properties_last
-    # strict_top_level_inference is deliberately ABSENT: the emitted test
-    # tree declares `main()` without a return type, and the tests are
-    # generated exactly like `lib/`. It returns when the emitters write
-    # `void main()` (arrrrny/zuraffa_codegen#856).
-    #
-    # type_init_formals is deliberately ABSENT: the bridge emitters annotate
-    # `this.` parameters (`Duration this.interval = ...`,
-    # `List<ZfaMenuEntry> this.items = ...`) that the field already types.
-    # Generated code is never edited by hand; the rule returns when the
-    # emitters stop annotating initializing formals
-    # (arrrrny/zuraffa_codegen#846).
+    - strict_top_level_inference
+    - type_init_formals
     - type_literal_in_constant_pattern
     - unintended_html_in_doc_comment
     - unnecessary_brace_in_string_interps

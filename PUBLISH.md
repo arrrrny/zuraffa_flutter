@@ -59,15 +59,16 @@ unprefixed tags here — that convention belongs to `zuraffa_ui`, a different re
 ## Coverage gate
 
 Not enabled yet. The fleet gate is `zuraffa_ci`'s `zci coverage` behind a
-one-line `scripts/check_coverage.sh` adapter; the latest published release
-(`1.0.0`) has no Flutter runner, so it cannot drive this package's emitted
-`flutter_test` suite (it fails on the runner with `Could not find package
-test`). The full rationale and the measured state live in `AGENTS.md`, section
-"The line-coverage gate: not enabled yet". The exemption row in
-`zuraffa_ci/doc/coverage-fleet.md` is updated together with the gate. The
-facade's behaviour is still gated by the emitted root widget tests,
-`verification/`'s widget tests, the strict emit diff, and the zero-override
-consumer gate.
+one-line `scripts/check_coverage.sh` adapter. `zuraffa_ci 1.1.0` carries the
+Flutter runner, but `flutter test --coverage` writes relative lcov `SF:` paths
+(`SF:lib/src/...`) and the engine only measures records under the absolute
+package root, so it drops every one of them and reports a vacuous pass instead
+of a percentage (arrrrny/zuraffa_ci#64). The full rationale and the measured
+state live in `AGENTS.md`, section "The line-coverage gate: not enabled yet".
+The exemption row in `zuraffa_ci/doc/coverage-fleet.md` is updated together
+with the gate. The facade's behaviour is still gated by the emitted root widget
+tests, `verification/`'s widget tests, the strict emit diff, and the
+zero-override consumer gate.
 
 ## Notes and gotchas
 

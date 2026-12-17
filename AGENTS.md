@@ -266,7 +266,7 @@ and its output (a `zfa` usage dump) lands inside `pubspec.yaml`. Keep
 shell metacharacters out of generated YAML comments, or quote the heredoc.
 <!-- smoke-gate:end -->
 
-## The line-coverage gate: not enabled yet (no published Flutter runner)
+## The line-coverage gate: not enabled yet (the Flutter runner measures nothing)
 
 The fleet is adopting one line-coverage gate: a package holds its `lib/` to a
 committed coverage floor through `bash scripts/check_coverage.sh --min "$(cat
@@ -275,14 +275,17 @@ one published implementation, a one-line adapter per repository (`zuraffa_core`
 carries the reference adapter today). **This repository has no such shim, no
 floor file and no gate step yet, and here is the current reason:**
 
-> **The published `zci coverage` cannot run a Flutter suite.** The root package
-> now carries an emitted `test/` tree and emitted `dev_dependencies`, so the
-> original rationale ("there is no `test/` directory to measure") no longer
-> holds. But `zci coverage` drives `dart test`, and the Flutter runner
-> (`--runner auto` → `flutter test --coverage`) exists only on `zuraffa_ci`'s
-> `master`, not in the latest published release (`1.0.0`). Run here today, it
-> fails on the runner (`Could not find package test`) before it measures a
-> line.
+> **The published `zci coverage` Flutter runner drops every record.**
+> `zuraffa_ci 1.1.0` carries the Flutter runner (`--runner auto` →
+> `flutter test --coverage`), and the root package now carries an emitted
+> `test/` tree and emitted `dev_dependencies`, so the original rationale
+> ("there is no `test/` directory to measure") no longer holds. But
+> `flutter test --coverage` writes its lcov `SF:` entries RELATIVE to the
+> package root (`SF:lib/src/...`), and `zci coverage` only measures records
+> under the ABSOLUTE package root: every record is dropped and the gate
+> answers `VACUOUS PASS — 0 executable lines` instead of a percentage. That is
+> tracked upstream in arrrrny/zuraffa_ci#64; the gate lands here once a
+> release measures the relative paths.
 
 That is a **named** exemption in the fleet record, not a silent skip. It is
 stated in this section and in `PUBLISH.md`, and:
@@ -294,14 +297,11 @@ stated in this section and in `PUBLISH.md`, and:
 - `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this repository
   disappears from that record, so the exemption cannot be quietly forgotten.
 
-Measured in this checkout on 2026-12-16: the root `test/` tree and the root
-`dev_dependencies` block exist (emitted), and `zci coverage --json` on the root
-reports `"suiteRed": true` with `Could not find package test` from the runner.
-The exemption is a measured runner gap, not an assumption.
+Measured in this checkout on 2026-12-17 with `zuraffa_ci 1.1.0`: `zci coverage
+--min 0 --lcov /tmp/lcov.info` reports the vacuous pass while the lcov it wrote
+carries 22 `SF:` records (all `SF:lib/src/...`) and 915 `DA:` lines. The
+exemption is a measured engine gap, not an assumption.
 
 The behaviour the facade exists to provide is still gated — by the emitted root
 widget tests, `verification/`'s widget tests, the strict emit diff, and the
-zero-override consumer gate (the three questions in the section above). The
-exemption lifts when a `zuraffa_ci` release carrying the Flutter runner is
-published; then the shim, the floor file and the CI step land here and the
-record row moves to a measured percentage.
+zero-override consumer gate (the three questions in the section above).
