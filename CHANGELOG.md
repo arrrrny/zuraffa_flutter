@@ -1,3 +1,8 @@
+## [8.0.0-dev.49] - 2026-12-18
+
+### Change
+- fleet train 8.0.0-dev.49
+
 ## 8.0.0-dev.47 - 2026-12-17
 
 8.0.0-dev.47: zorphy 3.9.6 line alignment
