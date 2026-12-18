@@ -8,7 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: ^8.0.0-dev.49
+  zuraffa: ^8.0.0-dev.51
 dev_dependencies:
   flutter_test:
     sdk: flutter

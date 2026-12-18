@@ -24,4 +24,4 @@ environment:
   sdk: ^3.13.0
 
 dependencies:
-  zuraffa_codegen: 8.0.0-dev.45
+  zuraffa_codegen: ^8.0.0-dev.51
