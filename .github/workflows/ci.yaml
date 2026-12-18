@@ -56,6 +56,14 @@ jobs:
         # the style gate for what the emitter produces today.
         run: dart format --output=none --set-exit-if-changed lib verification
 
+      - name: Root widget tests
+        # The emitted bridge/widget tests at the package root. Concurrency is
+        # capped at 2 — this host's fleet guard (forklift#176). Kept before
+        # `Analyze` on purpose: the root analyze step is red at this head
+        # (pre-existing infos), and Actions aborts the job at the first
+        # failed step, so the suite would never execute.
+        run: flutter test --concurrency=2
+
       - name: Analyze
         run: flutter analyze --fatal-infos
 

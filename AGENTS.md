@@ -226,12 +226,12 @@ answer three different questions, and all three run in CI
 | `(cd verification && flutter test --concurrency=2)` | Do the emitted bridges still behave (delegate with their own context, compose, rebuild, const-construct, propagate)? |
 | `./tools/flutter_smoke_gate.sh --verify-guard` | Can a FRESH Flutter app consume this package from pub.dev with **zero `dependency_overrides`**? |
 
-**The widget tests live in `verification/`.** The root `pubspec.yaml` is
-emitter-owned and cannot carry `dev_dependencies` (the emitter drops that block
-on every emit), so the test tree is a sibling package that depends on the facade
-by path and declares `flutter_test` itself. CI resolves, analyzes and tests it
-there; the root `analysis_options.yaml` is likewise hand-maintained until the
-emitter learns to write it.
+**Widget tests live at the package root and in `verification/`.** The root
+`test/` tree and the root `dev_dependencies` (`flutter_test`, `flutter_lints`)
+are emitted with the facade, and CI runs them (`flutter test --concurrency=2`
+at the root). `verification/` is the sibling harness that takes the facade by
+path, proves composition with a real `GoRouter`, and checks the public-API
+golden; the root `analysis_options.yaml` is hand-maintained.
 
 Run the façade check the way CI does (the "facade is 100% generated" step in
 `.github/workflows/ci.yaml`): emit into a throwaway copy of `git archive HEAD`
@@ -266,45 +266,42 @@ and its output (a `zfa` usage dump) lands inside `pubspec.yaml`. Keep
 shell metacharacters out of generated YAML comments, or quote the heredoc.
 <!-- smoke-gate:end -->
 
-## The line-coverage gate: this repository is out of it, by name
+## The line-coverage gate: not enabled yet (the Flutter runner measures nothing)
 
 The fleet is adopting one line-coverage gate: a package holds its `lib/` to a
 committed coverage floor through `bash scripts/check_coverage.sh --min "$(cat
 coverage-floor.txt)"`, where the gate itself is `zuraffa_ci`'s `zci coverage` —
 one published implementation, a one-line adapter per repository (`zuraffa_core`
-carries the first shim today). **This repository has no such shim, no floor
-file, and no gate step, and here is the whole reason:**
+carries the reference adapter today). **This repository has no such shim, no
+floor file and no gate step yet, and here is the current reason:**
 
-> **There is no `test/` directory to measure.** `lib/` is emitted, the emitter
-> cannot emit a test tree, and the root `pubspec.yaml` is emitter-owned — it
-> drops `dev_dependencies` on every emit — so a suite physically cannot live at
-> the package root. The only suite here is `verification/`, a sibling Flutter
-> package that takes the facade by path, and it runs on `flutter test`. `zci
-> coverage` drives `dart test`; a `flutter_test` suite that binds
-> `TestWidgetsFlutterBinding` cannot run under it, because it needs the Flutter
-> engine the `dart` CLI does not provide. Pointing the gate at
-> `--test-dir verification/test` therefore fails on the runner, before it
-> measures a single line.
+> **The published `zci coverage` Flutter runner drops every record.**
+> `zuraffa_ci 1.1.0` carries the Flutter runner (`--runner auto` →
+> `flutter test --coverage`), and the root package now carries an emitted
+> `test/` tree and emitted `dev_dependencies`, so the original rationale
+> ("there is no `test/` directory to measure") no longer holds. But
+> `flutter test --coverage` writes its lcov `SF:` entries RELATIVE to the
+> package root (`SF:lib/src/...`), and `zci coverage` only measures records
+> under the ABSOLUTE package root: every record is dropped and the gate
+> answers `VACUOUS PASS — 0 executable lines` instead of a percentage. That is
+> tracked upstream in arrrrny/zuraffa_ci#64; the gate lands here once a
+> release measures the relative paths.
 
-That is a **named** exemption, not a silent skip. It is stated in this section
-and in `PUBLISH.md`, and the fleet record carries it — both files are merged:
+That is a **named** exemption in the fleet record, not a silent skip. It is
+stated in this section and in `PUBLISH.md`, and:
 
-- `zuraffa_ci/docs/coverage-fleet.md` is the fleet record: every repository, its
-  measured percentage, its floor, whether its shim exists, and this exemption
-  with its reason. It is the file a reviewer reads to answer "is 100% enforced
-  everywhere?". This repository's row reads **exempt, by name**, and the
-  section under it is the text above.
+- `zuraffa_ci/doc/coverage-fleet.md` is the fleet record: every repository, its
+  measured percentage, its floor, whether its shim exists, and this exemption.
+  This repository's row reads **exempt, by name**; it is updated in
+  `zuraffa_ci` together with the gate.
 - `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this repository
   disappears from that record, so the exemption cannot be quietly forgotten.
 
-Verified against this checkout when the record landed: there is no `test/` at
-the package root, the root `pubspec.yaml` has no `dev_dependencies` block, and
-`zci coverage` here exits **2** with `coverage: no test/ directory under
-…/zuraffa_flutter — there is no suite to measure`. The exemption is a measured
-absence, not an assumption.
+Measured in this checkout on 2026-12-17 with `zuraffa_ci 1.1.0`: `zci coverage
+--min 0 --lcov /tmp/lcov.info` reports the vacuous pass while the lcov it wrote
+carries 22 `SF:` records (all `SF:lib/src/...`) and 915 `DA:` lines. The
+exemption is a measured engine gap, not an assumption.
 
-The behaviour the facade exists to provide is still gated — by `verification/`'s
-widget tests, the strict emit diff, and the zero-override consumer gate (the
-three questions in the section above). The exemption lifts the day `zci coverage`
-learns a Flutter runner (`flutter test --coverage` plus `format_coverage
---packages`); until then, a facade test goes in `verification/test/`.
+The behaviour the facade exists to provide is still gated — by the emitted root
+widget tests, `verification/`'s widget tests, the strict emit diff, and the
+zero-override consumer gate (the three questions in the section above).

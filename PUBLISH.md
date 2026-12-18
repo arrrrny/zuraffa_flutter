@@ -41,9 +41,9 @@ Manual variant, if the driver cannot be used:
 1. Bump `version:` in `pubspec.yaml` and add the `## [<version>]` section at the
    top of `CHANGELOG.md`; pin `zuraffa: ^<version>` to the freshly published core.
 2. Verify: `dart pub publish --dry-run` must report **0 warnings**.
-3. Verify: `flutter analyze` and `(cd verification && flutter test --concurrency=2)`
-   (the widget tests live in the sibling `verification/` harness; the root
-   package has no `test/` tree).
+3. Verify: `flutter analyze`, `flutter test --concurrency=2` (the emitted root
+   suite), and `(cd verification && flutter test --concurrency=2)` (the
+   sibling harness).
 4. Commit `Prepare for publishing version <version>`, push, open a PR, merge.
 5. Tag the merge commit on `master`: `git tag -a v<version> -m "zuraffa_flutter <version>"`
    and `git push origin v<version>`.
@@ -56,21 +56,19 @@ Manual variant, if the driver cannot be used:
 **`v`-prefixed semver**: `v6.1.0`, `v6.3.0`, `v7.0.0`, `v7.0.1`. Do not use
 unprefixed tags here — that convention belongs to `zuraffa_ui`, a different repo.
 
-## Coverage gate — exempt, by name
+## Coverage gate
 
-This repository is the fleet's one **named** line-coverage exemption, and a
-release reviewer should know it before asking why there is no floor file here.
-The rationale lives in one place: `AGENTS.md`, section "The line-coverage gate:
-this repository is out of it, by name" (short form: there is no `test/`
-directory at the package root to measure, and `zci coverage` drives `dart test`
-while the only suite runs on `flutter test`). The fleet is adopting the gate
-behind a one-line `scripts/check_coverage.sh` adapter over `zuraffa_ci`'s
-`zci coverage`, with `zuraffa_core` carrying the reference adapter; this
-exemption **is** recorded in `zuraffa_ci/docs/coverage-fleet.md` (row "exempt,
-by name"), and `zuraffa_ci/test/coverage_floor_ratchet_test.dart` fails if this
-repository disappears from that record. The facade's behaviour is still gated
-by `verification/`'s widget tests, the strict emit diff, and the zero-override
-consumer gate.
+Not enabled yet. The fleet gate is `zuraffa_ci`'s `zci coverage` behind a
+one-line `scripts/check_coverage.sh` adapter. `zuraffa_ci 1.1.0` carries the
+Flutter runner, but `flutter test --coverage` writes relative lcov `SF:` paths
+(`SF:lib/src/...`) and the engine only measures records under the absolute
+package root, so it drops every one of them and reports a vacuous pass instead
+of a percentage (arrrrny/zuraffa_ci#64). The full rationale and the measured
+state live in `AGENTS.md`, section "The line-coverage gate: not enabled yet".
+The exemption row in `zuraffa_ci/doc/coverage-fleet.md` is updated together
+with the gate. The facade's behaviour is still gated by the emitted root widget
+tests, `verification/`'s widget tests, the strict emit diff, and the
+zero-override consumer gate.
 
 ## Notes and gotchas
 

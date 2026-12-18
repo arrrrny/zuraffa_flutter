@@ -169,8 +169,9 @@ description: Throwaway zero-override Flutter consumer for zuraffa_flutter (issue
 publish_to: none
 
 environment:
-  sdk: ^3.13.0
-  flutter: '>=3.47.0'
+  # Mirrors the root facade's emitter-owned floors; keep them in step.
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
 
 dependencies:
   flutter:
