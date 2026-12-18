@@ -1,6 +1,6 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.45
+version: 8.0.0-dev.47
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
   sdk: ^3.14.0
@@ -8,19 +8,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: ^8.0.0-dev.45
+  zuraffa: ^8.0.0-dev.48
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-
-# Fleet dev policy: xml pinned to the latest release; sibling fleet
-# checkouts resolve not-yet-published constraints locally.
-# dependency_overrides are stripped on publish.
-dependency_overrides:
-  xml: 7.1.0
-
-
-
-
-

@@ -239,6 +239,49 @@ final class _StubController
   void dispose() {}
 }
 
+/// A marker entity: [ZorphyEntityBase] carries no behaviour, so this gate can
+/// name an entity type without generated code.
+final class _TestEntity implements ZorphyEntityBase<String> {}
+
+/// A store adapter that never emits, so the query bridge stays in its loading
+/// slot inside the composition. Every other member throws if used.
+final class _FakeStoreAdapter<T extends ZorphyEntityBase<Object?>>
+    implements ZfaStoreAdapter<T> {
+  @override
+  Stream<List<T>> watch({ZorphyFilter<T>? where}) => Stream<List<T>>.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The outbox codec for [_TestEntity]. The composition only reads the pending
+/// count, so the wire members are never called.
+final class _TestOutboxCodec implements ZfaOutboxCodec<_TestEntity, String> {
+  @override
+  Map<String, Object?> encodeKey(String key) => <String, Object?>{'id': key};
+
+  @override
+  Map<String, Object?> encodePatch(ZorphyPatch<_TestEntity> patch) =>
+      patch.toWire();
+
+  @override
+  ZorphyBoundaryResult<String> decodeKey(Map<String, Object?> wire) =>
+      BoundaryOk<String>(wire['id']! as String);
+
+  @override
+  ZorphyBoundaryResult<ZorphyPatch<_TestEntity>> decodePatch(
+    Map<String, Object?> wire,
+  ) => throw UnimplementedError();
+}
+
+const ZfaMarketContext _market = ZfaMarketContext(
+  languageTag: 'en-US',
+  countryCode: 'US',
+  currencyCode: 'USD',
+  timeZoneId: 'UTC',
+  isRtl: false,
+);
+
 void main() {
   test('the barrel re-exports the zuraffa core surface', () {
     final Result<int, AppFailure> ok = const Result.ok(30);
@@ -336,25 +379,126 @@ void main() {
     expect(find.text('no backend'), findsOneWidget);
   });
 
-  testWidgets('all six Layer 3 bridges compose in one tree', (tester) async {
+  testWidgets('all 21 Layer 3 bridges compose in one tree', (tester) async {
     final owner = Object();
+    final bootstrap = (await ZuraffaBootstrap.run(
+      descriptors: const <ZorphyEntityDescriptor>[],
+      persistence: ZfaPersistenceDescriptor.inMemory(),
+    )).valueOrNull!;
+    final bus = ZfaReactionBus();
+    final outbox = ZfaSyncOutbox<_TestEntity, String>(
+      storage: InMemoryOutboxStorage(),
+      codec: _TestOutboxCodec(),
+    );
+
     await tester.pumpWidget(
       _host(
         ZfaScope<String>(
           value: 'scoped',
-          child: CleanView<String>(
-            slice: const AsyncSliceReady<String>(data: 'ready'),
-            ready: (_, _) => ControlledWidget<
-                    ZfaController<Object, ZorphyIntentBase, Object>>.value(
-              controller: _StubController(owner),
-              builder: (_, _) => ZfaSignalBuilder<int>(
-                signal: ZfaSignal<int>(owner, 1),
-                builder: (_, _) => FlutterUncaughtErrorBridge(
-                  child: ZuraffaAppRunner(
-                    bootstrap: () async =>
-                        Result.err(AppFailure.notFound(message: 'no backend')),
-                    builder: (_, _) => const Text('leaf'),
-                    error: (_, _, _) => const Text('consistent'),
+          child: ZfaMarketScope(
+            market: _market,
+            child: ZfaWindowScope(
+              windowId: 'main',
+              container: ZfaContainer(
+                registry: ZfaTypeRegistry(),
+                store: null,
+                outboxStorage: InMemoryOutboxStorage(),
+                reactionBus: bus,
+              ),
+              child: ZfaAppLifecycleBridge(
+                bootstrap: bootstrap,
+                child: ZfaFlightRecorderTrigger(
+                  recorder: ZfaFlightRecorder(
+                    clock: const ZfaSystemClock(),
+                    maxEntries: 8,
+                    maxBytes: 4096,
+                  ),
+                  traceId: 'compose',
+                  child: ZfaIntentShortcuts<_StubController>(
+                    bindings: <ShortcutActivator,
+                        ZorphyIntentBase Function()>{},
+                    child: ZfaPlatformMenuBar(
+                      entries: const <ZfaMenuEntry>[],
+                      child: CleanView<String>(
+                        slice: const AsyncSliceReady<String>(data: 'ready'),
+                        ready: (_, _) => ControlledWidget<_StubController>.value(
+                          controller: _StubController(owner),
+                          builder: (_, _) => ZfaSignalBuilder<int>(
+                            signal: ZfaSignal<int>(owner, 1),
+                            builder: (_, _) => ZfaFeatureFlagBuilder(
+                              service: FeatureFlagService(market: _market),
+                              flag: 'absent',
+                              builder: (_, _) => ZfaAppVersionGate(
+                                gate: AppVersionGateService(market: _market),
+                                child: ZfaConnectivityBanner(
+                                  // Offline so the banner renders its
+                                  // builder: an online link renders nothing
+                                  // and would unmount the rest of the tree.
+                                  service: ZfaConnectivityService(
+                                    initial: ZfaConnectivityState.offline,
+                                  ),
+                                  builder: (_, _) => ZfaReactionListener(
+                                    bus: bus,
+                                    intents: ZfaSignal<Object?>(owner, null),
+                                    handler: (_, _) async =>
+                                        const Result<Object?, AppFailure>.ok(
+                                          null,
+                                        ),
+                                    child: ZfaComputeBuilder<int, int>(
+                                      pool: const InlineComputePool(),
+                                      input: 2,
+                                      work: (value) => value * 2,
+                                      builder: (_, _) =>
+                                          ZfaStoreQueryBuilder<_TestEntity>(
+                                            adapter:
+                                                _FakeStoreAdapter<_TestEntity>(),
+                                            builder: (_, _) =>
+                                                ZfaSyncStatusBuilder<_TestEntity,
+                                                    String>(
+                                                  outbox: outbox,
+                                                  builder: (_, _) =>
+                                                      ZfaTaskProgressBuilder(
+                                                        storage:
+                                                            InMemoryTaskStorage(),
+                                                        builder: (_, _) =>
+                                                            FlutterUncaughtErrorBridge(
+                                                              child:
+                                                                  ZuraffaAppRunner(
+                                                                    bootstrap:
+                                                                        () => ZuraffaBootstrap
+                                                                            .run(
+                                                                      descriptors:
+                                                                          const <ZorphyEntityDescriptor>[],
+                                                                      persistence:
+                                                                          ZfaPersistenceDescriptor.inMemory(),
+                                                                    ),
+                                                                    loading: (_) =>
+                                                                        const Text(
+                                                                      'loading',
+                                                                    ),
+                                                                    builder: (_, _) =>
+                                                                        ZfaFormField(
+                                                                      field:
+                                                                          'email',
+                                                                      builder: (_, _) =>
+                                                                          const Text(
+                                                                        'form',
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                            ),
+                                                      ),
+                                                ),
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -366,14 +510,39 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('consistent'), findsOneWidget);
+    expect(find.text('form'), findsOneWidget);
     // `find.byType` compares the exact runtime type, so a generic bridge has
-    // to be named with its type arguments or it never matches.
+    // to be named with its type arguments or it never matches. One row per
+    // bridge in lib/src/bridges/, so this list and that directory agree.
+    // composition-list:begin
     expect(find.byType(ZfaScope<String>), findsOneWidget);
+    expect(find.byType(ZfaMarketScope), findsOneWidget);
+    expect(find.byType(ZfaWindowScope), findsOneWidget);
+    expect(find.byType(ZfaAppLifecycleBridge), findsOneWidget);
+    expect(find.byType(ZfaFlightRecorderTrigger), findsOneWidget);
+    expect(find.byType(ZfaIntentShortcuts<_StubController>), findsOneWidget);
+    expect(find.byType(ZfaPlatformMenuBar), findsOneWidget);
     expect(find.byType(CleanView<String>), findsOneWidget);
+    expect(find.byType(ControlledWidget<_StubController>), findsOneWidget);
     expect(find.byType(ZfaSignalBuilder<int>), findsOneWidget);
-    expect(find.byType(ZuraffaAppRunner), findsOneWidget);
+    expect(find.byType(ZfaFeatureFlagBuilder), findsOneWidget);
+    expect(find.byType(ZfaAppVersionGate), findsOneWidget);
+    expect(find.byType(ZfaConnectivityBanner), findsOneWidget);
+    expect(find.byType(ZfaReactionListener), findsOneWidget);
+    expect(find.byType(ZfaComputeBuilder<int, int>), findsOneWidget);
+    expect(find.byType(ZfaStoreQueryBuilder<_TestEntity>), findsOneWidget);
+    expect(
+      find.byType(ZfaSyncStatusBuilder<_TestEntity, String>),
+      findsOneWidget,
+    );
+    expect(find.byType(ZfaTaskProgressBuilder), findsOneWidget);
     expect(find.byType(FlutterUncaughtErrorBridge), findsOneWidget);
+    expect(find.byType(ZuraffaAppRunner), findsOneWidget);
+    expect(find.byType(ZfaFormField), findsOneWidget);
+    // composition-list:end
+
+    // The two polling bridges own periodic timers; unmounting cancels them.
+    await tester.pumpWidget(const SizedBox());
   });
 }
 DART

@@ -118,7 +118,8 @@ flutter pub get
 dart format --output=none --set-exit-if-changed lib verification
 flutter analyze --fatal-infos
 (cd verification && flutter pub get --enforce-lockfile && flutter test --concurrency=2)
-(cd verification && dart run api_summary --package-path .. --check --allow-non-public-types)
+dart pub global activate zuraffa_ci '^1.2.0'   # provides zci; add ~/.pub-cache/bin to PATH
+(cd verification && zci api-golden check --package-path ..)
 ./tools/flutter_smoke_gate.sh --verify-guard   # zero-override consumer gate
 ./scripts/local_ci.sh                         # the whole CI workflow, locally
 ```
@@ -127,8 +128,12 @@ flutter analyze --fatal-infos
 whenever an exported declaration changes:
 
 ```bash
-(cd verification && dart run api_summary --package-path .. --write)
+(cd verification && zci api-golden write --package-path ..)
 ```
+
+`zci` is the `zuraffa_ci` binary activated in the gate block above; when
+`~/.pub-cache/bin` is not on `PATH`, reach it as
+`dart pub global run zuraffa_ci:zci`.
 
 See `AGENTS.md` for the emitter and verification workflow.
 

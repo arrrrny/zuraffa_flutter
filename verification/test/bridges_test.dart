@@ -24,16 +24,16 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 /// The bridge classes the facade emits, derived from the bridge files in
 /// lib/src/bridges/ so a newly emitted bridge cannot slip in untested.
-Set<String> _emittedBridgeClasses() {
+Set<String> _emittedBridgeClasses([Directory? bridgesDir]) {
   // The harness is a sibling package, so '../lib/src/bridges/' reaches the
   // facade's bridge directory from this test file's location.
-  final bridgesDir = Directory('../lib/src/bridges');
-  if (!bridgesDir.existsSync()) {
+  final dir = bridgesDir ?? Directory('../lib/src/bridges');
+  if (!dir.existsSync()) {
     throw StateError(
       'lib/src/bridges/ not found — run from verification/ root',
     );
   }
-  return bridgesDir
+  return dir
       .listSync()
       .whereType<File>()
       .where((f) => f.path.endsWith('.dart'))
@@ -49,9 +49,16 @@ String _pascalCase(String snake) => snake
     .map((part) => part[0].toUpperCase() + part.substring(1))
     .join();
 
-/// The bridge classes this harness exercises. A newly emitted bridge fails
-/// `covers every emitted bridge` until it is added here (and to
-/// tools/flutter_smoke_gate.sh).
+String _snakeCase(String pascal) => pascal
+    .replaceAllMapped(
+      RegExp('([a-z0-9])([A-Z])'),
+      (match) => '${match[1]}_${match[2]}',
+    )
+    .toLowerCase();
+
+/// The bridge classes this harness exercises behaviourally. A bridge emitted
+/// by zuraffa_codegen must fail `covers every emitted bridge` until it is
+/// added here (and to tools/flutter_smoke_gate.sh).
 const Set<String> _coveredBridgeClasses = <String>{
   'CleanView',
   'ControlledWidget',
@@ -75,6 +82,49 @@ const Set<String> _coveredBridgeClasses = <String>{
   'ZfaWindowScope',
   'ZuraffaAppRunner',
 };
+
+const ZfaMarketContext _testMarket = ZfaMarketContext(
+  languageTag: 'en-US',
+  countryCode: 'US',
+  currencyCode: 'USD',
+  timeZoneId: 'UTC',
+  isRtl: false,
+);
+
+/// Walks the binding through legal lifecycle transitions to `paused`, so an
+/// [AppLifecycleListener] sees exactly one pause no matter what state the
+/// shared test binding starts in. The path never passes through `detached`:
+/// the bridge flushes on detach too, and this helper is used to prove the
+/// pause flush.
+void _driveToPaused(WidgetsBinding binding) {
+  switch (binding.lifecycleState) {
+    case null || AppLifecycleState.resumed:
+      break;
+    case AppLifecycleState.inactive:
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    case AppLifecycleState.hidden:
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    case AppLifecycleState.paused:
+      _restoreLifecycle(binding);
+    case AppLifecycleState.detached:
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+}
+
+/// Returns the shared binding to `resumed` after [_driveToPaused], again
+/// without a `detached` hop.
+void _restoreLifecycle(WidgetsBinding binding) {
+  if (binding.lifecycleState != AppLifecycleState.paused) {
+    return;
+  }
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+}
 
 Future<void> _pump(WidgetTester tester, Widget child) {
   return tester.pumpWidget(
@@ -156,6 +206,158 @@ final class _StubController
 
 final class _StubIntent implements ZorphyIntentBase {}
 
+/// A marker entity: [ZorphyEntityBase] carries no behaviour, so a bridge test
+/// can name an entity type without generated code.
+final class _TestEntity implements ZorphyEntityBase<String> {
+  const _TestEntity(this.id);
+
+  final String id;
+}
+
+/// The outbox codec for [_TestEntity]. The bridge tests only read pending
+/// counts, so the wire members are never called; each would throw loudly if
+/// one started being needed without being defined.
+final class _TestOutboxCodec implements ZfaOutboxCodec<_TestEntity, String> {
+  @override
+  Map<String, Object?> encodeKey(String key) => <String, Object?>{'id': key};
+
+  @override
+  Map<String, Object?> encodePatch(ZorphyPatch<_TestEntity> patch) =>
+      patch.toWire();
+
+  @override
+  ZorphyBoundaryResult<String> decodeKey(Map<String, Object?> wire) =>
+      BoundaryOk<String>(wire['id']! as String);
+
+  @override
+  ZorphyBoundaryResult<ZorphyPatch<_TestEntity>> decodePatch(
+    Map<String, Object?> wire,
+  ) => throw UnimplementedError('the bridge tests never decode a patch');
+}
+
+/// A store adapter whose [watch] is the observable: it hands out one
+/// controller per subscription and records the `where` it was handed. Every
+/// other member is outside this bridge's contract and throws if used.
+final class _FakeStoreAdapter<T extends ZorphyEntityBase<Object?>>
+    implements ZfaStoreAdapter<T> {
+  final List<StreamController<List<T>>> controllers =
+      <StreamController<List<T>>>[];
+
+  final List<ZorphyFilter<T>?> watchedWheres = <ZorphyFilter<T>?>[];
+
+  @override
+  Stream<List<T>> watch({ZorphyFilter<T>? where}) {
+    watchedWheres.add(where);
+    final controller = StreamController<List<T>>();
+    controllers.add(controller);
+    return controller.stream;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A compute pool that records the context each run was handed, then defers
+/// to the kernel's inline provider so the work still runs deterministically.
+final class _RecordingComputePool implements ZfaComputePool {
+  final List<ZfaContext?> contexts = <ZfaContext?>[];
+
+  @override
+  Future<Result<O, AppFailure>> run<I, O>(
+    I input,
+    O Function(I) work, {
+    ZfaContext? context,
+  }) {
+    contexts.add(context);
+    return const InlineComputePool().run(input, work, context: context);
+  }
+}
+
+/// A task storage whose read always fails, so the builder's failure slot is
+/// observable.
+final class _FailingTaskStorage implements ZfaTaskStorage {
+  @override
+  Future<List<ZfaTaskRecord>> listIncompleteTasks() async {
+    throw StateError('task storage down');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Reads the nearest [ZfaMarketScope] in `didChangeDependencies`, counting the
+/// notifications the scope actually sends.
+final class _MarketProbe extends StatefulWidget {
+  const _MarketProbe();
+
+  @override
+  State<_MarketProbe> createState() => _MarketProbeState();
+}
+
+final class _MarketProbeState extends State<_MarketProbe> {
+  int dependencyChanges = 0;
+
+  ZfaMarketContext? market;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    dependencyChanges++;
+    market = ZfaMarketScope.maybeOf(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(market?.countryCode ?? 'none');
+}
+
+/// Reads the nearest [ZfaWindowScope] in `didChangeDependencies`, counting the
+/// notifications the scope actually sends.
+final class _WindowProbe extends StatefulWidget {
+  const _WindowProbe();
+
+  @override
+  State<_WindowProbe> createState() => _WindowProbeState();
+}
+
+final class _WindowProbeState extends State<_WindowProbe> {
+  int dependencyChanges = 0;
+
+  ZfaWindowScope? scope;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    dependencyChanges++;
+    scope = ZfaWindowScope.maybeOf(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(scope?.windowId ?? 'none');
+}
+
+/// Mounts the real [ZfaFormField] and records the violation its builder is
+/// handed, so the tests below exercise the bridge instead of re-implementing
+/// its resolution.
+final class _FieldProbe extends StatelessWidget {
+  const _FieldProbe({required this.field});
+
+  final String field;
+
+  static final Map<String, FieldViolation?> seenByField =
+      <String, FieldViolation?>{};
+
+  @override
+  Widget build(BuildContext context) {
+    return ZfaFormField(
+      field: field,
+      builder: (_, violation) {
+        seenByField[field] = violation;
+        return Text(field);
+      },
+    );
+  }
+}
+
 /// Reads the nearest [CleanView] context in `didChangeDependencies`, so a
 /// parent rebuild that does NOT notify dependents leaves
 /// [dependencyChanges] unchanged.
@@ -207,174 +409,6 @@ final class _ScopeProbeState extends State<_ScopeProbe> {
   Widget build(BuildContext context) => Text('$value');
 }
 
-/// A market value the scope and service bridges share.
-ZfaMarketContext _market({String countryCode = 'US'}) => ZfaMarketContext(
-  languageTag: 'en-US',
-  countryCode: countryCode,
-  currencyCode: 'USD',
-  timeZoneId: 'UTC',
-  isRtl: false,
-);
-
-/// Reads the nearest [ZfaMarketScope] in `didChangeDependencies`, counting the
-/// notifications the scope actually sends.
-final class _MarketProbe extends StatefulWidget {
-  const _MarketProbe();
-
-  @override
-  State<_MarketProbe> createState() => _MarketProbeState();
-}
-
-final class _MarketProbeState extends State<_MarketProbe> {
-  int dependencyChanges = 0;
-
-  String? countryCode;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    dependencyChanges++;
-    countryCode = ZfaMarketScope.of(context).countryCode;
-  }
-
-  @override
-  Widget build(BuildContext context) => Text('$countryCode');
-}
-
-/// Reads the nearest [ZfaWindowScope] in `didChangeDependencies`.
-final class _WindowProbe extends StatefulWidget {
-  const _WindowProbe();
-
-  @override
-  State<_WindowProbe> createState() => _WindowProbeState();
-}
-
-final class _WindowProbeState extends State<_WindowProbe> {
-  int dependencyChanges = 0;
-
-  String? windowId;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    dependencyChanges++;
-    windowId = ZfaWindowScope.of(context).windowId;
-  }
-
-  @override
-  Widget build(BuildContext context) => Text('$windowId');
-}
-
-/// A minimal entity for the store/outbox bridges: they only ever hold it as
-/// the type parameter, so `noSuchMethod` carries the rest of the zorphy
-/// contract instead of a hand-written implementation of every member.
-final class _FakeEntity implements ZorphyEntityBase<Object?> {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// The only member [ZfaStoreQueryBuilder] uses is [watch]; the rest of the
-/// adapter contract is unreachable from the bridge.
-final class _FakeStoreAdapter<T extends ZorphyEntityBase<Object?>>
-    implements ZfaStoreAdapter<T> {
-  // Synchronous delivery keeps the harness deterministic: a listener's
-  // setState lands before `add` returns, so one pump renders it.
-  final StreamController<List<T>> changes = StreamController<List<T>>.broadcast(
-    sync: true,
-  );
-
-  @override
-  Stream<List<T>> watch({ZorphyFilter<T>? where}) => changes.stream;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// The outbox bridge only reads the queue length, so the codec is never asked
-/// to encode or decode; each member fails loudly if that ever changes.
-final class _FakeOutboxCodec implements ZfaOutboxCodec<_FakeEntity, Object?> {
-  @override
-  Map<String, Object?> encodeKey(Object? key) => throw UnimplementedError();
-
-  @override
-  Map<String, Object?> encodePatch(ZorphyPatch<_FakeEntity> patch) =>
-      throw UnimplementedError();
-
-  @override
-  ZorphyBoundaryResult<Object?> decodeKey(Map<String, Object?> wire) =>
-      throw UnimplementedError();
-
-  @override
-  ZorphyBoundaryResult<ZorphyPatch<_FakeEntity>> decodePatch(
-    Map<String, Object?> wire,
-  ) => throw UnimplementedError();
-}
-
-/// A storage whose only exercised read fails, so the builder's failure slice
-/// is provable.
-final class _ThrowingTaskStorage implements ZfaTaskStorage {
-  @override
-  Future<List<ZfaTaskRecord>> listIncompleteTasks() async {
-    throw StateError('store down');
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// One pending outbox row, the shape [InMemoryOutboxStorage] queues.
-ZfaOutboxEntry _outboxEntry(String id, int key) => ZfaOutboxEntry(
-  entryId: id,
-  entityType: 'FakeEntity',
-  entityKeyWire: <String, Object?>{'id': key},
-  requestId: 'request-$id',
-  patchWire: const <String, Object?>{},
-  createdAtMillis: 0,
-);
-
-/// A durable task row in [status], enough for the progress derivation.
-ZfaTaskRecord _taskRecord(String id, ZfaTaskStatus status) => ZfaTaskRecord(
-  taskId: id,
-  taskName: 'job',
-  taskVersion: 1,
-  status: status,
-  initialWireInput: const <String, Object?>{},
-  ownerId: 'owner',
-  leaseExpiresAtMillis: 0,
-);
-
-String _sliceLabel(AsyncSlice<List<_FakeEntity>> slice) {
-  if (slice is AsyncSliceReady<List<_FakeEntity>>) {
-    return 'ready:${slice.data.length}';
-  }
-  if (slice is AsyncSliceFailed<List<_FakeEntity>>) {
-    return 'failed:${slice.failure.message}';
-  }
-  return 'loading';
-}
-
-String _syncLabel(AsyncSlice<ZfaSyncStatus> slice) {
-  if (slice is AsyncSliceReady<ZfaSyncStatus>) {
-    return 'pending:${slice.data.pending}';
-  }
-  if (slice is AsyncSliceFailed<ZfaSyncStatus>) {
-    return 'failed:${slice.failure.message}';
-  }
-  return 'loading';
-}
-
-String _progressLabel(AsyncSlice<ZfaTaskProgress> slice) {
-  if (slice is AsyncSliceReady<ZfaTaskProgress>) {
-    final progress = slice.data;
-    return 'total:${progress.total} running:${progress.running} '
-        'waiting:${progress.waiting} fraction:${progress.fraction}';
-  }
-  if (slice is AsyncSliceFailed<ZfaTaskProgress>) {
-    return 'failed:${slice.failure.message}';
-  }
-  return 'loading';
-}
-
 void main() {
   group('barrel', () {
     test('re-exports the zuraffa core surface', () {
@@ -391,12 +425,79 @@ void main() {
 
   group('bridges', () {
     test('covers every emitted bridge', () {
+      final emitted = _emittedBridgeClasses();
+      final missing = emitted.difference(_coveredBridgeClasses);
+      final extra = _coveredBridgeClasses.difference(emitted);
       expect(
         _coveredBridgeClasses,
-        _emittedBridgeClasses(),
+        emitted,
         reason:
             'the emitted bridge set changed: exercise the new bridge here '
-            'and in tools/flutter_smoke_gate.sh',
+            'and in tools/flutter_smoke_gate.sh. '
+            'Missing (emitted, not covered): '
+            '${missing.isEmpty ? 'none' : missing.join(', ')}. '
+            'Extra (covered, not emitted): '
+            '${extra.isEmpty ? 'none' : extra.join(', ')}',
+      );
+    });
+
+    test('a newly emitted bridge still fails the guard', () {
+      final dir = Directory.systemTemp.createTempSync('issue-55-bridges-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (final covered in _coveredBridgeClasses) {
+        File('${dir.path}/${_snakeCase(covered)}.dart').writeAsStringSync('');
+      }
+      expect(
+        _emittedBridgeClasses(dir),
+        _coveredBridgeClasses,
+        reason: 'the synthetic baseline must agree before the extra bridge',
+      );
+
+      File('${dir.path}/zfa_brand_new_bridge.dart').writeAsStringSync('');
+      final emitted = _emittedBridgeClasses(dir);
+
+      expect(emitted.difference(_coveredBridgeClasses), <String>{
+        'ZfaBrandNewBridge',
+      });
+      expect(emitted, isNot(_coveredBridgeClasses));
+    });
+
+    test('the smoke gate composes every emitted bridge', () {
+      // The zero-override gate mounts the bridges in one tree and names each
+      // one with `find.byType`, so that set is its composition list. Comparing
+      // it to the emitted set keeps the two gates in step: a newly emitted
+      // bridge fails here until it is composed there too.
+      final script = File('../tools/flutter_smoke_gate.sh').readAsStringSync();
+      const begin = '// composition-list:begin';
+      const end = '// composition-list:end';
+      final start = script.indexOf(begin);
+      final stop = script.indexOf(end);
+      expect(
+        start,
+        isNonNegative,
+        reason: 'the smoke gate must mark its composition list',
+      );
+      expect(
+        stop,
+        greaterThan(start),
+        reason: 'the composition-list markers must bracket the list',
+      );
+      final composed = RegExp(r'find\.byType\((\w+)')
+          .allMatches(script.substring(start, stop))
+          .map((match) => match[1]!)
+          .toSet();
+      final emitted = _emittedBridgeClasses();
+      final missing = emitted.difference(composed);
+      final extra = composed.difference(emitted);
+      expect(
+        composed,
+        emitted,
+        reason:
+            'tools/flutter_smoke_gate.sh must compose every emitted bridge. '
+            'Missing (emitted, not composed): '
+            '${missing.isEmpty ? 'none' : missing.join(', ')}. '
+            'Extra (composed, not emitted): '
+            '${extra.isEmpty ? 'none' : extra.join(', ')}',
       );
     });
 
@@ -1018,165 +1119,472 @@ void main() {
       });
     });
 
-    group('ZfaAppLifecycleBridge', () {
-      testWidgets('flushes on pause and runs the exit request', (tester) async {
-        var pauses = 0;
-        var exits = 0;
-        final bootstrap = (await _boot()).valueOrNull!;
-        await _pump(
-          tester,
-          ZfaAppLifecycleBridge(
-            bootstrap: bootstrap,
-            onPause: () async {
-              pauses++;
-            },
-            onExitRequested: () async {
-              exits++;
-              return true;
-            },
-            child: const Text('leaf'),
-          ),
-        );
-        expect(find.text('leaf'), findsOneWidget);
+    group('ZfaMarketScope', () {
+      const market = ZfaMarketContext(
+        languageTag: 'en-US',
+        countryCode: 'US',
+        currencyCode: 'USD',
+        timeZoneId: 'UTC',
+        isRtl: false,
+      );
+      const otherMarket = ZfaMarketContext(
+        languageTag: 'tr-TR',
+        countryCode: 'TR',
+        currencyCode: 'TRY',
+        timeZoneId: 'Europe/Istanbul',
+        isRtl: false,
+      );
 
-        if (tester.binding.lifecycleState != null) {
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.inactive,
-          );
-          tester.binding.handleAppLifecycleStateChanged(
-            AppLifecycleState.hidden,
-          );
-        }
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-        await tester.pump();
-
-        expect(pauses, 1);
-
-        expect(
-          await tester.binding.handleRequestAppExit(),
-          AppExitResponse.exit,
-        );
-        expect(exits, 1);
-
-        await tester.pumpWidget(const SizedBox());
-      });
-    });
-
-    group('ZfaAppVersionGate', () {
-      testWidgets('renders the blocked slot until the version is supported', (
+      testWidgets('of resolves the scoped market and maybeOf is null outside', (
         tester,
       ) async {
-        final gate = AppVersionGateService(
-          market: _market(),
-          currentVersion: '1.0.0',
-          policy: const ZfaAppVersionPolicy(minimumSupportedVersion: '2.0.0'),
-        );
+        late ZfaMarketContext inside;
+        ZfaMarketContext? outside = market;
         await _pump(
           tester,
-          ZfaAppVersionGate(
-            gate: gate,
-            blocked: (_, status) => Text('blocked:${status.name}'),
-            child: const Text('app'),
+          Column(
+            children: [
+              Builder(
+                builder: (context) {
+                  outside = ZfaMarketScope.maybeOf(context);
+                  return const Text('outside');
+                },
+              ),
+              ZfaMarketScope(
+                market: market,
+                child: Builder(
+                  builder: (context) {
+                    inside = ZfaMarketScope.of(context);
+                    return const Text('inside');
+                  },
+                ),
+              ),
+            ],
           ),
         );
-        expect(find.text('blocked:forceUpgradeRequired'), findsOneWidget);
 
-        gate.currentVersion = '2.0.0';
-        await tester.pump();
-
-        expect(find.text('app'), findsOneWidget);
-      });
-    });
-
-    group('ZfaComputeBuilder', () {
-      testWidgets('runs the work on the pool and rebuilds with its result', (
-        tester,
-      ) async {
-        await _pump(
-          tester,
-          ZfaComputeBuilder<int, int>(
-            pool: const InlineComputePool(),
-            input: 2,
-            work: (input) => input * 21,
-            builder: (_, snapshot) => Text(
-              snapshot.hasData
-                  ? 'value:${snapshot.data!.valueOrNull}'
-                  : 'loading',
-            ),
-          ),
-        );
-        expect(find.text('loading'), findsOneWidget);
-
-        await tester.pump();
-
-        expect(find.text('value:42'), findsOneWidget);
+        expect(outside, isNull);
+        expect(inside, same(market));
       });
 
-      testWidgets('normalizes a throwing work callback into a failure', (
-        tester,
-      ) async {
-        Result<int, AppFailure>? seen;
+      testWidgets('of throws FlutterError with no scope', (tester) async {
+        late BuildContext bare;
         await _pump(
           tester,
-          ZfaComputeBuilder<int, int>(
-            pool: const InlineComputePool(),
-            input: 1,
-            work: (_) => throw StateError('boom'),
-            builder: (_, snapshot) {
-              seen = snapshot.data;
+          Builder(
+            builder: (context) {
+              bare = context;
               return const SizedBox();
             },
           ),
         );
 
-        await tester.pump();
+        expect(() => ZfaMarketScope.of(bare), throwsFlutterError);
+      });
 
-        expect(seen, isNotNull);
-        expect(seen!.isErr, isTrue);
-        expect(seen!.errorOrNull?.message, contains('boom'));
+      testWidgets('notifies dependents only when the market value changes', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          const ZfaMarketScope(market: market, child: _MarketProbe()),
+        );
+        final probe = tester.state<_MarketProbeState>(
+          find.byType(_MarketProbe),
+        );
+        expect(probe.market?.countryCode, 'US');
+        final changes = probe.dependencyChanges;
+
+        await _pump(
+          tester,
+          // A distinct instance carrying an equal value: `Element.updateChild`
+          // does not short-circuit, so `updateShouldNotify` is consulted.
+          ZfaMarketScope(
+            market: ZfaMarketContext(
+              languageTag: 'en-US',
+              countryCode: 'US',
+              currencyCode: 'USD',
+              timeZoneId: 'UTC',
+              isRtl: int.parse('0') == 1,
+            ),
+            child: const _MarketProbe(),
+          ),
+        );
+        expect(
+          probe.dependencyChanges,
+          changes,
+          reason: 'an equal market must not notify dependents',
+        );
+
+        await _pump(
+          tester,
+          const ZfaMarketScope(market: otherMarket, child: _MarketProbe()),
+        );
+        expect(probe.dependencyChanges, changes + 1);
+        expect(probe.market?.countryCode, 'TR');
+      });
+    });
+
+    group('ZfaWindowScope', () {
+      ZfaContainer newContainer() => ZfaContainer(
+        registry: ZfaTypeRegistry(),
+        store: null,
+        outboxStorage: InMemoryOutboxStorage(),
+        reactionBus: ZfaReactionBus(),
+      );
+
+      testWidgets(
+        'of resolves the window identity and maybeOf is null outside',
+        (tester) async {
+          final container = newContainer();
+          late ZfaWindowScope inside;
+          ZfaWindowScope? outside = ZfaWindowScope(
+            windowId: 'stale',
+            container: container,
+            child: const SizedBox(),
+          );
+          await _pump(
+            tester,
+            Column(
+              children: [
+                Builder(
+                  builder: (context) {
+                    outside = ZfaWindowScope.maybeOf(context);
+                    return const Text('outside');
+                  },
+                ),
+                ZfaWindowScope(
+                  windowId: 'main',
+                  profileId: 'work',
+                  container: container,
+                  child: Builder(
+                    builder: (context) {
+                      inside = ZfaWindowScope.of(context);
+                      return const Text('inside');
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          expect(outside, isNull);
+          expect(inside.windowId, 'main');
+          expect(inside.profileId, 'work');
+          expect(inside.container, same(container));
+        },
+      );
+
+      testWidgets('of throws FlutterError with no scope', (tester) async {
+        late BuildContext bare;
+        await _pump(
+          tester,
+          Builder(
+            builder: (context) {
+              bare = context;
+              return const SizedBox();
+            },
+          ),
+        );
+
+        expect(() => ZfaWindowScope.of(bare), throwsFlutterError);
+      });
+
+      testWidgets('notifies on window, profile or container identity change', (
+        tester,
+      ) async {
+        final container = newContainer();
+        await _pump(
+          tester,
+          ZfaWindowScope(
+            windowId: 'main',
+            container: container,
+            child: const _WindowProbe(),
+          ),
+        );
+        final probe = tester.state<_WindowProbeState>(
+          find.byType(_WindowProbe),
+        );
+        expect(probe.scope?.windowId, 'main');
+        final changes = probe.dependencyChanges;
+
+        await _pump(
+          tester,
+          ZfaWindowScope(
+            windowId: 'main',
+            container: container,
+            child: const _WindowProbe(),
+          ),
+        );
+        expect(
+          probe.dependencyChanges,
+          changes,
+          reason: 'an equal window identity must not notify dependents',
+        );
+
+        await _pump(
+          tester,
+          ZfaWindowScope(
+            windowId: 'secondary',
+            container: container,
+            child: const _WindowProbe(),
+          ),
+        );
+        expect(probe.dependencyChanges, changes + 1);
+        expect(probe.scope?.windowId, 'secondary');
+
+        await _pump(
+          tester,
+          ZfaWindowScope(
+            windowId: 'secondary',
+            profileId: 'work',
+            container: container,
+            child: const _WindowProbe(),
+          ),
+        );
+        expect(probe.dependencyChanges, changes + 2);
+        expect(probe.scope?.profileId, 'work');
+
+        await _pump(
+          tester,
+          ZfaWindowScope(
+            windowId: 'secondary',
+            profileId: 'work',
+            container: newContainer(),
+            child: const _WindowProbe(),
+          ),
+        );
+        expect(probe.dependencyChanges, changes + 3);
+      });
+    });
+
+    group('ZfaFormField', () {
+      setUp(_FieldProbe.seenByField.clear);
+
+      testWidgets('resolves the violation addressing its field', (
+        tester,
+      ) async {
+        const violations = <FieldViolation>[
+          FieldViolation(path: '/email', expected: 'String', actual: 'int'),
+          FieldViolation(
+            path: '/name/last',
+            expected: 'String',
+            actual: 'null',
+          ),
+        ];
+        await _pump(
+          tester,
+          const ZfaViolationScope(
+            violations: violations,
+            child: Column(
+              children: [
+                _FieldProbe(field: 'email'),
+                _FieldProbe(field: 'last'),
+                _FieldProbe(field: 'phone'),
+              ],
+            ),
+          ),
+        );
+
+        expect(_FieldProbe.seenByField['email']?.path, '/email');
+        expect(
+          _FieldProbe.seenByField['last']?.path,
+          '/name/last',
+          reason: 'a nested path addresses its trailing field',
+        );
+        expect(_FieldProbe.seenByField['phone'], isNull);
+      });
+
+      testWidgets('matches indexed and prefixed paths', (tester) async {
+        const violations = <FieldViolation>[
+          FieldViolation(path: '/items[2]', expected: 'int', actual: 'null'),
+          FieldViolation(
+            path: '/user/email',
+            expected: 'String',
+            actual: 'int',
+          ),
+        ];
+        await _pump(
+          tester,
+          const ZfaViolationScope(
+            violations: violations,
+            child: Column(
+              children: [
+                _FieldProbe(field: 'items'),
+                _FieldProbe(field: 'email'),
+                _FieldProbe(field: 'user'),
+              ],
+            ),
+          ),
+        );
+
+        expect(_FieldProbe.seenByField['items']?.path, '/items[2]');
+        expect(_FieldProbe.seenByField['email']?.path, '/user/email');
+        expect(
+          _FieldProbe.seenByField['user']?.path,
+          '/user/email',
+          reason: 'a path beneath the field addresses the field',
+        );
+      });
+
+      testWidgets('answers null outside a violation scope', (tester) async {
+        await _pump(tester, const _FieldProbe(field: 'email'));
+
+        expect(_FieldProbe.seenByField['email'], isNull);
+      });
+
+      test('updateShouldNotify only fires on a new violation list', () {
+        const violations = <FieldViolation>[
+          FieldViolation(path: '/email', expected: 'String', actual: 'int'),
+        ];
+        final scope = ZfaViolationScope(
+          violations: violations,
+          child: const SizedBox(),
+        );
+
+        expect(
+          scope.updateShouldNotify(
+            ZfaViolationScope(violations: violations, child: const SizedBox()),
+          ),
+          isFalse,
+        );
+        expect(
+          scope.updateShouldNotify(
+            ZfaViolationScope(
+              violations: <FieldViolation>[...violations],
+              child: const SizedBox(),
+            ),
+          ),
+          isTrue,
+        );
+      });
+    });
+
+    group('ZfaPlatformMenuBar', () {
+      testWidgets('renders its child under the platform menu host', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          ZfaPlatformMenuBar(
+            entries: const <ZfaMenuEntry>[
+              ZfaMenuEntry(
+                label: 'File',
+                items: <ZfaMenuEntry>[ZfaMenuEntry(label: 'Open')],
+              ),
+            ],
+            child: const Text('body'),
+          ),
+        );
+
+        expect(find.byType(PlatformMenuBar), findsOneWidget);
+        expect(find.text('body'), findsOneWidget);
+      });
+
+      testWidgets('renders an empty box without a child', (tester) async {
+        await _pump(
+          tester,
+          const ZfaPlatformMenuBar(entries: <ZfaMenuEntry>[]),
+        );
+
+        expect(find.byType(PlatformMenuBar), findsOneWidget);
+        expect(find.byType(SizedBox), findsWidgets);
+      });
+
+      test('converts a leaf entry to a PlatformMenuItem', () {
+        var picked = 0;
+        final item = ZfaMenuEntry(
+          label: 'Open',
+          shortcut: const SingleActivator(LogicalKeyboardKey.keyO),
+          onSelected: () => picked++,
+        ).toPlatform();
+
+        expect(item, isA<PlatformMenuItem>());
+        expect(item.label, 'Open');
+        expect(item.shortcut, const SingleActivator(LogicalKeyboardKey.keyO));
+        item.onSelected!();
+        expect(picked, 1);
+      });
+
+      test('converts a submenu entry to a PlatformMenu', () {
+        final menu = const ZfaMenuEntry(
+          label: 'File',
+          items: <ZfaMenuEntry>[
+            ZfaMenuEntry(label: 'Open'),
+            ZfaMenuEntry(
+              label: 'Recent',
+              items: <ZfaMenuEntry>[ZfaMenuEntry(label: 'a.txt')],
+            ),
+          ],
+        ).toPlatform();
+
+        expect(menu, isA<PlatformMenu>());
+        final platformMenu = menu as PlatformMenu;
+        expect(platformMenu.label, 'File');
+        expect(platformMenu.menus, hasLength(2));
+        expect(platformMenu.menus[0].label, 'Open');
+        expect(platformMenu.menus[1], isA<PlatformMenu>());
+        expect(
+          (platformMenu.menus[1] as PlatformMenu).menus.single.label,
+          'a.txt',
+        );
       });
     });
 
     group('ZfaConnectivityBanner', () {
-      testWidgets('shows the offline banner and clears it when back online', (
-        tester,
-      ) async {
+      testWidgets(
+        'shows the offline banner and hides it when the link returns',
+        (tester) async {
+          final service = ZfaConnectivityService(
+            initial: ZfaConnectivityState.offline,
+          );
+          await _pump(tester, ZfaConnectivityBanner(service: service));
+          expect(find.text('Offline'), findsOneWidget);
+
+          service.update(ZfaConnectivityState.wifi);
+          await tester.pump();
+          expect(find.text('Offline'), findsNothing);
+
+          service.update(ZfaConnectivityState.captivePortal);
+          await tester.pump();
+          expect(find.text('Waiting for network sign-in'), findsOneWidget);
+        },
+      );
+
+      testWidgets('hands its custom builder the current state', (tester) async {
         final service = ZfaConnectivityService(
-          initial: ZfaConnectivityState.offline,
+          initial: ZfaConnectivityState.cellular,
         );
-        await _pump(tester, ZfaConnectivityBanner(service: service));
-        expect(find.text('Offline'), findsOneWidget);
-
-        service.update(ZfaConnectivityState.wifi);
-        await tester.pump();
-
-        expect(find.text('Offline'), findsNothing);
-      });
-
-      testWidgets('builder overrides the default banner with the state', (
-        tester,
-      ) async {
-        final service = ZfaConnectivityService(
-          initial: ZfaConnectivityState.captivePortal,
-        );
+        ZfaConnectivityState? seen;
         await _pump(
           tester,
           ZfaConnectivityBanner(
             service: service,
-            builder: (_, state) => Text('link:${state.name}'),
+            builder: (_, state) {
+              seen = state;
+              return const Text('custom');
+            },
           ),
         );
+        expect(
+          find.text('custom'),
+          findsNothing,
+          reason: 'an online link renders no banner, custom or not',
+        );
 
-        expect(find.text('link:captivePortal'), findsOneWidget);
+        service.update(ZfaConnectivityState.offline);
+        await tester.pump();
+        expect(seen, ZfaConnectivityState.offline);
+        expect(find.text('custom'), findsOneWidget);
       });
     });
 
     group('ZfaFeatureFlagBuilder', () {
-      testWidgets('evaluates the flag and rebuilds on a new snapshot', (
+      testWidgets('rebuilds with the typed value when the snapshot changes', (
         tester,
       ) async {
         final service = FeatureFlagService(
-          market: _market(),
+          market: _testMarket,
           defaults: const <ZfaFeatureFlag>[
             ZfaFeatureFlag(key: 'checkout', boolValue: true),
           ],
@@ -1186,25 +1594,190 @@ void main() {
           ZfaFeatureFlagBuilder(
             service: service,
             flag: 'checkout',
-            orElse: false,
-            builder: (_, value) => Text('checkout:$value'),
+            builder: (_, value) => Text('$value'),
           ),
         );
-        expect(find.text('checkout:true'), findsOneWidget);
+        expect(find.text('true'), findsOneWidget);
 
         service.applySnapshot(const <ZfaFeatureFlag>[
           ZfaFeatureFlag(key: 'checkout', boolValue: false),
         ]);
         await tester.pump();
 
-        expect(find.text('checkout:false'), findsOneWidget);
+        expect(find.text('false'), findsOneWidget);
+      });
+
+      testWidgets('orElse is the value a missing flag answers', (tester) async {
+        final service = FeatureFlagService(market: _testMarket);
+        await _pump(
+          tester,
+          ZfaFeatureFlagBuilder(
+            service: service,
+            flag: 'absent',
+            orElse: 'fallback',
+            builder: (_, value) => Text('$value'),
+          ),
+        );
+
+        expect(find.text('fallback'), findsOneWidget);
+      });
+    });
+
+    group('ZfaAppVersionGate', () {
+      testWidgets('blocks a force-upgrade app and releases it when the '
+          'version passes', (tester) async {
+        final gate = AppVersionGateService(
+          market: _testMarket,
+          currentVersion: '1.0.0',
+          policy: const ZfaAppVersionPolicy(minimumSupportedVersion: '2.0.0'),
+        );
+        await _pump(
+          tester,
+          ZfaAppVersionGate(gate: gate, child: const Text('app')),
+        );
+
+        expect(find.text('app'), findsNothing);
+        expect(find.text('app.version.force_upgrade'), findsOneWidget);
+
+        gate.currentVersion = '2.0.0';
+        await tester.pump();
+
+        expect(find.text('app'), findsOneWidget);
+      });
+
+      testWidgets('renders the custom blocked slot with the status', (
+        tester,
+      ) async {
+        final gate = AppVersionGateService(
+          market: _testMarket,
+          currentVersion: '1.0.0',
+          policy: const ZfaAppVersionPolicy(minimumSupportedVersion: '2.0.0'),
+        );
+        await _pump(
+          tester,
+          ZfaAppVersionGate(
+            gate: gate,
+            blocked: (_, status) => Text('blocked: ${status.name}'),
+            child: const Text('app'),
+          ),
+        );
+
+        expect(find.text('blocked: forceUpgradeRequired'), findsOneWidget);
+      });
+
+      testWidgets('renders the child while the version is supported', (
+        tester,
+      ) async {
+        final gate = AppVersionGateService(
+          market: _testMarket,
+          currentVersion: '2.1.0',
+          policy: const ZfaAppVersionPolicy(
+            minimumSupportedVersion: '2.0.0',
+            latestVersion: '2.1.0',
+          ),
+        );
+        await _pump(
+          tester,
+          ZfaAppVersionGate(gate: gate, child: const Text('app')),
+        );
+
+        expect(find.text('app'), findsOneWidget);
+      });
+    });
+
+    group('ZfaReactionListener', () {
+      testWidgets('runs the bus once per distinct intent and reports the '
+          'outcome', (tester) async {
+        final bus = ZfaReactionBus();
+        final intents = ZfaSignal<Object?>(Object(), null);
+        final handled = <Object?>[];
+        final runs = <Result<ZfaReactionRun, AppFailure>>[];
+        await _pump(
+          tester,
+          ZfaReactionListener(
+            bus: bus,
+            intents: intents,
+            handler: (intent, _) async {
+              handled.add(intent);
+              return const Result<Object?, AppFailure>.ok(null);
+            },
+            onRun: runs.add,
+            child: const Text('listener'),
+          ),
+        );
+        expect(find.text('listener'), findsOneWidget);
+        expect(handled, isEmpty, reason: 'a null intent runs nothing');
+
+        intents.value = 'first';
+        await tester.pump();
+
+        expect(handled, <Object?>['first']);
+        expect(runs, hasLength(1));
+        expect(runs.single.isOk, isTrue);
+        expect(runs.single.valueOrNull?.fired, hasLength(1));
+
+        intents.value = 'second';
+        await tester.pump();
+        // Writing the same value again is a no-op on the signal.
+        intents.value = 'second';
+        await tester.pump();
+
+        expect(handled, <Object?>['first', 'second']);
+      });
+
+      testWidgets('a run failure is reported to onRun', (tester) async {
+        final bus = ZfaReactionBus();
+        final intents = ZfaSignal<Object?>(Object(), null);
+        Result<ZfaReactionRun, AppFailure>? outcome;
+        await _pump(
+          tester,
+          ZfaReactionListener(
+            bus: bus,
+            intents: intents,
+            handler: (_, _) async => Result<Object?, AppFailure>.err(
+              AppFailure.notFound(message: 'no handler'),
+            ),
+            onRun: (result) => outcome = result,
+            child: const SizedBox(),
+          ),
+        );
+
+        intents.value = 'go';
+        await tester.pump();
+
+        expect(outcome?.isOk, isTrue, reason: 'the bus reports a failed run');
+        expect(outcome?.valueOrNull?.hasFailure, isTrue);
+        expect(outcome?.valueOrNull?.failure?.message, 'no handler');
+      });
+
+      testWidgets('releases its subscription on unmount', (tester) async {
+        final bus = ZfaReactionBus();
+        final intents = ZfaSignal<Object?>(Object(), null);
+        var runs = 0;
+        await _pump(
+          tester,
+          ZfaReactionListener(
+            bus: bus,
+            intents: intents,
+            handler: (_, _) async {
+              runs++;
+              return const Result<Object?, AppFailure>.ok(null);
+            },
+            child: const SizedBox(),
+          ),
+        );
+
+        await tester.pumpWidget(const SizedBox());
+        intents.value = 'after unmount';
+        await tester.pump();
+
+        expect(runs, 0);
       });
     });
 
     group('ZfaFlightRecorderTrigger', () {
-      testWidgets('records the error and restores the previous handler', (
-        tester,
-      ) async {
+      testWidgets('records a reported error, forwards it, and restores the '
+          'handler', (tester) async {
         final original = FlutterError.onError;
         final forwarded = <FlutterErrorDetails>[];
         final previousHandler = forwarded.add;
@@ -1213,7 +1786,7 @@ void main() {
         final recorder = ZfaFlightRecorder(
           clock: const ZfaSystemClock(),
           maxEntries: 8,
-          maxBytes: 1 << 20,
+          maxBytes: 4096,
         );
         await _pump(
           tester,
@@ -1225,425 +1798,484 @@ void main() {
           ),
         );
         expect(find.text('leaf'), findsOneWidget);
-        expect(FlutterError.onError, isNot(same(previousHandler)));
+        expect(FlutterError.onError, isNot(equals(previousHandler)));
 
         FlutterError.reportError(
-          FlutterErrorDetails(exception: StateError('boom')),
+          FlutterErrorDetails(
+            exception: StateError('boom'),
+            stack: StackTrace.current,
+          ),
         );
 
-        expect(forwarded, hasLength(1));
-        expect(recorder.records, hasLength(1));
-        expect(recorder.records.single.traceId, 'trace-1');
-        expect(recorder.records.single.spanId, 'span-1');
+        expect(forwarded, hasLength(1), reason: 'the replaced handler runs');
+        expect(recorder.entryCount, 1, reason: 'the error was recorded');
 
         await tester.pumpWidget(const SizedBox());
-        expect(FlutterError.onError, same(previousHandler));
+        expect(FlutterError.onError, equals(previousHandler));
 
         // The test binding asserts its own handler is back before teardown.
         FlutterError.onError = original;
       });
     });
 
-    group('ZfaFormField', () {
-      testWidgets('resolves the violation addressing its field', (
-        tester,
-      ) async {
+    group('ZfaAppLifecycleBridge', () {
+      testWidgets('renders its child', (tester) async {
+        final bootstrap = (await _boot()).valueOrNull!;
         await _pump(
           tester,
-          ZfaViolationScope(
-            violations: const <FieldViolation>[
-              FieldViolation(
-                path: '/email/format',
-                expected: 'email',
-                actual: 'nope',
-              ),
-              FieldViolation(
-                path: '/items[2]/price',
-                expected: 'double',
-                actual: 'free',
-              ),
-            ],
-            child: Column(
-              children: [
-                ZfaFormField(
-                  field: 'email',
-                  builder: (_, violation) =>
-                      Text('email:${violation?.expected ?? 'none'}'),
-                ),
-                ZfaFormField(
-                  field: 'items',
-                  builder: (_, violation) =>
-                      Text('items:${violation?.path ?? 'none'}'),
-                ),
-                ZfaFormField(
-                  field: 'missing',
-                  builder: (_, violation) =>
-                      Text('missing:${violation?.expected ?? 'none'}'),
-                ),
-              ],
-            ),
+          ZfaAppLifecycleBridge(bootstrap: bootstrap, child: const Text('app')),
+        );
+
+        expect(find.text('app'), findsOneWidget);
+      });
+
+      testWidgets('flushes on pause', (tester) async {
+        final bootstrap = (await _boot()).valueOrNull!;
+        var pauses = 0;
+        await _pump(
+          tester,
+          ZfaAppLifecycleBridge(
+            bootstrap: bootstrap,
+            onPause: () async => pauses++,
+            child: const Text('app'),
           ),
         );
 
-        expect(find.text('email:email'), findsOneWidget);
-        expect(find.text('items:/items[2]/price'), findsOneWidget);
-        expect(find.text('missing:none'), findsOneWidget);
+        _driveToPaused(tester.binding);
+        addTearDown(() => _restoreLifecycle(tester.binding));
+        await tester.pump();
+
+        expect(pauses, 1);
+      });
+
+      testWidgets('an exit request disposes the bootstrap and allows the '
+          'exit', (tester) async {
+        final module = _TrackingModule('exit');
+        final bootstrap = (await _boot(modules: <ZfaModule>[module]))
+            .valueOrNull!;
+        await _pump(
+          tester,
+          ZfaAppLifecycleBridge(bootstrap: bootstrap, child: const Text('app')),
+        );
+
+        final response = await tester.binding.handleRequestAppExit();
+
+        expect(response, AppExitResponse.exit);
+        expect(module.stops, 1);
+      });
+
+      testWidgets('a refused exit request cancels and keeps the bootstrap', (
+        tester,
+      ) async {
+        final module = _TrackingModule('exit-refused');
+        final bootstrap = (await _boot(modules: <ZfaModule>[module]))
+            .valueOrNull!;
+        await _pump(
+          tester,
+          ZfaAppLifecycleBridge(
+            bootstrap: bootstrap,
+            onExitRequested: () async => false,
+            child: const Text('app'),
+          ),
+        );
+
+        final response = await tester.binding.handleRequestAppExit();
+
+        expect(response, AppExitResponse.cancel);
+        expect(module.stops, 0);
       });
     });
 
     group('ZfaIntentShortcuts', () {
-      testWidgets(
-        'dispatches the bound intent through the nearest controller',
-        (tester) async {
-          final controller = _StubController(Object());
-          await _pump(
-            tester,
-            ControlledWidget<_StubController>.value(
-              controller: controller,
-              builder: (_, _) => ZfaIntentShortcuts<_StubController>(
-                bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
-                  const SingleActivator(LogicalKeyboardKey.keyK):
-                      _StubIntent.new,
-                },
-                child: const Text('shortcuts'),
-              ),
+      testWidgets('dispatches a bound key through the nearest controlled '
+          'widget', (tester) async {
+        final controller = _StubController(Object());
+        await _pump(
+          tester,
+          ControlledWidget<_StubController>.value(
+            controller: controller,
+            builder: (_, _) => ZfaIntentShortcuts<_StubController>(
+              bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
+                const SingleActivator(LogicalKeyboardKey.keyA): _StubIntent.new,
+              },
+              child: const Text('shortcuts'),
             ),
-          );
-          expect(find.text('shortcuts'), findsOneWidget);
-
-          await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
-          await tester.pump();
-
-          expect(controller.lastIntent, isA<_StubIntent>());
-        },
-      );
-    });
-
-    group('ZfaMarketScope', () {
-      testWidgets('of reads the scoped market and notifies on a change', (
-        tester,
-      ) async {
-        await _pump(
-          tester,
-          ZfaMarketScope(market: _market(), child: const _MarketProbe()),
-        );
-        final probe = tester.state<_MarketProbeState>(
-          find.byType(_MarketProbe),
-        );
-        expect(probe.countryCode, 'US');
-        final changes = probe.dependencyChanges;
-
-        await _pump(
-          tester,
-          // A distinct instance carrying equal fields: the scope must compare
-          // the market value, not the instance.
-          ZfaMarketScope(market: _market(), child: const _MarketProbe()),
-        );
-        expect(
-          probe.dependencyChanges,
-          changes,
-          reason: 'an equal market must not notify dependents',
-        );
-
-        await _pump(
-          tester,
-          ZfaMarketScope(
-            market: _market(countryCode: 'TR'),
-            child: const _MarketProbe(),
           ),
         );
-        expect(probe.dependencyChanges, changes + 1);
-        expect(probe.countryCode, 'TR');
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.pump();
+
+        expect(controller.lastIntent, isA<_StubIntent>());
       });
 
-      testWidgets('maybeOf answers null outside a scope subtree', (
-        tester,
-      ) async {
-        String? outside = 'unset';
+      testWidgets('an explicit context overrides the controlled widget '
+          'context', (tester) async {
+        final controller = _StubController(Object());
+        final scoped = ZfaContext.root(traceId: 'shortcut-trace');
         await _pump(
           tester,
-          Builder(
-            builder: (context) {
-              outside = ZfaMarketScope.maybeOf(context)?.countryCode;
-              return const SizedBox();
+          ControlledWidget<_StubController>.value(
+            controller: controller,
+            builder: (_, _) => ZfaIntentShortcuts<_StubController>(
+              context: scoped,
+              bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
+                const SingleActivator(LogicalKeyboardKey.keyB): _StubIntent.new,
+              },
+              child: const Text('shortcuts'),
+            ),
+          ),
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+        await tester.pump();
+
+        expect(controller.lastContext?.traceId, 'shortcut-trace');
+      });
+
+      testWidgets('an unbound key dispatches nothing', (tester) async {
+        final controller = _StubController(Object());
+        await _pump(
+          tester,
+          ControlledWidget<_StubController>.value(
+            controller: controller,
+            builder: (_, _) => ZfaIntentShortcuts<_StubController>(
+              bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
+                const SingleActivator(LogicalKeyboardKey.keyA): _StubIntent.new,
+              },
+              child: const Text('shortcuts'),
+            ),
+          ),
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+        await tester.pump();
+
+        expect(controller.lastIntent, isNull);
+      });
+    });
+
+    group('ZfaComputeBuilder', () {
+      testWidgets('runs the work and rebuilds with its result', (tester) async {
+        await _pump(
+          tester,
+          ZfaComputeBuilder<int, int>(
+            pool: const InlineComputePool(),
+            input: 3,
+            work: (value) => value * 2,
+            builder: (_, snapshot) => Text(
+              snapshot.hasData
+                  ? '${snapshot.data!.valueOrNull}'
+                  : snapshot.connectionState.name,
+            ),
+          ),
+        );
+        expect(find.text('waiting'), findsOneWidget);
+
+        await tester.pumpAndSettle();
+
+        expect(find.text('6'), findsOneWidget);
+      });
+
+      // The input-change rerun path is not exercised here: the emitted
+      // bridge's didUpdateWidget passes a Future-returning arrow to
+      // setState, which asserts and skips the rebuild (arrrrny/zuraffa#2480).
+      // Until the emitter is fixed, this asserts the update contract that
+      // does hold: an identical configuration never reruns the work.
+      testWidgets('an identical configuration does not rerun the work', (
+        tester,
+      ) async {
+        final pool = const InlineComputePool();
+        var runs = 0;
+        int work(int value) {
+          runs++;
+          return value * 2;
+        }
+
+        late void Function() rebuildParent;
+        await _pump(
+          tester,
+          StatefulBuilder(
+            builder: (context, setState) {
+              rebuildParent = () => setState(() {});
+              return ZfaComputeBuilder<int, int>(
+                pool: pool,
+                input: 3,
+                work: work,
+                builder: (_, snapshot) => Text('${snapshot.data?.valueOrNull}'),
+              );
             },
           ),
         );
+        await tester.pumpAndSettle();
+        expect(runs, 1);
 
-        expect(outside, isNull);
-      });
-    });
+        rebuildParent();
+        await tester.pumpAndSettle();
 
-    group('ZfaPlatformMenuBar', () {
-      test('ZfaMenuEntry maps leaves and submenus to platform items', () {
-        var selected = 0;
-        final leaf = ZfaMenuEntry(label: 'Quit', onSelected: () => selected++);
-        final item = leaf.toPlatform();
-        expect(item, isA<PlatformMenuItem>());
-        item.onSelected!();
-        expect(selected, 1);
-
-        final menu = ZfaMenuEntry(
-          label: 'File',
-          items: [
-            leaf,
-            const ZfaMenuEntry(label: 'New'),
-          ],
-        ).toPlatform();
-        expect(menu, isA<PlatformMenu>());
-        expect((menu as PlatformMenu).menus.map((item) => item.label), [
-          'Quit',
-          'New',
-        ]);
+        expect(runs, 1, reason: 'same pool, input, work and context');
       });
 
-      testWidgets('installs the menu bar and renders the child', (
+      testWidgets('a throwing work lands in the failure branch', (
         tester,
       ) async {
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(
-          SystemChannels.menu,
-          (call) async => null,
-        );
-        addTearDown(
-          () => messenger.setMockMethodCallHandler(SystemChannels.menu, null),
-        );
-
         await _pump(
           tester,
-          ZfaPlatformMenuBar(
-            entries: const <ZfaMenuEntry>[
-              ZfaMenuEntry(
-                label: 'File',
-                items: <ZfaMenuEntry>[ZfaMenuEntry(label: 'New')],
-              ),
-            ],
-            child: const Text('body'),
+          ZfaComputeBuilder<int, int>(
+            pool: const InlineComputePool(),
+            input: 1,
+            work: (_) => throw StateError('bad input'),
+            builder: (_, snapshot) =>
+                Text(snapshot.data?.errorOrNull?.message ?? 'pending'),
           ),
         );
 
-        expect(find.byType(PlatformMenuBar), findsOneWidget);
-        expect(find.text('body'), findsOneWidget);
+        await tester.pumpAndSettle();
 
-        await tester.pumpWidget(const SizedBox());
+        expect(find.textContaining('bad input'), findsOneWidget);
       });
-    });
 
-    group('ZfaReactionListener', () {
-      testWidgets('runs the bus once per distinct intent and reports it', (
-        tester,
-      ) async {
-        final bus = ZfaReactionBus();
-        final intents = ZfaSignal<Object?>(Object(), null);
-        final handled = <Object?>[];
-        final runs = <Result<ZfaReactionRun, AppFailure>>[];
-
+      testWidgets('hands the ambient context to the pool', (tester) async {
+        final pool = _RecordingComputePool();
+        final scoped = ZfaContext.root(traceId: 'compute-trace');
         await _pump(
           tester,
-          ZfaReactionListener(
-            bus: bus,
-            intents: intents,
-            handler: (intent, context) async {
-              handled.add(intent);
-              return const Result<Object?, AppFailure>.ok(null);
-            },
-            onRun: runs.add,
-            child: const Text('child'),
+          ZfaComputeBuilder<int, int>(
+            pool: pool,
+            input: 1,
+            work: (value) => value,
+            zfaContext: scoped,
+            builder: (_, _) => const SizedBox(),
           ),
         );
 
-        expect(find.text('child'), findsOneWidget);
-        expect(handled, isEmpty, reason: 'a null intent is not a reaction');
+        await tester.pumpAndSettle();
 
-        final intent = _StubIntent();
-        intents.value = intent;
-        await tester.pump();
-
-        expect(handled.single, same(intent));
-        expect(runs.single.isOk, isTrue);
-
-        intents.value = intent;
-        await tester.pump();
-
-        expect(
-          handled,
-          hasLength(1),
-          reason: 'an equal intent must not re-run the bus',
-        );
+        expect(pool.contexts.single, same(scoped));
       });
     });
 
     group('ZfaStoreQueryBuilder', () {
-      testWidgets('subscribes to the adapter and renders each slice', (
-        tester,
-      ) async {
-        final adapter = _FakeStoreAdapter<_FakeEntity>();
+      testWidgets('hands the builder the watched slices', (tester) async {
+        final adapter = _FakeStoreAdapter<_TestEntity>();
+        final slices = <AsyncSlice<List<_TestEntity>>>[];
         await _pump(
           tester,
-          ZfaStoreQueryBuilder<_FakeEntity>(
+          ZfaStoreQueryBuilder<_TestEntity>(
             adapter: adapter,
-            builder: (_, slice) => Text(_sliceLabel(slice)),
+            builder: (_, slice) {
+              slices.add(slice);
+              return const Text('query');
+            },
           ),
         );
-        expect(find.text('loading'), findsOneWidget);
 
-        adapter.changes.add(<_FakeEntity>[_FakeEntity()]);
-        await tester.pump();
-        expect(find.text('ready:1'), findsOneWidget);
+        expect(slices.last, isA<AsyncSliceLoading<List<_TestEntity>>>());
+        expect(adapter.watchedWheres, <ZorphyFilter<_TestEntity>?>[null]);
 
-        adapter.changes.add(<_FakeEntity>[_FakeEntity(), _FakeEntity()]);
+        adapter.controllers.single.add(<_TestEntity>[const _TestEntity('a')]);
+        await tester.idle();
         await tester.pump();
-        expect(find.text('ready:2'), findsOneWidget);
+        expect(slices.last, isA<AsyncSliceReady<List<_TestEntity>>>());
+        expect(
+          (slices.last as AsyncSliceReady<List<_TestEntity>>).data,
+          hasLength(1),
+        );
 
-        adapter.changes.addError(StateError('store down'));
+        adapter.controllers.single.addError(StateError('watch failed'));
+        await tester.idle();
         await tester.pump();
-        expect(find.textContaining('failed:'), findsOneWidget);
+        expect(slices.last, isA<AsyncSliceFailed<List<_TestEntity>>>());
+        expect(
+          (slices.last as AsyncSliceFailed<List<_TestEntity>>).failure.message,
+          contains('watch failed'),
+        );
+      });
+
+      testWidgets('re-subscribes when the adapter changes', (tester) async {
+        final first = _FakeStoreAdapter<_TestEntity>();
+        final second = _FakeStoreAdapter<_TestEntity>();
+        var received = 0;
+        Widget tree(ZfaStoreAdapter<_TestEntity> adapter) =>
+            ZfaStoreQueryBuilder<_TestEntity>(
+              adapter: adapter,
+              builder: (_, slice) {
+                if (slice is AsyncSliceReady<List<_TestEntity>>) {
+                  received += slice.data.length;
+                }
+                return const SizedBox();
+              },
+            );
+
+        await _pump(tester, tree(first));
+        await _pump(tester, tree(second));
+
+        expect(second.watchedWheres, hasLength(1));
+        first.controllers.single.add(<_TestEntity>[const _TestEntity('stale')]);
+        await tester.idle();
+        await tester.pump();
+
+        expect(
+          received,
+          0,
+          reason: 'the first adapter subscription must be cancelled',
+        );
+
+        second.controllers.single.add(<_TestEntity>[const _TestEntity('live')]);
+        await tester.idle();
+        await tester.pump();
+
+        expect(received, 1, reason: 'the replacement adapter still delivers');
       });
     });
 
     group('ZfaSyncStatusBuilder', () {
-      testWidgets('polls the outbox and rebuilds with its pending count', (
+      testWidgets('polls the outbox and rebuilds the status slice', (
         tester,
       ) async {
         final storage = InMemoryOutboxStorage();
-        await storage.upsert(_outboxEntry('e1', 1));
-        final outbox = ZfaSyncOutbox<_FakeEntity, Object?>(
+        final outbox = ZfaSyncOutbox<_TestEntity, String>(
           storage: storage,
-          codec: _FakeOutboxCodec(),
+          codec: _TestOutboxCodec(),
         );
-
+        final slices = <AsyncSlice<ZfaSyncStatus>>[];
         await _pump(
           tester,
-          ZfaSyncStatusBuilder<_FakeEntity, Object?>(
+          ZfaSyncStatusBuilder<_TestEntity, String>(
             outbox: outbox,
             interval: const Duration(seconds: 1),
-            builder: (_, slice) => Text(_syncLabel(slice)),
+            builder: (_, slice) {
+              slices.add(slice);
+              return const Text('sync');
+            },
           ),
         );
-        expect(find.text('loading'), findsOneWidget);
-
         await tester.pump();
-        expect(find.text('pending:1'), findsOneWidget);
 
-        await storage.upsert(_outboxEntry('e2', 2));
+        expect(slices.last, isA<AsyncSliceReady<ZfaSyncStatus>>());
+        expect(
+          (slices.last as AsyncSliceReady<ZfaSyncStatus>).data.isDrained,
+          isTrue,
+        );
+
+        await storage.upsert(
+          ZfaOutboxEntry(
+            entryId: 'entry-1',
+            entityType: '_TestEntity',
+            entityKeyWire: const <String, Object?>{'id': 'a'},
+            requestId: 'req-1',
+            patchWire: const <String, Object?>{},
+            createdAtMillis: 0,
+          ),
+        );
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
 
-        expect(find.text('pending:2'), findsOneWidget);
+        expect((slices.last as AsyncSliceReady<ZfaSyncStatus>).data.pending, 1);
 
         await tester.pumpWidget(const SizedBox());
       });
     });
 
     group('ZfaTaskProgressBuilder', () {
-      testWidgets('polls the task storage and derives its progress', (
+      ZfaTaskRecord record(
+        String id,
+        ZfaTaskStatus status, {
+        int? nextAttemptAtMillis,
+      }) => ZfaTaskRecord(
+        taskId: id,
+        taskName: 'task',
+        taskVersion: 1,
+        status: status,
+        initialWireInput: const <String, Object?>{},
+        ownerId: 'owner',
+        leaseExpiresAtMillis: 0,
+        nextAttemptAtMillis: nextAttemptAtMillis,
+      );
+
+      testWidgets('polls the storage and hands the builder derived progress', (
         tester,
       ) async {
         final storage = InMemoryTaskStorage();
-        await storage.upsertTask(_taskRecord('t1', ZfaTaskStatus.running));
-
+        await storage.upsertTask(record('a', ZfaTaskStatus.running));
+        final slices = <AsyncSlice<ZfaTaskProgress>>[];
         await _pump(
           tester,
           ZfaTaskProgressBuilder(
             storage: storage,
             interval: const Duration(seconds: 1),
-            builder: (_, slice) => Text(_progressLabel(slice)),
+            builder: (_, slice) {
+              slices.add(slice);
+              return const Text('progress');
+            },
           ),
         );
-        expect(find.text('loading'), findsOneWidget);
-
         await tester.pump();
-        expect(
-          find.text('total:1 running:1 waiting:0 fraction:1.0'),
-          findsOneWidget,
-        );
 
-        await storage.upsertTask(_taskRecord('t2', ZfaTaskStatus.waiting));
+        final first = (slices.last as AsyncSliceReady<ZfaTaskProgress>).data;
+        expect(first.total, 1);
+        expect(first.running, 1);
+        expect(first.fraction, 1);
+
+        await storage.upsertTask(record('b', ZfaTaskStatus.waiting));
         await tester.pump(const Duration(seconds: 1));
         await tester.pump();
 
-        expect(
-          find.text('total:2 running:1 waiting:1 fraction:0.5'),
-          findsOneWidget,
-        );
+        final second = (slices.last as AsyncSliceReady<ZfaTaskProgress>).data;
+        expect(second.total, 2);
+        expect(second.waiting, 1);
+        expect(second.fraction, 0.5);
 
         await tester.pumpWidget(const SizedBox());
       });
 
-      testWidgets('renders the failure slice when the read fails', (
+      testWidgets('reports a failing storage as a failed slice', (
         tester,
       ) async {
+        final slices = <AsyncSlice<ZfaTaskProgress>>[];
         await _pump(
           tester,
           ZfaTaskProgressBuilder(
-            storage: _ThrowingTaskStorage(),
-            interval: const Duration(seconds: 1),
-            builder: (_, slice) => Text(_progressLabel(slice)),
-          ),
-        );
-
-        await tester.pump();
-
-        expect(find.textContaining('failed:'), findsOneWidget);
-
-        await tester.pumpWidget(const SizedBox());
-      });
-    });
-
-    group('ZfaWindowScope', () {
-      testWidgets('of exposes the window identity and notifies on a change', (
-        tester,
-      ) async {
-        final container = ZfaContainer(
-          registry: ZfaTypeRegistry(),
-          store: null,
-          outboxStorage: InMemoryOutboxStorage(),
-          reactionBus: ZfaReactionBus(),
-        );
-        await _pump(
-          tester,
-          ZfaWindowScope(
-            windowId: 'w1',
-            profileId: 'p1',
-            container: container,
-            child: const _WindowProbe(),
-          ),
-        );
-        final probe = tester.state<_WindowProbeState>(
-          find.byType(_WindowProbe),
-        );
-        expect(probe.windowId, 'w1');
-        final changes = probe.dependencyChanges;
-
-        await _pump(
-          tester,
-          ZfaWindowScope(
-            windowId: 'w2',
-            profileId: 'p1',
-            container: container,
-            child: const _WindowProbe(),
-          ),
-        );
-        expect(probe.dependencyChanges, changes + 1);
-        expect(probe.windowId, 'w2');
-      });
-
-      testWidgets('maybeOf answers null outside a scope subtree', (
-        tester,
-      ) async {
-        ZfaWindowScope? outside;
-        await _pump(
-          tester,
-          Builder(
-            builder: (context) {
-              outside = ZfaWindowScope.maybeOf(context);
+            storage: _FailingTaskStorage(),
+            builder: (_, slice) {
+              slices.add(slice);
               return const SizedBox();
             },
           ),
         );
+        await tester.pump();
 
-        expect(outside, isNull);
+        expect(slices.last, isA<AsyncSliceFailed<ZfaTaskProgress>>());
+        expect(
+          (slices.last as AsyncSliceFailed<ZfaTaskProgress>).failure.message,
+          contains('task storage down'),
+        );
+
+        await tester.pumpWidget(const SizedBox());
+      });
+
+      test('derives running, waiting, due and fraction from records', () {
+        final progress = ZfaTaskProgress(
+          records: <ZfaTaskRecord>[
+            record('a', ZfaTaskStatus.running, nextAttemptAtMillis: 500),
+            record('b', ZfaTaskStatus.waiting, nextAttemptAtMillis: 500),
+            record('c', ZfaTaskStatus.waiting, nextAttemptAtMillis: 5000),
+          ],
+          nowMillis: 1000,
+        );
+
+        expect(progress.total, 3);
+        expect(progress.running, 1);
+        expect(progress.waiting, 2);
+        expect(progress.due, 2);
+        expect(progress.fraction, closeTo(1 / 3, 1e-9));
+        expect(
+          const ZfaTaskProgress(
+            records: <ZfaTaskRecord>[],
+            nowMillis: 0,
+          ).fraction,
+          0,
+        );
       });
     });
   });

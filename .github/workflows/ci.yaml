@@ -14,11 +14,31 @@ on:
     branches: [master]
   workflow_dispatch:
 
+# A superseded push must not keep a runner. This pipeline had no group at all,
+# so every push to a branch queued another full run and nothing retired the
+# previous one — the same defect zuraffa fixed in 1e215d2bf (`arrrrny/zuraffa`
+# and this facade are the two Layer 3 packages, and only one of them got the
+# rule). `pull_request` cancels, `push` does not: a run on master is the record
+# of what landed and must finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     name: emitted facade is byte-identical and clean
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # The engine that owns the api golden check. Same pin and default as
+      # `scripts/local_ci.sh`: one activation per runner, resolved from the
+      # pub-cache bin dir the activation step puts on PATH.
+      # 1.2.0 is the first release carrying `zci api-golden` (the step below);
+      # an older floor declares a version that cannot run it, and a host with
+      # 1.0.x/1.1.x already activated would keep it. The caret stays because
+      # `scripts/local_ci.sh` parses only caret pins; its default is bumped in
+      # step with this one.
+      ZURAFFA_CI_VERSION: ^1.2.0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -48,9 +68,9 @@ jobs:
         run: flutter analyze --fatal-infos
 
       - name: Resolve verification harness
-        # The harness is a sibling package: it takes the facade by path and
-        # declares its own `flutter_test` (the root's emitted
-        # `dev_dependencies` do not reach it).
+        # The harness is a sibling package: the emitted root pubspec cannot
+        # carry `dev_dependencies` (the emitter drops that block), so
+        # `flutter_test` lives here.
         working-directory: verification
         # The harness lockfile is committed: enforce it, so a transitive bump
         # can never silently analyze/test a different graph than the one
@@ -61,19 +81,34 @@ jobs:
         working-directory: verification
         run: flutter analyze --fatal-infos
 
+      - name: Activate zuraffa_ci
+        # The api golden check is the engine's (`zci api-golden`), the same
+        # `zuraffa_ci` `scripts/local_ci.sh` resolves. Activate it once and put
+        # the pub-cache bin dir on PATH for the steps after this one.
+        run: |
+          dart pub global activate zuraffa_ci "$ZURAFFA_CI_VERSION"
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+
+      - name: Assert the zuraffa_ci engine
+        # The golden verdict must name its checker: `version` prints the exact
+        # resolved release into the log, and `--satisfies` refuses an engine
+        # outside the declared caret before the golden step trusts its answer.
+        run: |
+          zci version
+          zci version --satisfies "$ZURAFFA_CI_VERSION"
+
       - name: Public API summary matches the golden
         # `api.txt` is the committed public-API contract of the facade: a
         # change that adds, removes or reshapes an exported declaration fails
         # here until the golden is regenerated in the same PR
-        # (`dart run api_summary --package-path .. --write` from
-        # `verification/`). The root `dev_dependencies` are emitter-owned
-        # (`flutter_test`, `flutter_lints` only), so the `api_summary` pin
-        # lives in the harness, which pins it in its committed lockfile.
-        # `--allow-non-public-types` is
-        # deliberate: the kernel's public signatures name generated companion
-        # extensions the barrels do not export.
+        # (`zci api-golden write --package-path ..` from `verification/`).
+        # `--package-path` resolves from the invocation directory, which is
+        # why this step keeps `working-directory: verification`. `check`
+        # grades the normalized contract, so a family version bump is
+        # invisible while a renamed, added, removed or retyped declaration is
+        # not.
         working-directory: verification
-        run: dart run api_summary --package-path .. --check --allow-non-public-types
+        run: zci api-golden check --package-path ..
 
       - name: Widget tests
         # Behavioural tests for the emitted bridges. Concurrency is capped at
