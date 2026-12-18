@@ -465,10 +465,10 @@ packages:
     dependency: transitive
     description:
       name: zuraffa
-      sha256: "658edd1e2214f99279e06cffa73307d15f93333ed8bac09d89176db36f6ae3cf"
+      sha256: "23915e26efb39cfafd760404775d64c21f64e1b950fd5225f4f17a32ea8455db"
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.47"
+    version: "8.0.0-dev.49"
   zuraffa_core:
     dependency: transitive
     description:
@@ -483,7 +483,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "8.0.0-dev.47"
+    version: "8.0.0-dev.49"
 sdks:
   dart: ">=3.14.0 <4.0.0"
   flutter: ">=3.50.0"
