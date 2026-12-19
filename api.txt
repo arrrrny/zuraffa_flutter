@@ -3923,7 +3923,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     path (getter: String)
     redirect (getter: Future<String?> Function(ZfaRouteState, ZfaContext)?)
   ZfaTabShellNavigator (class extends StatelessWidget, final):
-    new (const constructor: ZfaTabShellNavigator Function({required List<ZfaRouteState> branchStates, required int currentIndex, Key? key, required Map<String, GlobalKey<NavigatorState>> navigatorKeys, List<NavigatorObserver> observers = [], void Function(int)? onTabSelected, required ZfaRouteState state, required List<ZfaTabDestination> tabs}))
+    new (const constructor: ZfaTabShellNavigator Function({List<ZfaRouteState> branchStates = [], required int currentIndex, Key? key, required Map<String, GlobalKey<NavigatorState>> navigatorKeys, List<NavigatorObserver> observers = [], void Function(int)? onTabSelected, required ZfaRouteState state, required List<ZfaTabDestination> tabs}))
     branchStates (getter: List<ZfaRouteState>)
     currentIndex (getter: int)
     navigatorKeys (getter: Map<String, GlobalKey<NavigatorState>>)
