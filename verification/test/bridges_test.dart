@@ -1977,11 +1977,9 @@ void main() {
         expect(find.text('6'), findsOneWidget);
       });
 
-      // The input-change rerun path is not exercised here: the emitted
-      // bridge's didUpdateWidget passes a Future-returning arrow to
-      // setState, which asserts and skips the rebuild (arrrrny/zuraffa#2480).
-      // Until the emitter is fixed, this asserts the update contract that
-      // does hold: an identical configuration never reruns the work.
+      // The input-change rerun path is covered by lifecycle_test.dart (issue
+      // #79): a changed input cancels the superseded context and reruns. This
+      // one asserts the complement: an identical configuration never reruns.
       testWidgets('an identical configuration does not rerun the work', (
         tester,
       ) async {
@@ -2035,7 +2033,9 @@ void main() {
         expect(find.textContaining('bad input'), findsOneWidget);
       });
 
-      testWidgets('hands the ambient context to the pool', (tester) async {
+      testWidgets('derives a child of the ambient context for the pool', (
+        tester,
+      ) async {
         final pool = _RecordingComputePool();
         final scoped = ZfaContext.root(traceId: 'compute-trace');
         await _pump(
@@ -2051,7 +2051,18 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(pool.contexts.single, same(scoped));
+        final run = pool.contexts.single!;
+        expect(run, isNot(same(scoped)));
+        expect(
+          run.traceId,
+          scoped.traceId,
+          reason: 'the run stays in the ambient trace',
+        );
+        expect(
+          scoped.cancellation.isCancelled,
+          isFalse,
+          reason: 'the bridge must never cancel the ambient token',
+        );
       });
     });
 

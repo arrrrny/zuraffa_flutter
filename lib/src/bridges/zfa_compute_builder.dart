@@ -8,7 +8,10 @@ import 'package:zuraffa/zuraffa.dart';
 ///
 /// Runs [work] over [input] on [pool] and rebuilds [builder] with the
 /// resulting snapshot; [zfaContext] carries the ambient execution
-/// context so the pool can observe cancellation.
+/// context so the pool can observe cancellation. Each run derives a
+/// child of it (or a fresh root when it is absent), and that child is
+/// cancelled when the run is superseded or the widget unmounts, so
+/// stale work stops consuming pool slots.
 final class ZfaComputeBuilder<I, O> extends StatefulWidget {
   const ZfaComputeBuilder({
     super.key,
@@ -41,6 +44,8 @@ final class _ZfaComputeBuilderState<I, O>
     extends State<ZfaComputeBuilder<I, O>> {
   Future<Result<O, AppFailure>>? _future;
 
+  ZfaContext? _context;
+
   @override
   void initState() {
     super.initState();
@@ -58,15 +63,29 @@ final class _ZfaComputeBuilderState<I, O>
         identical(oldWidget.zfaContext, widget.zfaContext)) {
       return;
     }
-    setState(() => _future = _run());
+    setState(() {
+      _future = _run();
+    });
+  }
+
+  void _cancel() {
+    final context = _context;
+    _context = null;
+    context?.cancellation.cancel('ZfaComputeBuilder superseded the run');
   }
 
   Future<Result<O, AppFailure>> _run() {
-    return widget.pool.run(
-      widget.input,
-      widget.work,
-      context: widget.zfaContext,
-    );
+    _cancel();
+    final parent = widget.zfaContext;
+    final context = parent == null ? ZfaContext.root() : parent.child();
+    _context = context;
+    return widget.pool.run(widget.input, widget.work, context: context);
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
   }
 
   @override
