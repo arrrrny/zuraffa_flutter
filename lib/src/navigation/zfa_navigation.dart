@@ -342,6 +342,8 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
 
   int _currentTab = 0;
 
+  int _selectionSerial = 0;
+
   bool _disposed = false;
 
   @override
@@ -762,6 +764,11 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
   }
 
   void _commit(ZfaRouteState state) {
+    // A commit that changes nothing would still replace the entry
+    // and notify, invalidating every pending guard await.
+    if (state == _stack.last.state) {
+      return;
+    }
     _currentTab = _tabIndexFor(state) ?? _currentTab;
     _stack[_stack.length - 1] = _StackEntry(_stack.last.id, state);
     _notify();
@@ -771,6 +778,8 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (_disposed) {
       return;
     }
+    // A later tap supersedes an earlier pending guard.
+    final serial = ++_selectionSerial;
     final destination = _destinationFor(currentState);
     if (destination == null || !destination.isTabShell) {
       return;
@@ -779,7 +788,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (clamped == _currentTab) {
       return;
     }
-    unawaited(_selectTabGuarded(destination, clamped));
+    unawaited(_selectTabGuarded(destination, clamped, serial));
   }
 
   void _notify() {
@@ -792,7 +801,11 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     }
   }
 
-  Future<void> _selectTabGuarded(ZfaDestination destination, int index) async {
+  Future<void> _selectTabGuarded(
+    ZfaDestination destination,
+    int index,
+    int serial,
+  ) async {
     final tab = destination.tabs[index];
     final location = _tabPatterns[tab]!.expand(currentState.pathParameters);
     if (location == null) {
@@ -805,7 +818,9 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     final previous = _stack.last;
     try {
       final redirected = await _redirect('$location$query');
-      if (_disposed || !identical(_stack.last, previous)) {
+      if (_disposed ||
+          serial != _selectionSerial ||
+          !identical(_stack.last, previous)) {
         return;
       }
       _currentTab = _tabIndexFor(redirected) ?? _currentTab;
