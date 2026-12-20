@@ -2264,13 +2264,14 @@ void main() {
       testWidgets('cancels a run when it is superseded and when unmounted', (
         tester,
       ) async {
+        int increment(int value) => value;
         final pool = _PendingComputePool();
         await _pump(
           tester,
           ZfaComputeBuilder<int, int>(
             pool: pool,
             input: 1,
-            work: (value) => value,
+            work: increment,
             builder: (_, _) => const SizedBox(),
           ),
         );
@@ -2284,7 +2285,7 @@ void main() {
           ZfaComputeBuilder<int, int>(
             pool: pool,
             input: 2,
-            work: (value) => value,
+            work: increment,
             builder: (_, _) => const SizedBox(),
           ),
         );
