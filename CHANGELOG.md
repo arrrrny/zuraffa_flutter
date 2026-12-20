@@ -1,3 +1,26 @@
+## Unreleased
+
+### Changed
+
+- **`ZfaTabShellNavigator.branchStates` is optional** (`const <ZfaRouteState>[]`
+  by default): a caller with no resolved branches builds every tab from
+  `state`, so existing construction sites keep compiling. The router delegate
+  still supplies one resolved state per tab.
+- **The navigation engine commits only the navigation it resolved.** A guard
+  redirect that completes after another navigation no longer replaces the
+  newer route; a redirect target runs its own guard, bounded so a redirect
+  cycle ends; a tab switch whose guard redirects outside the shell keeps the
+  current tab index; and a deep link's branch states keep the committed
+  `ingress`/`sourceUri`.
+- **Tab branch states expand their path template** from the owning stack
+  entry's parameters (falling back to that entry when a parameter is
+  missing), instead of handing builders a literal `:name` segment or another
+  entry's parameters.
+- **Page keys are per-entry identities**, so removing a middle route no
+  longer renumbers and recreates the routes above it.
+- **`pubspec.lock` resolves the declared line** (`zuraffa` 8.0.0-dev.51,
+  `zuraffa_core` 8.0.0-dev.52) and the facade is re-emitted against it.
+
 ## [8.0.0-dev.51] - 2026-12-19
 
 ### Change
