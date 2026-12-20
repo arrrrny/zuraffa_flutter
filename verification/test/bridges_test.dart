@@ -169,6 +169,28 @@ final class _TrackingModule extends ZfaModule {
   }
 }
 
+/// A module whose stop throws, so a bootstrap's dispose has a failing
+/// component to isolate.
+final class _ThrowingStopModule extends ZfaModule {
+  _ThrowingStopModule(this.id);
+
+  @override
+  final String id;
+
+  int stops = 0;
+
+  @override
+  Future<Result<void, AppFailure>> start(ZfaContext context) async {
+    return const Result<void, AppFailure>.ok(null);
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    throw StateError('module stop failed');
+  }
+}
+
 /// A controller that answers `dispatch` with `Ok(null)` and owns one signal,
 /// so the harness never needs a generated feature to prove the bridge hands a
 /// controller down and rebuilds on its state. It records what it was asked to
@@ -283,6 +305,60 @@ final class _FailingTaskStorage implements ZfaTaskStorage {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A task storage whose reads complete only when the test says so, so an
+/// overlapping refresh can be ordered deterministically.
+final class _ControllableTaskStorage implements ZfaTaskStorage {
+  final List<Completer<List<ZfaTaskRecord>>> reads =
+      <Completer<List<ZfaTaskRecord>>>[];
+
+  @override
+  Future<List<ZfaTaskRecord>> listIncompleteTasks() {
+    final read = Completer<List<ZfaTaskRecord>>();
+    reads.add(read);
+    return read.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A compute pool whose runs never finish on their own: the test reads the
+/// context each run was handed and observes its cancellation.
+final class _PendingComputePool implements ZfaComputePool {
+  final List<ZfaContext> contexts = <ZfaContext>[];
+
+  @override
+  Future<Result<O, AppFailure>> run<I, O>(
+    I input,
+    O Function(I) work, {
+    ZfaContext? context,
+  }) {
+    contexts.add(context!);
+    return Completer<Result<O, AppFailure>>().future;
+  }
+}
+
+/// A clock the test drives, so time-dependent reads are deterministic.
+final class _FakeClock implements ZfaClock {
+  _FakeClock(this.nowMillis);
+
+  @override
+  int nowMillis;
+
+  @override
+  DateTime get now =>
+      DateTime.fromMillisecondsSinceEpoch(nowMillis, isUtc: true);
+
+  // `createTimer` joined the ZfaClock interface after the resolved dev
+  // release, so it carries no @override here; it is part of the fake either
+  // way.
+  Timer createTimer(Duration duration, void Function() callback) =>
+      Timer(duration, callback);
+
+  @override
+  Future<void> sleep(Duration duration) => Future<void>.delayed(duration);
 }
 
 /// Reads the nearest [ZfaMarketScope] in `didChangeDependencies`, counting the
@@ -664,6 +740,34 @@ void main() {
         expect(find.text('second'), findsOneWidget);
       });
 
+      testWidgets('defers a controller write made during build', (
+        tester,
+      ) async {
+        final controller = _StubController(Object());
+        await _pump(
+          tester,
+          ControlledWidget<_StubController>.value(
+            controller: controller,
+            builder: (_, c) {
+              final value = c.state.value;
+              // Writing while the tree is building must not call setState
+              // synchronously; the bridge defers it to the next frame.
+              if (value == 'first') {
+                c.state.value = 'second';
+              }
+              return Text('$value');
+            },
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('first'), findsOneWidget);
+
+        await tester.pump();
+
+        expect(find.text('second'), findsOneWidget);
+      });
+
       testWidgets('create builds once and disposes its controller on unmount', (
         tester,
       ) async {
@@ -942,6 +1046,39 @@ void main() {
         expect(builds, 2, reason: 'one write must rebuild exactly once');
       });
 
+      testWidgets('defers a signal write made during build', (tester) async {
+        final owner = Object();
+        final written = ZfaSignal<int>(owner, 0);
+        final driver = ZfaSignal<int>(owner, 0);
+        await _pump(
+          tester,
+          Column(
+            children: <Widget>[
+              ZfaSignalBuilder<int>(
+                signal: written,
+                builder: (_, value) => Text('written $value'),
+              ),
+              ZfaSignalBuilder<int>(
+                signal: driver,
+                builder: (_, value) {
+                  // This runs while the tree is building: the write must be
+                  // deferred, not answered with a setState-during-build error.
+                  written.value = value + 1;
+                  return Text('driver $value');
+                },
+              ),
+            ],
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('written 0'), findsOneWidget);
+
+        await tester.pump();
+
+        expect(find.text('written 1'), findsOneWidget);
+      });
+
       testWidgets('watches its effect and releases it on unmount', (
         tester,
       ) async {
@@ -1088,6 +1225,45 @@ void main() {
         expect(module.starts, 1);
       });
 
+      testWidgets('a retry while one is in flight is a no-op', (tester) async {
+        var calls = 0;
+        final pending = Completer<Result<ZuraffaBootstrap, AppFailure>>();
+        late VoidCallback retry;
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () {
+              calls++;
+              if (calls == 1) {
+                return Future<Result<ZuraffaBootstrap, AppFailure>>.value(
+                  Result.err(AppFailure.notFound(message: 'first boot failed')),
+                );
+              }
+              return pending.future;
+            },
+            builder: (_, _) => const Text('ready'),
+            error: (_, failure, again) {
+              retry = again;
+              return Text(failure.message);
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('first boot failed'), findsOneWidget);
+
+        retry();
+        retry();
+        await tester.pump();
+
+        expect(calls, 2, reason: 'the second retry must not boot again');
+
+        pending.complete(await _boot());
+        await tester.pumpAndSettle();
+
+        expect(find.text('ready'), findsOneWidget);
+        expect(calls, 2);
+      });
+
       testWidgets('disposes its bootstrap on unmount', (tester) async {
         final module = _TrackingModule('unmount');
         await _pump(
@@ -1105,6 +1281,31 @@ void main() {
         await tester.pump();
 
         expect(module.stops, 1);
+      });
+
+      testWidgets('a module that throws on stop does not break unmount', (
+        tester,
+      ) async {
+        final module = _ThrowingStopModule('throwing-stop');
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () => _boot(modules: <ZfaModule>[module]),
+            builder: (_, _) => const Text('ready'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ready'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+
+        expect(module.stops, 1);
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'a failing stop is isolated by the bootstrap',
+        );
       });
 
       test('bootstrap dispose is idempotent', () async {
@@ -2059,6 +2260,53 @@ void main() {
         expect(child.spanId, isNot(scoped.spanId));
         expect(child.cancellation, isNot(same(scoped.cancellation)));
       });
+
+      testWidgets('cancels a run when it is superseded and when unmounted', (
+        tester,
+      ) async {
+        final pool = _PendingComputePool();
+        await _pump(
+          tester,
+          ZfaComputeBuilder<int, int>(
+            pool: pool,
+            input: 1,
+            work: (value) => value,
+            builder: (_, _) => const SizedBox(),
+          ),
+        );
+        await tester.pump();
+        expect(pool.contexts, hasLength(1));
+        final first = pool.contexts.single;
+        expect(first.cancellation.isCancelled, isFalse);
+
+        await _pump(
+          tester,
+          ZfaComputeBuilder<int, int>(
+            pool: pool,
+            input: 2,
+            work: (value) => value,
+            builder: (_, _) => const SizedBox(),
+          ),
+        );
+        await tester.pump();
+
+        expect(pool.contexts, hasLength(2));
+        expect(
+          first.cancellation.isCancelled,
+          isTrue,
+          reason: 'the superseded run must be cancelled',
+        );
+        final second = pool.contexts.last;
+        expect(second.cancellation.isCancelled, isFalse);
+
+        await tester.pumpWidget(const SizedBox());
+
+        expect(
+          second.cancellation.isCancelled,
+          isTrue,
+          reason: 'unmounting must cancel the live run',
+        );
+      });
     });
 
     group('ZfaStoreQueryBuilder', () {
@@ -2282,6 +2530,108 @@ void main() {
           ).fraction,
           0,
         );
+      });
+
+      test(
+        'a waiting record without a next attempt timestamp is never due',
+        () {
+          final progress = ZfaTaskProgress(
+            records: <ZfaTaskRecord>[record('a', ZfaTaskStatus.waiting)],
+            nowMillis: 1000,
+          );
+
+          expect(progress.waiting, 1);
+          expect(progress.due, 0);
+          expect(progress.fraction, 0);
+        },
+      );
+
+      testWidgets('reads nowMillis from an injected clock', (tester) async {
+        final storage = InMemoryTaskStorage();
+        await storage.upsertTask(
+          record('a', ZfaTaskStatus.waiting, nextAttemptAtMillis: 1500),
+        );
+        final clock = _FakeClock(1000);
+        final slices = <AsyncSlice<ZfaTaskProgress>>[];
+        await _pump(
+          tester,
+          ZfaTaskProgressBuilder(
+            storage: storage,
+            clock: clock,
+            interval: const Duration(seconds: 1),
+            builder: (_, slice) {
+              slices.add(slice);
+              return const SizedBox();
+            },
+          ),
+        );
+        await tester.pump();
+
+        var progress = (slices.last as AsyncSliceReady<ZfaTaskProgress>).data;
+        expect(progress.nowMillis, 1000);
+        expect(progress.due, 0);
+
+        clock.nowMillis = 1600;
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+
+        progress = (slices.last as AsyncSliceReady<ZfaTaskProgress>).data;
+        expect(progress.nowMillis, 1600);
+        expect(progress.due, 1, reason: 'due is judged against the clock');
+
+        await tester.pumpWidget(const SizedBox());
+      });
+
+      testWidgets('drops a stale poll that completes after a storage swap', (
+        tester,
+      ) async {
+        final stale = _ControllableTaskStorage();
+        final fresh = _ControllableTaskStorage();
+        final slices = <AsyncSlice<ZfaTaskProgress>>[];
+        Widget build(ZfaTaskStorage storage) => ZfaTaskProgressBuilder(
+          storage: storage,
+          interval: const Duration(seconds: 1),
+          builder: (_, slice) {
+            slices.add(slice);
+            return const SizedBox();
+          },
+        );
+
+        await _pump(tester, build(stale));
+        await tester.pump();
+        expect(stale.reads, hasLength(1));
+
+        // Swap the storage while the first read is still in flight: the
+        // builder bumps its generation and queues the new read.
+        await _pump(tester, build(fresh));
+        await tester.pump();
+
+        stale.reads.single.complete(<ZfaTaskRecord>[
+          record('stale', ZfaTaskStatus.running),
+        ]);
+        await tester.pump();
+
+        expect(fresh.reads, hasLength(1), reason: 'the queued refresh runs');
+        fresh.reads.single.complete(<ZfaTaskRecord>[
+          record('fresh', ZfaTaskStatus.waiting),
+        ]);
+        // The read's continuation is a microtask flushed at the end of a
+        // pump, so the frame that renders its setState is the next one.
+        await tester.pump();
+        await tester.pump();
+
+        final progress = (slices.last as AsyncSliceReady<ZfaTaskProgress>).data;
+        expect(progress.records.map((r) => r.taskId), <String>['fresh']);
+        expect(
+          slices
+              .whereType<AsyncSliceReady<ZfaTaskProgress>>()
+              .expand((slice) => slice.data.records)
+              .map((r) => r.taskId),
+          isNot(contains('stale')),
+          reason: 'the older result must be dropped',
+        );
+
+        await tester.pumpWidget(const SizedBox());
       });
     });
   });
