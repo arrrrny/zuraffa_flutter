@@ -21,6 +21,11 @@
 - **Re-emitted with `zuraffa_codegen` 8.0.0-dev.56 against `zuraffa`
   8.0.0-dev.55**, carrying the current navigation and bridge generator output
   and its tests.
+- **The Hive CE persistence descriptor is removed**
+  (`HiveCePersistenceDescriptor`, `ZfaPersistenceDescriptor.hiveCe`): the Hive
+  backend is permanently out of scope on v8 (ZFA013/Q27;
+  `zuraffa_core#427`). The `fileWal`, `inMemory` and `sqlite` descriptors
+  remain; existing Hive boxes are not migrated by this package.
 
 ## [8.0.0-dev.51] - 2026-12-19
 
