@@ -1,4 +1,4 @@
-## Unreleased
+## [8.0.0-dev.55] - 2026-12-21
 
 ### Changed
 
@@ -18,8 +18,9 @@
   entry's parameters.
 - **Page keys are per-entry identities**, so removing a middle route no
   longer renumbers and recreates the routes above it.
-- **`pubspec.lock` resolves the declared line** (`zuraffa` 8.0.0-dev.51,
-  `zuraffa_core` 8.0.0-dev.52) and the facade is re-emitted against it.
+- **Re-emitted with `zuraffa_codegen` 8.0.0-dev.56 against `zuraffa`
+  8.0.0-dev.55**, carrying the current navigation and bridge generator output
+  and its tests.
 
 ## [8.0.0-dev.51] - 2026-12-19
 
