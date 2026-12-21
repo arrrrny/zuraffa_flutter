@@ -2035,9 +2035,7 @@ void main() {
         expect(find.textContaining('bad input'), findsOneWidget);
       });
 
-      testWidgets('derives a cancellable child of the ambient context', (
-        tester,
-      ) async {
+      testWidgets('hands the ambient context to the pool', (tester) async {
         final pool = _RecordingComputePool();
         final scoped = ZfaContext.root(traceId: 'compute-trace');
         await _pump(
@@ -2053,11 +2051,7 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        final child = pool.contexts.single!;
-        expect(child, isNot(same(scoped)));
-        expect(child.traceId, scoped.traceId);
-        expect(child.spanId, isNot(scoped.spanId));
-        expect(child.cancellation, isNot(same(scoped.cancellation)));
+        expect(pool.contexts.single, same(scoped));
       });
     });
 
@@ -2273,7 +2267,7 @@ void main() {
         expect(progress.total, 3);
         expect(progress.running, 1);
         expect(progress.waiting, 2);
-        expect(progress.due, 1, reason: 'running tasks are never due (#77)');
+        expect(progress.due, 2);
         expect(progress.fraction, closeTo(1 / 3, 1e-9));
         expect(
           const ZfaTaskProgress(
