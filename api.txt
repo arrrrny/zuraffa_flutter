@@ -3,8 +3,8 @@ environment:
   sdk: ^3.14.0
 package:zuraffa_flutter/zuraffa_flutter.dart:
   kZfaPluginApiVersion (static const getter: int = 1)
-  packageVersion (static const getter: String = '8.0.0-dev.55')
-  version (static const getter: String = '8.0.0-dev.55')
+  packageVersion (static const getter: String = '8.0.0-dev.51')
+  version (static const getter: String = '8.0.0-dev.51')
   zfaDefaultSensitiveKeyFragments (static const getter: Set<String> = {'authorization', 'cookie', 'credential', 'password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'session', 'email', 'phone', 'iban', 'cardnumber', 'ssn', 'passport'})
   zfaIncidentBundleSchemaVersion (static const getter: String = 'zfa.trace.v1')
   zfaIso4217MinorUnits (static const getter: Map<String, int> = {'BIF': 0, 'CLP': 0, 'DJF': 0, 'GNF': 0, 'ISK': 0, 'JPY': 0, 'KMF': 0, 'KRW': 0, 'PYG': 0, 'RWF': 0, 'UGX': 0, 'UYI': 0, 'VND': 0, 'VUV': 0, 'XAF': 0, 'XOF': 0, 'XPF': 0, 'BHD': 3, 'IQD': 3, 'JOD': 3, 'KWD': 3, 'LYD': 3, 'OMR': 3, 'TND': 3, 'CLF': 4, 'UYW': 4})
@@ -121,6 +121,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (const constructor: $FileWalPersistenceDescriptor Function({required String directoryPath, int schemaVersion = 1}))
     directoryPath (getter: String)
     schemaVersion (getter: int)
+  $HiveCePersistenceDescriptor (class extends Object implements $ZfaPersistenceDescriptor, immutable):
+    new (const constructor: $HiveCePersistenceDescriptor Function({required String boxName}))
+    boxName (getter: String)
   $InMemoryPersistenceDescriptor (class extends Object implements $ZfaPersistenceDescriptor, immutable):
     new (const constructor: $InMemoryPersistenceDescriptor Function())
   $InterruptedFailure (class extends Object implements $AppFailure, immutable):
@@ -317,6 +320,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     currencyCode (getter: String)
   $ZfaPersistenceDescriptor (class extends Object, abstract, immutable):
     fileWal (constructor: $ZfaPersistenceDescriptor Function({required String directoryPath, int schemaVersion = 1}))
+    hiveCe (const constructor: $ZfaPersistenceDescriptor Function({required String boxName}))
     inMemory (const constructor: $ZfaPersistenceDescriptor Function())
     sqlite (constructor: $ZfaPersistenceDescriptor Function({String checkpointsTable = 'zfa_task_checkpoints', String idempotencyTable = 'zfa_idempotency', String journalTable = 'zfa_wal_journal', String outboxTable = 'zfa_sync_outbox', String tasksTable = 'zfa_tasks'}))
   $ZfaPluginContract (class extends Object, final):
@@ -398,8 +402,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<AppFailure> Function({int count = 10}))
     maybeSingle (static method: AppFailure? Function({int depth = 0, int seed = 0}))
     single (static method: AppFailure Function({int depth = 0, int seed = 0}))
-  AppFailureWireCodecs (class extends Object, final):
-    table (static getter: ZorphyWireCodecTable<AppFailure>)
   AppVersionGateProvider (class extends Object implements AppVersionPolicySource, final):
     new (constructor: AppVersionGateProvider Function({required Future<Result<ZfaAppVersionPolicy?, AppFailure>> Function() fetchPolicy, required File file}))
     fetchPolicy (getter: Future<Result<ZfaAppVersionPolicy?, AppFailure>> Function())
@@ -590,8 +592,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<CachePolicy> Function({int count = 10}))
     maybeSingle (static method: CachePolicy? Function({int depth = 0, int seed = 0}))
     single (static method: CachePolicy Function({int depth = 0, int seed = 0}))
-  CachePolicyWireCodecs (class extends Object, final):
-    table (static getter: ZorphyWireCodecTable<CachePolicy>)
   CachedAsset (class extends Object, final, immutable):
     new (constructor: CachedAsset Function({required List<int> bytes, String? contentType, DateTime? expiresAt, required DateTime fetchedAt, bool fromCache = true, required Uri uri}))
     byteLength (getter: int)
@@ -872,8 +872,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     market (getter: ZfaMarketContext)
     market= (setter: ZfaMarketContext)
     applySnapshot (method: void Function(Iterable<ZfaFeatureFlag>))
-    boolFlag (method: bool Function(String))
-    boolFlagOrNull (method: bool? Function(String))
+    boolFlag (method: bool Function(String, {bool orElse = false}))
     bucketFor (method: int Function(String))
     goOffline (method: void Function())
     intFlag (method: int Function(String, {int orElse = 0}))
@@ -903,7 +902,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     collection (getter: String)
     put (getter: Future<void> Function(String, Object, Map<String, Object?>))
     rows (getter: Future<List<Map<String, Object?>>> Function(String))
-    dispose (method: void Function())
     read (method: Future<Result<Object?, AppFailure>> Function(String))
     refresh (method: void Function())
     watch (method: ZfaSignal<Object?> Function(String))
@@ -947,8 +945,22 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     erase (method: Future<bool> Function(String, Object))
     put (method: Future<void> Function(String, Object, Map<String, Object?>))
     rows (method: Future<List<Map<String, Object?>>> Function(String))
-  FileWalStoreDataSource (class<T extends ZorphyEntityBase<Object?>> extends PersistentStoreDataSource<T>, final):
-    new (constructor: FileWalStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>, {Duration disposeTimeout = Duration(seconds: 30), required PersistentStoreRows rows}))
+  FileWalStoreDataSource (class<T extends ZorphyEntityBase<dynamic>> extends Object implements ZfaStoreAdapter<T>, final):
+    new (constructor: FileWalStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>, {required PersistentStoreRows rows}))
+    descriptor (getter: ZorphyEntityDescriptor<T>)
+    batch (method: Future<Result<ZfaStoreMutation, AppFailure>> Function(void Function(ZfaStoreBatch)))
+    compareAndSet (method: Future<Result<T?, AppFailure>> Function(Object, bool Function(T?), T Function(T?)))
+    decode (method: Future<Result<T, AppFailure>> Function(Map<String, Object?>, {ZfaComputePool? computePool}))
+    delete (method: Future<Result<bool, AppFailure>> Function(Object))
+    dispose (method: Future<void> Function())
+    load (method: Future<Result<List<T>, AppFailure>> Function())
+    patch (method: Future<Result<T, AppFailure>> Function(Object, ZorphyPatch<T>))
+    query (method: ZfaQuery<T> Function({ZorphyFilter<T>? where}))
+    read (method: Future<Result<T?, AppFailure>> Function(Object))
+    readAll (method: Future<Result<List<T>, AppFailure>> Function())
+    upsert (method: Future<Result<T, AppFailure>> Function(T))
+    watch (method: Stream<List<T>> Function({ZorphyFilter<T>? where}))
+    watchQuery (method: Stream<List<T>> Function(ZfaQuery<T>, {Duration debounce = Duration(seconds: 0)}))
   FlutterUncaughtErrorBridge (class extends StatefulWidget, final):
     new (const constructor: FlutterUncaughtErrorBridge Function({required Widget child, Key? key, void Function(AppFailure)? onFailure}))
     child (getter: Widget)
@@ -959,6 +971,33 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     close (method: Future<void> Function())
     push (method: Future<Result<void, AppFailure>> Function(Map<K, ZorphyPatch<T>>, {required String idempotencyKey}))
     remotePatches (method: Future<Result<ZfaSyncPull<T, K>, AppFailure>> Function({String? cursor}))
+  HiveCePersistenceDescriptor (class extends ZfaPersistenceDescriptor implements ZorphyUnionBase, ZorphyBoundedWireEncodable, final):
+    boxNamePointer (static const getter: String = '/boxName')
+    lenses (static const getter: HiveCePersistenceDescriptorLenses = HiveCePersistenceDescriptorLenses())
+    fromJson (static method: ZorphyBoundaryResult<HiveCePersistenceDescriptor> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<HiveCePersistenceDescriptor> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<HiveCePersistenceDescriptor, Object?>? Function(String))
+    new (const constructor: HiveCePersistenceDescriptor Function({required String boxName}))
+    fromTrusted (const constructor: HiveCePersistenceDescriptor Function({required String boxName}))
+    boxName (getter: String)
+    copyWith (getter: HiveCePersistenceDescriptorCopyWith)
+    hashCode (getter: int)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  HiveCePersistenceDescriptorCopyWith (class extends Object, abstract, interface):
+    call (method: HiveCePersistenceDescriptor Function({String? boxName}))
+  HiveCePersistenceDescriptorFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<HiveCePersistenceDescriptor, Object?>>)
+    boxName (static const getter: ZorphyField<HiveCePersistenceDescriptor, String>)
+  HiveCePersistenceDescriptorLenses (class extends Object, final):
+    new (const constructor: HiveCePersistenceDescriptorLenses Function())
+    boxName (getter: ZorphyLens<HiveCePersistenceDescriptor, String>)
+  HiveCePersistenceDescriptorMockData (class extends Object):
+    list (static method: List<HiveCePersistenceDescriptor> Function({int count = 10}))
+    maybeSingle (static method: HiveCePersistenceDescriptor? Function({int depth = 0, int seed = 0}))
+    single (static method: HiveCePersistenceDescriptor Function({int depth = 0, int seed = 0}))
   HttpJsonSyncTransport (class<T extends ZorphyEntityBase<K>, K> extends Object implements ZfaSyncTransport<T, K>):
     new (constructor: HttpJsonSyncTransport<T, K> Function(Uri, String, {Future<String?> Function()? authorize, Client? client, ClockService? clock, required ZorphyPatch<T> Function(Object?) decodePatch, required Object? Function(K) encodeKey, required Object? Function(ZorphyPatch<T>) encodePatch, Map<String, String> headers = {}, Duration timeout = Duration(seconds: 30)}))
     close (method: Future<void> Function())
@@ -1060,7 +1099,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     clear (method: void Function())
     read (method: Object? Function(String))
     write (method: void Function(String, Object?))
-  InMemoryStoreDataSource (class<T extends ZorphyEntityBase<Object?>> extends Object implements ZfaStoreAdapter<T>, final):
+  InMemoryStoreDataSource (class<T extends ZorphyEntityBase<dynamic>> extends Object implements ZfaStoreAdapter<T>, final):
     new (constructor: InMemoryStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>))
     descriptor (getter: ZorphyEntityDescriptor<T>)
     batch (method: Future<Result<ZfaStoreMutation, AppFailure>> Function(void Function(ZfaStoreBatch)))
@@ -1456,30 +1495,12 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     fold (method: R Function<R>(R Function(), R Function(V), {R Function(ZorphyPatch<V>)? onDelta}))
   PersistedSessionProvider (class extends Object implements SessionService, final):
     new (constructor: PersistedSessionProvider Function(Map<String, Object?>, {KeyValueStore? store}))
-    failedTombstones (getter: Set<String>)
     settled (getter: Future<void>)
     clear (method: void Function())
-    dispose (method: Future<void> Function())
     hydrate (method: Future<void> Function())
     read (method: Object? Function(String))
     takeFailure (method: AppFailure? Function())
     write (method: void Function(String, Object?))
-  PersistentStoreDataSource (class<T extends ZorphyEntityBase<Object?>> extends Object implements ZfaStoreAdapter<T>, abstract, base):
-    new (constructor: PersistentStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>, {Duration disposeTimeout = Duration(seconds: 30), required PersistentStoreRows rows}))
-    descriptor (getter: ZorphyEntityDescriptor<T>)
-    batch (method: Future<Result<ZfaStoreMutation, AppFailure>> Function(void Function(ZfaStoreBatch)))
-    compareAndSet (method: Future<Result<T?, AppFailure>> Function(Object, bool Function(T?), T Function(T?)))
-    decode (method: Future<Result<T, AppFailure>> Function(Map<String, Object?>, {ZfaComputePool? computePool}))
-    delete (method: Future<Result<bool, AppFailure>> Function(Object))
-    dispose (method: Future<void> Function())
-    load (method: Future<Result<List<T>, AppFailure>> Function())
-    patch (method: Future<Result<T, AppFailure>> Function(Object, ZorphyPatch<T>))
-    query (method: ZfaQuery<T> Function({ZorphyFilter<T>? where}))
-    read (method: Future<Result<T?, AppFailure>> Function(Object))
-    readAll (method: Future<Result<List<T>, AppFailure>> Function())
-    upsert (method: Future<Result<T, AppFailure>> Function(T))
-    watch (method: Stream<List<T>> Function({ZorphyFilter<T>? where}))
-    watchQuery (method: Stream<List<T>> Function(ZfaQuery<T>, {Duration debounce = Duration(seconds: 0)}))
   PersistentStoreRows (class extends Object, abstract, interface):
     erase (method: Future<bool> Function(String, Object))
     put (method: Future<void> Function(String, Object, Map<String, Object?>))
@@ -1735,8 +1756,22 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<SqlitePersistenceDescriptor> Function({int count = 10}))
     maybeSingle (static method: SqlitePersistenceDescriptor? Function({int depth = 0, int seed = 0}))
     single (static method: SqlitePersistenceDescriptor Function({int depth = 0, int seed = 0}))
-  SqliteStoreDataSource (class<T extends ZorphyEntityBase<Object?>> extends PersistentStoreDataSource<T>, final):
-    new (constructor: SqliteStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>, {Duration disposeTimeout = Duration(seconds: 30), required PersistentStoreRows rows}))
+  SqliteStoreDataSource (class<T extends ZorphyEntityBase<dynamic>> extends Object implements ZfaStoreAdapter<T>, final):
+    new (constructor: SqliteStoreDataSource<T> Function(ZfaStore, ZorphyEntityDescriptor<T>, {required PersistentStoreRows rows}))
+    descriptor (getter: ZorphyEntityDescriptor<T>)
+    batch (method: Future<Result<ZfaStoreMutation, AppFailure>> Function(void Function(ZfaStoreBatch)))
+    compareAndSet (method: Future<Result<T?, AppFailure>> Function(Object, bool Function(T?), T Function(T?)))
+    decode (method: Future<Result<T, AppFailure>> Function(Map<String, Object?>, {ZfaComputePool? computePool}))
+    delete (method: Future<Result<bool, AppFailure>> Function(Object))
+    dispose (method: Future<void> Function())
+    load (method: Future<Result<List<T>, AppFailure>> Function())
+    patch (method: Future<Result<T, AppFailure>> Function(Object, ZorphyPatch<T>))
+    query (method: ZfaQuery<T> Function({ZorphyFilter<T>? where}))
+    read (method: Future<Result<T?, AppFailure>> Function(Object))
+    readAll (method: Future<Result<List<T>, AppFailure>> Function())
+    upsert (method: Future<Result<T, AppFailure>> Function(T))
+    watch (method: Stream<List<T>> Function({ZorphyFilter<T>? where}))
+    watchQuery (method: Stream<List<T>> Function(ZfaQuery<T>, {Duration debounce = Duration(seconds: 0)}))
   StaleWhileRevalidatePolicy (class extends CachePolicy implements ZorphyUnionBase, ZorphyBoundedWireEncodable, final):
     lenses (static const getter: StaleWhileRevalidatePolicyLenses = StaleWhileRevalidatePolicyLenses())
     maxAgePointer (static const getter: String = '/maxAge')
@@ -2288,7 +2323,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
   ZfaClock (class extends Object, abstract, interface):
     now (getter: DateTime)
     nowMillis (getter: int)
-    createTimer (method: Timer Function(Duration, void Function()))
     sleep (method: Future<void> Function(Duration))
   ZfaCodec (class<T> extends Object, final, immutable):
     new (const constructor: ZfaCodec<T> Function({required ZorphyBoundaryResult<T> Function(Object?) decode, required Object? Function(T) encode}))
@@ -2314,11 +2348,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     remoteWins (enum constant: ZfaConflictStrategy)
     values (static const getter: List<ZfaConflictStrategy>)
   ZfaConnectivityBanner (class extends StatefulWidget, final):
-    new (const constructor: ZfaConnectivityBanner Function({Widget Function(BuildContext, ZfaConnectivityState)? builder, Key? key, String? offlineMessage, required ZfaConnectivityService service, String? signInPausedMessage}))
+    new (const constructor: ZfaConnectivityBanner Function({Widget Function(BuildContext, ZfaConnectivityState)? builder, Key? key, required ZfaConnectivityService service}))
     builder (getter: Widget Function(BuildContext, ZfaConnectivityState)?)
-    offlineMessage (getter: String?)
     service (getter: ZfaConnectivityService)
-    signInPausedMessage (getter: String?)
     createState (method: State<ZfaConnectivityBanner> Function())
   ZfaConnectivityProvider (class extends Object, final):
     new (constructor: ZfaConnectivityProvider Function({ZfaConnectivityState initial = ZfaConnectivityState.wifi}))
@@ -2358,12 +2390,12 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     store= (setter: ZfaStore?)
     dispose (method: Future<void> Function())
     register (method: void Function<T extends Object>(T))
-    registerStoreAdapter (method: void Function<T extends ZorphyEntityBase<Object?>>(ZfaStoreAdapter<T>))
+    registerStoreAdapter (method: void Function<T extends ZorphyEntityBase<dynamic>>(ZfaStoreAdapter<T>))
     registerSyncOutbox (method: void Function<T extends ZorphyEntityBase<K>, K>(ZorphyEntityDescriptor<T>, ZfaSyncOutbox<T, K>))
     require (method: T Function<T extends Object>())
     requireStore (method: ZfaStore Function())
     resolve (method: T? Function<T extends Object>())
-    storeAdapter (method: ZfaStoreAdapter<T>? Function<T extends ZorphyEntityBase<Object?>>(ZorphyEntityDescriptor<T>))
+    storeAdapter (method: ZfaStoreAdapter<T>? Function<T extends ZorphyEntityBase<dynamic>>(ZorphyEntityDescriptor<T>))
     syncOutbox (method: ZfaSyncOutbox<T, K>? Function<T extends ZorphyEntityBase<K>, K>(ZorphyEntityDescriptor<T>))
     unregister (method: void Function<T extends Object>())
   ZfaContext (class extends Object, immutable):
@@ -2416,9 +2448,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (constructor: ZfaDeepLinkBuffer Function({required String homePath}))
     hasPending (getter: bool)
     homePath (getter: String)
-    pending (getter: List<ZfaRouteState>)
-    park (method: String Function(ZfaRouteState))
-    take (method: ZfaRouteState? Function())
+    pending (getter: List<String>)
+    park (method: String Function(String))
+    take (method: String? Function())
   ZfaDefaultController (class<D extends ZorphyEntityBase<Object?>, U extends ZfaUseCase<ZorphyIntentBase, D>> extends ZfaController<ZfaFeatureState<D>, ZorphyIntentBase, D>, final):
     new (constructor: ZfaDefaultController<D, U> Function({required ZorphyEntityDescriptor<D> descriptor, required Object owner, required U useCase}))
     featureState (getter: ZfaFeatureState<D>)
@@ -3154,7 +3186,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (const constructor: ZfaPage<T> Function({required Widget child, LocalKey? key}))
     child (getter: Widget)
     createRoute (method: Route<T> Function(BuildContext))
-  ZfaPersistenceDescriptor (class extends Object implements ZorphyUnionBase, ZorphyBoundedWireEncodable, sealed (immediate subtypes: FileWalPersistenceDescriptor, InMemoryPersistenceDescriptor, SqlitePersistenceDescriptor)):
+  ZfaPersistenceDescriptor (class extends Object implements ZorphyUnionBase, ZorphyBoundedWireEncodable, sealed (immediate subtypes: FileWalPersistenceDescriptor, HiveCePersistenceDescriptor, InMemoryPersistenceDescriptor, SqlitePersistenceDescriptor)):
+    boxNamePointer (static const getter: String = '/boxName')
     checkpointsTablePointer (static const getter: String = '/checkpointsTable')
     directoryPathPointer (static const getter: String = '/directoryPath')
     idempotencyTablePointer (static const getter: String = '/idempotencyTable')
@@ -3166,6 +3199,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     fromWire (static method: ZorphyBoundaryResult<ZfaPersistenceDescriptor> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
     resolvePath (static method: ZorphyLens<ZfaPersistenceDescriptor, Object?>? Function(String))
     fileWal (constructor: ZfaPersistenceDescriptor Function({required String directoryPath, int schemaVersion = 1}))
+    hiveCe (const constructor: ZfaPersistenceDescriptor Function({required String boxName}))
     inMemory (const constructor: ZfaPersistenceDescriptor Function())
     sqlite (constructor: ZfaPersistenceDescriptor Function({String checkpointsTable = 'zfa_task_checkpoints', String idempotencyTable = 'zfa_idempotency', String journalTable = 'zfa_wal_journal', String outboxTable = 'zfa_sync_outbox', String tasksTable = 'zfa_tasks'}))
     toJson (method: Map<String, dynamic> Function())
@@ -3174,8 +3208,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<ZfaPersistenceDescriptor> Function({int count = 10}))
     maybeSingle (static method: ZfaPersistenceDescriptor? Function({int depth = 0, int seed = 0}))
     single (static method: ZfaPersistenceDescriptor Function({int depth = 0, int seed = 0}))
-  ZfaPersistenceDescriptorWireCodecs (class extends Object, final):
-    table (static getter: ZorphyWireCodecTable<ZfaPersistenceDescriptor>)
   ZfaPhase (class extends Object, final, immutable):
     new (const constructor: ZfaPhase Function({List<Symbol> children = [], Symbol? compensate, bool memoized = false, required String name}))
     children (getter: List<Symbol>)
@@ -3450,8 +3482,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<ZfaRecoveryPolicy> Function({int count = 10}))
     maybeSingle (static method: ZfaRecoveryPolicy? Function({int depth = 0, int seed = 0}))
     single (static method: ZfaRecoveryPolicy Function({int depth = 0, int seed = 0}))
-  ZfaRecoveryPolicyWireCodecs (class extends Object, final):
-    table (static getter: ZorphyWireCodecTable<ZfaRecoveryPolicy>)
   ZfaReplayDeclaringIntent (class extends Object implements ZorphyIntentBase, abstract, interface):
     replaySafeOf (static method: bool Function(ZorphyIntentBase))
     replaySafe (getter: bool)
@@ -3523,7 +3553,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     path (getter: String)
     expand (method: String? Function(Map<String, String>))
     match (method: Map<String, String>? Function(String))
-    select (method: Map<String, String> Function(Map<String, String>))
   ZfaRouteState (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
     descriptor (static const getter: ZorphyValueDescriptor<ZfaRouteState>)
     ingressPointer (static const getter: String = '/ingress')
@@ -3664,8 +3693,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     list (static method: List<ZfaSingletonPolicy> Function({int count = 10}))
     maybeSingle (static method: ZfaSingletonPolicy? Function({int depth = 0, int seed = 0}))
     single (static method: ZfaSingletonPolicy Function({int depth = 0, int seed = 0}))
-  ZfaSingletonPolicyWireCodecs (class extends Object, final):
-    table (static getter: ZorphyWireCodecTable<ZfaSingletonPolicy>)
   ZfaStartupReport (class extends Object, final):
     new (const constructor: ZfaStartupReport Function({required int durationMillis, required List<ZfaTaskRecoveryOutcome> failedRecoveries, required int hydratedEntities, required int recoveredTasks, required int syncOutboxPending, required int waitingTasks}))
     durationMillis (getter: int)
@@ -3762,7 +3789,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     readAll (enum constant: ZfaStoreOp)
     upsert (enum constant: ZfaStoreOp)
     values (static const getter: List<ZfaStoreOp>)
-  ZfaStoreQueryBuilder (class<T extends ZorphyEntityBase<Object?>> extends StatefulWidget, final):
+  ZfaStoreQueryBuilder (class<T extends ZorphyEntityBase<dynamic>> extends StatefulWidget, final):
     new (const constructor: ZfaStoreQueryBuilder<T> Function({required ZfaStoreAdapter<T> adapter, required Widget Function(BuildContext, AsyncSlice<List<T>>) builder, Key? key, ZorphyFilter<T>? where}))
     adapter (getter: ZfaStoreAdapter<T>)
     builder (getter: Widget Function(BuildContext, AsyncSlice<List<T>>))
@@ -3808,8 +3835,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     retryDelay (method: Duration Function(int))
     toString (method: String Function())
   ZfaSyncEntityReport (class extends Object, final):
-    new (const constructor: ZfaSyncEntityReport Function(String, ZfaSyncOutcome, {List<ZfaSyncConflict<ZorphyEntityBase<Object?>, Object?>> conflicts = [], int delivered = 0, AppFailure? failure}))
-    conflicts (getter: List<ZfaSyncConflict<ZorphyEntityBase<Object?>, Object?>>)
+    new (const constructor: ZfaSyncEntityReport Function(String, ZfaSyncOutcome, {int delivered = 0, AppFailure? failure}))
     delivered (getter: int)
     entityType (getter: String)
     failure (getter: AppFailure?)
@@ -3889,7 +3915,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (const constructor: ZfaSystemClock Function())
     now (getter: DateTime)
     nowMillis (getter: int)
-    createTimer (method: Timer Function(Duration, void Function()))
     sleep (method: Future<void> Function(Duration))
   ZfaTabDestination (class extends Object, final):
     new (const constructor: ZfaTabDestination Function({required Widget Function(ZfaRouteState) builder, required String name, required String path, Future<String?> Function(ZfaRouteState, ZfaContext)? redirect}))
@@ -3975,9 +4000,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     total (getter: int)
     waiting (getter: int)
   ZfaTaskProgressBuilder (class extends StatefulWidget, final):
-    new (const constructor: ZfaTaskProgressBuilder Function({required Widget Function(BuildContext, AsyncSlice<ZfaTaskProgress>) builder, ZfaClock clock = ZfaSystemClock(), Duration interval = Duration(seconds: 2), Key? key, required ZfaTaskStorage storage}))
+    new (const constructor: ZfaTaskProgressBuilder Function({required Widget Function(BuildContext, AsyncSlice<ZfaTaskProgress>) builder, Duration interval = Duration(seconds: 2), Key? key, required ZfaTaskStorage storage}))
     builder (getter: Widget Function(BuildContext, AsyncSlice<ZfaTaskProgress>))
-    clock (getter: ZfaClock)
     interval (getter: Duration)
     storage (getter: ZfaTaskStorage)
     createState (method: State<ZfaTaskProgressBuilder> Function())
@@ -4084,13 +4108,11 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     delayFor (method: Duration Function({required int attempt, required String taskId}))
   ZfaTaskRunner (class extends Object, final):
     childLeaseRenewalInterval (static method: Duration Function(Duration), visible for testing)
-    new (constructor: ZfaTaskRunner Function({ZfaConnectivityService? connectivity, Duration leaseDuration = Duration(seconds: 30), int maxPausedFlushes = 1024, required String ownerId, ZfaTaskRegistry? registry, ZfaTaskRetryPolicy retryPolicy = ZfaTaskRetryPolicy.noRetry(), required ZfaTaskStorage storage, TelemetryInstrumentation? telemetry}))
+    new (constructor: ZfaTaskRunner Function({ZfaConnectivityService? connectivity, Duration leaseDuration = Duration(seconds: 30), required String ownerId, ZfaTaskRegistry? registry, ZfaTaskRetryPolicy retryPolicy = ZfaTaskRetryPolicy.noRetry(), required ZfaTaskStorage storage, TelemetryInstrumentation? telemetry}))
     inFlightTaskCount (getter: int, visible for testing)
     leaseDuration (getter: Duration)
-    maxPausedFlushes (getter: int)
     memo (getter: ZfaMemo)
     ownerId (getter: String)
-    pausedFlushCount (getter: int, visible for testing)
     registry (getter: ZfaTaskRegistry?)
     retryPolicy (getter: ZfaTaskRetryPolicy)
     storage (getter: ZfaTaskStorage)
@@ -4182,16 +4204,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (const constructor: ZfaViolationScope Function({required Widget child, Key? key, required List<FieldViolation> violations}))
     violations (getter: List<FieldViolation>)
     updateShouldNotify (method: bool Function(ZfaViolationScope))
-  ZfaVirtualClock (class extends Object implements ZfaClock, final):
-    new (constructor: ZfaVirtualClock Function(int))
-    atEpoch (constructor: ZfaVirtualClock Function(DateTime))
-    elapsed (getter: Duration)
-    epoch (getter: DateTime)
-    now (getter: DateTime)
-    nowMillis (getter: int)
-    advance (method: DateTime Function(Duration))
-    createTimer (method: Timer Function(Duration, void Function()))
-    sleep (method: Future<void> Function(Duration))
   ZfaWalJournal (class extends Object implements ZfaProfileScoped<ZfaWalJournal>, final):
     computeIntentDigest (static method: String Function(Map<String, Object?>))
     new (constructor: ZfaWalJournal Function([ZfaJournalStorage?, ZfaIntentRegistry?]))
@@ -4304,12 +4316,12 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     keyDigest (method: String Function(T))
     validateKey (method: ZorphyBoundaryResult<void> Function(T))
   ZorphyFilter (class<T> extends Object, sealed (immediate subtypes: <non-public>)):
-    fromWire (static method: ZorphyFilter<T> Function<T>(Map<String, Object?>, ZorphyField<T, Object?>? Function(String), {int maxDepth = 64, ZorphyFilter<Object?> Function(Map<String, Object?>)? resolveNested}))
+    fromWire (static method: ZorphyFilter<T> Function<T>(Map<String, dynamic>, ZorphyField<T, Object?>? Function(String), {ZorphyFilter<dynamic> Function(Map<String, dynamic>)? resolveNested}))
     and (method: ZorphyFilter<T> Function(ZorphyFilter<T>))
     matches (method: bool Function(T))
     not (method: ZorphyFilter<T> Function())
     or (method: ZorphyFilter<T> Function(ZorphyFilter<T>))
-    toWire (method: Map<String, Object?> Function())
+    toWire (method: Map<String, dynamic> Function())
   ZorphyIntent (class extends Object, final):
     new (const constructor: ZorphyIntent Function({String discriminator = 'kind', List<Type> explicitSubTypes = [], String? name, required bool replaySafe}))
     discriminator (getter: String)
@@ -4385,9 +4397,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     createState (method: State<ZuraffaAppRunner> Function())
   ZuraffaBootstrap (class extends Object, final):
     expectedDurableTaskNames (static const getter: List<String> = [])
-    run (static method: Future<Result<ZuraffaBootstrap, AppFailure>> Function({ZfaBackgroundSchedulerPort? backgroundScheduler, CachePolicy? cache, Future<void> Function()? closeSyncTransport, ZfaConnectivityService? connectivity, ZfaContext Function()? context, required List<ZorphyEntityDescriptor<ZorphyEntityBase<Object?>>> descriptors, Duration idempotencyTtl = Duration(milliseconds: 86400000), List<ZfaModule> modules = [], String? ownerId, Duration perTaskDeadline = Duration(minutes: 5), required ZfaPersistenceDescriptor persistence, ZfaRecoveryPolicy recovery = ZfaRecoveryPolicy.recoverOnStartup(), ZfaPool? recoveryPool, void Function(ZfaContainer, ZfaTaskRegistry, ZfaTaskRunner, Set<String>)? registerTasks, void Function(ZfaSupervisor)? registerUseCases, int resumeConcurrency = 4, ZfaTaskRetryPolicy retryPolicy = ZfaTaskRetryPolicy.noRetry(), ZfaSingletonPolicy singletons = ZfaSingletonPolicy.eager(), Database? sqliteDatabase, String sqliteDatabasePath = 'zuraffa_durable.db', ZfaStore? store, List<ZfaStoreAdapter<ZorphyEntityBase<Object?>>> storeAdapters = [], ZfaSyncTransport<ZorphyEntityBase<Object?>, Object?>? sync, TelemetryInstrumentation? telemetry}))
+    run (static method: Future<Result<ZuraffaBootstrap, AppFailure>> Function({CachePolicy? cache, Future<void> Function()? closeSyncTransport, ZfaContext Function()? context, required List<ZorphyEntityDescriptor<ZorphyEntityBase<Object?>>> descriptors, Duration idempotencyTtl = Duration(milliseconds: 86400000), List<ZfaModule> modules = [], String? ownerId, Duration perTaskDeadline = Duration(minutes: 5), required ZfaPersistenceDescriptor persistence, ZfaRecoveryPolicy recovery = ZfaRecoveryPolicy.recoverOnStartup(), ZfaPool? recoveryPool, void Function(ZfaContainer, ZfaTaskRegistry, ZfaTaskRunner)? registerTasks, void Function(ZfaSupervisor)? registerUseCases, int resumeConcurrency = 4, ZfaSingletonPolicy singletons = ZfaSingletonPolicy.eager(), Database? sqliteDatabase, String sqliteDatabasePath = 'zuraffa_durable.db', ZfaStore? store, List<ZfaStoreAdapter<ZorphyEntityBase<Object?>>> storeAdapters = [], ZfaSyncTransport<ZorphyEntityBase<dynamic>, dynamic>? sync}))
     verifyTaskRegistryCompleteness (static method: void Function(Set<String>))
-    backgroundScheduler (getter: ZfaBackgroundSchedulerPort?)
     cachePolicy (getter: CachePolicy?)
     container (getter: ZfaContainer)
     failureClassifier (getter: ZfaFailureClassifier<AppFailure>?)
@@ -4399,7 +4410,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     startupReport (getter: ZfaStartupReport)
     startupTaskRecoveryResults (getter: List<ZfaTaskResumeOutcome>)
     supervisor (getter: ZfaSupervisor)
-    syncTransport (getter: ZfaSyncTransport<ZorphyEntityBase<Object?>, Object?>?)
+    syncTransport (getter: ZfaSyncTransport<ZorphyEntityBase<dynamic>, dynamic>?)
     taskRegistry (getter: ZfaTaskRegistry)
     taskRunner (getter: ZfaTaskRunner)
     taskStorage (getter: ZfaTaskStorage)
@@ -4502,10 +4513,16 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
   EagerSingletonPolicyMorphing (extension on EagerSingletonPolicy):
     changeToLazySingletonPolicy (method: LazySingletonPolicy Function())
   FileWalPersistenceDescriptorMorphing (extension on FileWalPersistenceDescriptor):
+    changeToHiveCePersistenceDescriptor (method: HiveCePersistenceDescriptor Function({required String boxName}))
+    changeToInMemoryPersistenceDescriptor (method: InMemoryPersistenceDescriptor Function())
+    changeToSqlitePersistenceDescriptor (method: SqlitePersistenceDescriptor Function({required String checkpointsTable, required String idempotencyTable, required String journalTable, required String outboxTable, required String tasksTable}))
+  HiveCePersistenceDescriptorMorphing (extension on HiveCePersistenceDescriptor):
+    changeToFileWalPersistenceDescriptor (method: FileWalPersistenceDescriptor Function({required String directoryPath, required int schemaVersion}))
     changeToInMemoryPersistenceDescriptor (method: InMemoryPersistenceDescriptor Function())
     changeToSqlitePersistenceDescriptor (method: SqlitePersistenceDescriptor Function({required String checkpointsTable, required String idempotencyTable, required String journalTable, required String outboxTable, required String tasksTable}))
   InMemoryPersistenceDescriptorMorphing (extension on InMemoryPersistenceDescriptor):
     changeToFileWalPersistenceDescriptor (method: FileWalPersistenceDescriptor Function({required String directoryPath, required int schemaVersion}))
+    changeToHiveCePersistenceDescriptor (method: HiveCePersistenceDescriptor Function({required String boxName}))
     changeToSqlitePersistenceDescriptor (method: SqlitePersistenceDescriptor Function({required String checkpointsTable, required String idempotencyTable, required String journalTable, required String outboxTable, required String tasksTable}))
   InterruptedFailureMorphing (extension on InterruptedFailure):
     changeToBoundaryViolationFailure (method: BoundaryViolationFailure Function({String? code, String? traceId, required List<FieldViolation> violations}))
@@ -4591,6 +4608,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     changeToDeferRecoveryPolicy (method: DeferRecoveryPolicy Function())
   SqlitePersistenceDescriptorMorphing (extension on SqlitePersistenceDescriptor):
     changeToFileWalPersistenceDescriptor (method: FileWalPersistenceDescriptor Function({required String directoryPath, required int schemaVersion}))
+    changeToHiveCePersistenceDescriptor (method: HiveCePersistenceDescriptor Function({required String boxName}))
     changeToInMemoryPersistenceDescriptor (method: InMemoryPersistenceDescriptor Function())
   StaleWhileRevalidatePolicyMorphing (extension on StaleWhileRevalidatePolicy):
     changeToCacheFirstPolicy (method: CacheFirstPolicy Function({Duration? ttl}))
@@ -4695,8 +4713,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     profileScope (getter: ZfaProfileScope)
     forProfile (method: ZfaOutboxStorage Function(ZfaProfileScope))
   ZfaPersistenceDescriptorWhenE (extension on ZfaPersistenceDescriptor):
-    maybeWhen (method: T Function<T>({T Function(FileWalPersistenceDescriptor)? fileWalPersistenceDescriptor, T Function(InMemoryPersistenceDescriptor)? inMemoryPersistenceDescriptor, required T Function() orElse, T Function(SqlitePersistenceDescriptor)? sqlitePersistenceDescriptor}))
-    when (method: T Function<T>({required T Function(FileWalPersistenceDescriptor) fileWalPersistenceDescriptor, required T Function(InMemoryPersistenceDescriptor) inMemoryPersistenceDescriptor, required T Function(SqlitePersistenceDescriptor) sqlitePersistenceDescriptor}))
+    maybeWhen (method: T Function<T>({T Function(FileWalPersistenceDescriptor)? fileWalPersistenceDescriptor, T Function(HiveCePersistenceDescriptor)? hiveCePersistenceDescriptor, T Function(InMemoryPersistenceDescriptor)? inMemoryPersistenceDescriptor, required T Function() orElse, T Function(SqlitePersistenceDescriptor)? sqlitePersistenceDescriptor}))
+    when (method: T Function<T>({required T Function(FileWalPersistenceDescriptor) fileWalPersistenceDescriptor, required T Function(HiveCePersistenceDescriptor) hiveCePersistenceDescriptor, required T Function(InMemoryPersistenceDescriptor) inMemoryPersistenceDescriptor, required T Function(SqlitePersistenceDescriptor) sqlitePersistenceDescriptor}))
   ZfaRecoveryPolicyWhenE (extension on ZfaRecoveryPolicy):
     maybeWhen (method: T Function<T>({T Function(DeferRecoveryPolicy)? deferRecoveryPolicy, required T Function() orElse, T Function(RecoverOnStartupPolicy)? recoverOnStartupPolicy}))
     when (method: T Function<T>({required T Function(DeferRecoveryPolicy) deferRecoveryPolicy, required T Function(RecoverOnStartupPolicy) recoverOnStartupPolicy}))
@@ -4729,7 +4747,6 @@ dart:async:
   Future (referenced)
   FutureOr (referenced)
   Stream (referenced)
-  Timer (referenced)
 dart:core:
   DateTime (referenced)
   Duration (referenced)
@@ -4825,8 +4842,6 @@ package:zorphy_annotation/src/patch_wire.dart:
   ZorphyPatchWire (see above)
 package:zorphy_annotation/src/query/field.dart:
   Field (referenced)
-package:zorphy_annotation/src/wire_codec_table.dart:
-  ZorphyWireCodecTable (referenced)
 package:zorphy_annotation/src/zorphy_entity_descriptor.dart:
   ZorphyEntityDescriptor (see above)
   ZorphyTypeDescriptor (referenced)
@@ -4839,86 +4854,84 @@ package:zorphy_annotation/src/zorphy_query_predicates.dart:
   ZorphySort (referenced)
 package:zorphy_annotation/src/zorphy_wire_mode.dart:
   ZorphyWireMode (see above)
-package:zuraffa/src/data/providers/clock_scheduler_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/clock_scheduler_provider.dart (^8.0.0-dev.51):
   ClockSchedulerProvider (see above)
-package:zuraffa/src/data/providers/file_key_value_store_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/file_key_value_store_provider.dart (^8.0.0-dev.51):
   FileKeyValueStoreProvider (see above)
   FileRowsReader (see above)
   FileRowsWriter (see above)
-package:zuraffa/src/data/providers/in_memory_key_value_store_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/in_memory_key_value_store_provider.dart (^8.0.0-dev.51):
   InMemoryKeyValueStoreProvider (see above)
-package:zuraffa/src/data/providers/in_memory_session_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/in_memory_session_provider.dart (^8.0.0-dev.51):
   InMemorySessionProvider (see above)
-package:zuraffa/src/data/providers/map_i18n_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/map_i18n_provider.dart (^8.0.0-dev.51):
   MapI18nProvider (see above)
-package:zuraffa/src/data/providers/persisted_session_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/persisted_session_provider.dart (^8.0.0-dev.51):
   PersistedSessionProvider (see above)
-package:zuraffa/src/data/providers/process_idempotency_owner_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/process_idempotency_owner_provider.dart (^8.0.0-dev.51):
   ProcessIdempotencyOwnerProvider (see above)
-package:zuraffa/src/data/providers/seeded_random_id_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/seeded_random_id_provider.dart (^8.0.0-dev.51):
   SeededRandomIdProvider (see above)
-package:zuraffa/src/data/providers/sha256_crypto_hash_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/sha256_crypto_hash_provider.dart (^8.0.0-dev.51):
   Sha256CryptoHashProvider (see above)
-package:zuraffa/src/data/providers/system_clock_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/system_clock_provider.dart (^8.0.0-dev.51):
   SystemClockProvider (see above)
-package:zuraffa/src/data/providers/uuid_random_id_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/uuid_random_id_provider.dart (^8.0.0-dev.51):
   UuidRandomIdProvider (see above)
-package:zuraffa/src/data/providers/virtual_clock_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/capabilities/virtual_clock_provider.dart (^8.0.0-dev.51):
   VirtualClockProvider (see above)
-package:zuraffa/src/di/zfa_container.dart (8.0.0-dev.55):
+package:zuraffa/src/di/zfa_container.dart (^8.0.0-dev.51):
   ZfaContainer (see above)
-package:zuraffa/src/di/zuraffa_bootstrap.dart (8.0.0-dev.55):
+package:zuraffa/src/di/zuraffa_bootstrap.dart (^8.0.0-dev.51):
   ZfaStartupReport (see above)
   ZuraffaBootstrap (see above)
-package:zuraffa/src/infrastructure/durable/jsonl_durable_storage.dart (8.0.0-dev.55):
+package:zuraffa/src/infrastructure/durable/jsonl_durable_storage.dart (^8.0.0-dev.51):
   JsonlDurableStorage (see above)
-package:zuraffa/src/infrastructure/durable/sqlite_durable_storage.dart (8.0.0-dev.55):
+package:zuraffa/src/infrastructure/durable/sqlite_durable_storage.dart (^8.0.0-dev.51):
   SqliteDurableStorage (see above)
-package:zuraffa/src/link/in_process_zfa_link.dart (8.0.0-dev.55):
+package:zuraffa/src/link/in_process_zfa_link.dart (^8.0.0-dev.51):
   InProcessZfaLink (see above)
-package:zuraffa/src/link/isolate_zfa_link.dart (8.0.0-dev.55):
+package:zuraffa/src/link/isolate_zfa_link.dart (^8.0.0-dev.51):
   IsolateZfaLinkAdapter (see above)
-package:zuraffa/src/link/socket_zfa_link.dart (8.0.0-dev.55):
+package:zuraffa/src/link/socket_zfa_link.dart (^8.0.0-dev.51):
   SocketZfaLinkAdapter (see above)
-package:zuraffa/src/persistence/file_wal_store_datasource.dart (8.0.0-dev.55):
+package:zuraffa/src/persistence/file_wal_store_datasource.dart (^8.0.0-dev.51):
   FileWalStoreDataSource (see above)
-package:zuraffa/src/persistence/in_memory_store_datasource.dart (8.0.0-dev.55):
+package:zuraffa/src/persistence/in_memory_store_datasource.dart (^8.0.0-dev.51):
   InMemoryStoreDataSource (see above)
-package:zuraffa/src/persistence/persistent_rows.dart (8.0.0-dev.55):
+package:zuraffa/src/persistence/persistent_rows.dart (^8.0.0-dev.51):
   FileWalRows (see above)
   PersistentStoreRows (see above)
   WalCorruption (see above)
-package:zuraffa/src/persistence/persistent_store_adapter.dart (8.0.0-dev.55):
-  PersistentStoreDataSource (see above)
-package:zuraffa/src/persistence/sqlite_store_datasource.dart (8.0.0-dev.55):
+package:zuraffa/src/persistence/sqlite_store_datasource.dart (^8.0.0-dev.51):
   SqliteStoreDataSource (see above)
-package:zuraffa/src/runtime/zfa_app_version_gate_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_app_version_gate_provider.dart (^8.0.0-dev.51):
   AppVersionGateProvider (see above)
-package:zuraffa/src/runtime/zfa_compute_pool_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_compute_pool_provider.dart (^8.0.0-dev.51):
   IsolateComputePool (see above)
-package:zuraffa/src/runtime/zfa_connectivity_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_connectivity_provider.dart (^8.0.0-dev.51):
   ZfaConnectivityProvider (see above)
-package:zuraffa/src/runtime/zfa_feature_flag_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_feature_flag_provider.dart (^8.0.0-dev.51):
   FeatureFlagProvider (see above)
-package:zuraffa/src/runtime/zfa_flight_recorder_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_flight_recorder_provider.dart (^8.0.0-dev.51):
   FileFlightRecorderArchive (see above)
   ZfaFlightRecorderProvider (see above)
-package:zuraffa/src/runtime/zfa_market_context_provider.dart (8.0.0-dev.55):
+package:zuraffa/src/runtime/zfa_market_context_provider.dart (^8.0.0-dev.51):
   ZfaMarketContextProvider (see above)
-package:zuraffa/src/sync/graphql_sync_transport.dart (8.0.0-dev.55):
+package:zuraffa/src/sync/graphql_sync_transport.dart (^8.0.0-dev.51):
   GraphQLSyncTransport (see above)
-package:zuraffa/src/sync/http_json_sync_transport.dart (8.0.0-dev.55):
+package:zuraffa/src/sync/http_json_sync_transport.dart (^8.0.0-dev.51):
   HttpJsonSyncTransport (see above)
-package:zuraffa/src/sync/in_memory_sync_transport.dart (8.0.0-dev.55):
+package:zuraffa/src/sync/in_memory_sync_transport.dart (^8.0.0-dev.51):
   InMemorySyncTransport (see above)
-package:zuraffa/src/sync/zfa_sync_coordinator.dart (8.0.0-dev.55):
+package:zuraffa/src/sync/zfa_sync_coordinator.dart (^8.0.0-dev.51):
   ZfaSyncCoordinator (see above)
   ZfaSyncRegistration (see above)
-package:zuraffa/src/sync/zfa_sync_report.dart (8.0.0-dev.55):
+package:zuraffa/src/sync/zfa_sync_report.dart (^8.0.0-dev.51):
   ZfaSyncEntityReport (see above)
   ZfaSyncOutcome (see above)
   ZfaSyncReport (see above)
-package:zuraffa/src/version.dart (8.0.0-dev.55):
+package:zuraffa/src/version.dart (^8.0.0-dev.51):
   packageVersion (see above)
   version (see above)
 package:zuraffa_core/src/durable/background/zfa_background_run_outcome.dart:
@@ -4948,7 +4961,6 @@ package:zuraffa_core/src/durable/cache/cache_policy.dart:
   CacheFirstPolicyMockData (see above)
   CachePolicy (see above)
   CachePolicyMockData (see above)
-  CachePolicyWireCodecs (see above)
   NetworkFirstPolicy (see above)
   NetworkFirstPolicyCopyWith (see above)
   NetworkFirstPolicyFields (see above)
@@ -5187,8 +5199,6 @@ package:zuraffa_core/src/runtime/context/zfa_principal.dart:
   ZfaPrincipalCopyWith (referenced)
   ZfaPrincipalKind (see above)
   ZfaPrincipalLenses (referenced)
-package:zuraffa_core/src/runtime/context/zfa_virtual_clock.dart:
-  ZfaVirtualClock (see above)
 package:zuraffa_core/src/runtime/controller/zfa_controller.dart:
   ZfaController (see above)
   ZfaDefaultController (see above)
@@ -5213,7 +5223,6 @@ package:zuraffa_core/src/runtime/failure/app_failure.dart:
   $UnexpectedFailure (see above)
   AppFailure (see above)
   AppFailureMockData (see above)
-  AppFailureWireCodecs (see above)
   BoundaryViolationFailure (see above)
   BoundaryViolationFailureCopyWith (see above)
   BoundaryViolationFailureFields (see above)
@@ -5465,6 +5474,7 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart:
   $DeferRecoveryPolicy (see above)
   $EagerSingletonPolicy (see above)
   $FileWalPersistenceDescriptor (see above)
+  $HiveCePersistenceDescriptor (see above)
   $InMemoryPersistenceDescriptor (see above)
   $LazySingletonPolicy (see above)
   $RecoverOnStartupPolicy (see above)
@@ -5488,6 +5498,11 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart:
   FileWalPersistenceDescriptorFields (see above)
   FileWalPersistenceDescriptorLenses (see above)
   FileWalPersistenceDescriptorMockData (see above)
+  HiveCePersistenceDescriptor (see above)
+  HiveCePersistenceDescriptorCopyWith (see above)
+  HiveCePersistenceDescriptorFields (see above)
+  HiveCePersistenceDescriptorLenses (see above)
+  HiveCePersistenceDescriptorMockData (see above)
   InMemoryPersistenceDescriptor (see above)
   InMemoryPersistenceDescriptorCopyWith (see above)
   InMemoryPersistenceDescriptorMockData (see above)
@@ -5517,13 +5532,10 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart:
   ZfaMisuseError (see above)
   ZfaPersistenceDescriptor (see above)
   ZfaPersistenceDescriptorMockData (see above)
-  ZfaPersistenceDescriptorWireCodecs (see above)
   ZfaRecoveryPolicy (see above)
   ZfaRecoveryPolicyMockData (see above)
-  ZfaRecoveryPolicyWireCodecs (see above)
   ZfaSingletonPolicy (see above)
   ZfaSingletonPolicyMockData (see above)
-  ZfaSingletonPolicyWireCodecs (see above)
   ZfaTaskRecoveryOutcome (see above)
   ZfaTaskRecoveryOutcomeCopyWith (see above)
   ZfaTaskRecoveryOutcomeFields (see above)
@@ -5542,6 +5554,7 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart:
   DeferRecoveryPolicyMorphing (see above)
   EagerSingletonPolicyMorphing (see above)
   FileWalPersistenceDescriptorMorphing (see above)
+  HiveCePersistenceDescriptorMorphing (see above)
   InMemoryPersistenceDescriptorMorphing (see above)
   LazySingletonPolicyMorphing (see above)
   RecoverOnStartupPolicyMorphing (see above)
