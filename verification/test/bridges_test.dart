@@ -2074,7 +2074,11 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(pool.contexts.single, same(scoped));
+        // The builder derives a child of the ambient context (see its
+        // docstring): the trace is preserved, the span is its own.
+        final recorded = pool.contexts.single!;
+        expect(recorded.traceId, scoped.traceId);
+        expect(recorded, isNot(same(scoped)));
       });
     });
 
