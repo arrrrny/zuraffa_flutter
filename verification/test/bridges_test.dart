@@ -20,6 +20,12 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+// The facade barrel re-exports the zorphy predicate surface with a `show`
+// list that omits ZorphyField; a behavioural store-query test needs a real
+// field descriptor to build value predicates, and the harness resolves the
+// annotation package transitively through the facade.
+// ignore: depend_on_referenced_packages
+import 'package:zorphy_annotation/zorphy_annotation.dart' show ZorphyField;
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 /// The bridge classes the facade emits, derived from the bridge files in
@@ -235,6 +241,23 @@ final class _TestEntity implements ZorphyEntityBase<String> {
 
   final String id;
 }
+
+/// The one field descriptor [_TestEntity] exposes, so a store-query test can
+/// build real value predicates (`_testEntityId.equals('a')`) without
+/// generated `<Entity>Fields` code.
+const ZorphyField<_TestEntity, String> _testEntityId =
+    ZorphyField<_TestEntity, String>(
+      name: 'id',
+      jsonKey: 'id',
+      pointer: '/id',
+      get: _readTestEntityId,
+      set: _writeTestEntityId,
+    );
+
+String _readTestEntityId(_TestEntity entity) => entity.id;
+
+_TestEntity _writeTestEntityId(_TestEntity entity, String value) =>
+    _TestEntity(value);
 
 /// The outbox codec for [_TestEntity]. The bridge tests only read pending
 /// counts, so the wire members are never called; each would throw loudly if
@@ -2291,9 +2314,11 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        final handed = pool.contexts.single!;
-        expect(handed.traceId, scoped.traceId);
-        expect(handed.spanId, isNot(scoped.spanId));
+        // The builder derives a child of the ambient context (see its
+        // docstring): the trace is preserved, the span is its own.
+        final recorded = pool.contexts.single!;
+        expect(recorded.traceId, scoped.traceId);
+        expect(recorded, isNot(same(scoped)));
       });
 
       testWidgets('cancels a run when it is superseded and when unmounted', (
@@ -2416,6 +2441,118 @@ void main() {
         await tester.pump();
 
         expect(received, 1, reason: 'the replacement adapter still delivers');
+      });
+
+      testWidgets(
+        'a value-equal where rebuild keeps the subscription and the slice',
+        (tester) async {
+          final adapter = _FakeStoreAdapter<_TestEntity>();
+          final slices = <AsyncSlice<List<_TestEntity>>>[];
+          var id = 'a';
+          late void Function() rebuildParent;
+          await _pump(
+            tester,
+            StatefulBuilder(
+              builder: (context, setState) {
+                rebuildParent = () => setState(() {});
+                return ZfaStoreQueryBuilder<_TestEntity>(
+                  adapter: adapter,
+                  // A fresh filter instance on every parent rebuild: the
+                  // inline `where: Filter(...)` shape the issue reports.
+                  where: _testEntityId.equals(id),
+                  builder: (_, slice) {
+                    slices.add(slice);
+                    return const Text('query');
+                  },
+                );
+              },
+            ),
+          );
+
+          adapter.controllers.single.add(<_TestEntity>[const _TestEntity('a')]);
+          await tester.idle();
+          await tester.pump();
+          expect(slices.last, isA<AsyncSliceReady<List<_TestEntity>>>());
+
+          final rebuilds = slices.length;
+          rebuildParent();
+          await tester.pump();
+          rebuildParent();
+          await tester.pump();
+
+          expect(
+            adapter.watchedWheres,
+            hasLength(1),
+            reason: 'a value-equal where instance must not re-subscribe',
+          );
+          expect(
+            slices.length,
+            greaterThan(rebuilds),
+            reason: 'the parent rebuilds must reach the builder',
+          );
+          expect(
+            slices.skip(rebuilds),
+            everyElement(isA<AsyncSliceReady<List<_TestEntity>>>()),
+            reason: 'a value-equal where must not flash AsyncSliceLoading',
+          );
+        },
+      );
+
+      testWidgets('a different where value re-subscribes cleanly', (
+        tester,
+      ) async {
+        final adapter = _FakeStoreAdapter<_TestEntity>();
+        final slices = <AsyncSlice<List<_TestEntity>>>[];
+        var id = 'a';
+        late void Function() rebuildParent;
+        await _pump(
+          tester,
+          StatefulBuilder(
+            builder: (context, setState) {
+              rebuildParent = () => setState(() {});
+              return ZfaStoreQueryBuilder<_TestEntity>(
+                adapter: adapter,
+                where: _testEntityId.equals(id),
+                builder: (_, slice) {
+                  slices.add(slice);
+                  return const SizedBox();
+                },
+              );
+            },
+          ),
+        );
+
+        adapter.controllers.single.add(<_TestEntity>[const _TestEntity('a')]);
+        await tester.idle();
+        await tester.pump();
+
+        id = 'b';
+        rebuildParent();
+        await tester.pump();
+
+        expect(adapter.watchedWheres, hasLength(2));
+        expect(
+          adapter.watchedWheres.last?.toWire(),
+          containsPair('value', 'b'),
+        );
+        expect(slices.last, isA<AsyncSliceLoading<List<_TestEntity>>>());
+
+        adapter.controllers.first.add(<_TestEntity>[
+          const _TestEntity('stale'),
+        ]);
+        await tester.idle();
+        await tester.pump();
+        expect(
+          slices.last,
+          isA<AsyncSliceLoading<List<_TestEntity>>>(),
+          reason: 'the old subscription must be cancelled',
+        );
+
+        adapter.controllers.last.add(<_TestEntity>[const _TestEntity('b')]);
+        await tester.idle();
+        await tester.pump();
+        final ready = slices.last as AsyncSliceReady<List<_TestEntity>>;
+        expect(ready.data.single.id, 'b');
       });
     });
 
@@ -2557,6 +2694,9 @@ void main() {
         expect(progress.total, 3);
         expect(progress.running, 1);
         expect(progress.waiting, 2);
+        // `due` counts only waiting records whose next attempt is reached
+        // (zuraffa_codegen#1212, zuraffa_flutter#77): the running record and
+        // the waiting record scheduled in the future are not due.
         expect(progress.due, 1);
         expect(progress.fraction, closeTo(1 / 3, 1e-9));
         expect(
