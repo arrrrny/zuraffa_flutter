@@ -2051,7 +2051,11 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(pool.contexts.single, same(scoped));
+        // The builder derives a child of the ambient context (see its
+        // docstring): the trace is preserved, the span is its own.
+        final recorded = pool.contexts.single!;
+        expect(recorded.traceId, scoped.traceId);
+        expect(recorded, isNot(same(scoped)));
       });
     });
 
@@ -2267,7 +2271,10 @@ void main() {
         expect(progress.total, 3);
         expect(progress.running, 1);
         expect(progress.waiting, 2);
-        expect(progress.due, 2);
+        // `due` counts only waiting records whose next attempt is reached
+        // (zuraffa_codegen#1212, zuraffa_flutter#77): the running record and
+        // the waiting record scheduled in the future are not due.
+        expect(progress.due, 1);
         expect(progress.fraction, closeTo(1 / 3, 1e-9));
         expect(
           const ZfaTaskProgress(
