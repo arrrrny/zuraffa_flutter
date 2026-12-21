@@ -16,6 +16,10 @@
   `test/`. Every new emitted source (and its suite) MUST be added here in the
   same change that emits it: a source this manifest does not list is never
   swept.
+  One deliberate exception: `lib/zuraffa_flutter.dart`, the export-only
+  barrel. It declares no executable code (every line is an `export`), so a
+  mutant there can never be a meaningful one; every other emitted source is
+  listed.
 
   Run from the package root:
 

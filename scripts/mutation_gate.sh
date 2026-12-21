@@ -27,7 +27,8 @@
 #                            [--scope <xml>] [--shard <i>/<n>]
 #                            [--weights <table>] [--command-timeout <s>]
 #                            [--out <dir>] [--require-report]
-#                            [--list-scope] [--measure-weights]
+#                            [--list-scope] [--measure-weights <out>]
+#                            [--allow-local-full]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +48,8 @@ have_lib=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --base|--head|--weights|--out|--report|--scope|--lib-path|--shard|\
-            --command-timeout|--run|--emit-changed-config|--emit-shard-config)
+            --command-timeout|--run|--emit-changed-config|--emit-shard-config|\
+            --measure-weights)
             case "$1" in
                 --scope) args+=(--config "$2"); have_scope=1 ;;
                 --lib-path) args+=(--lib-path "$2"); have_lib=1 ;;
@@ -55,7 +57,7 @@ while [ $# -gt 0 ]; do
                 *) args+=("$1" "$2") ;;
             esac
             shift 2 ;;
-        --require-report|--allow-zero-mutants|--list-scope|--measure-weights|\
+        --require-report|--allow-zero-mutants|--list-scope|--allow-local-full|\
             --allow-dirty|--json|--strict)
             args+=("$1"); shift ;;
         *)
@@ -67,9 +69,33 @@ done
 [ "$have_lib" -eq 0 ] && args+=(--lib-path lib)
 for glob in "${EXCLUDES[@]}"; do args+=(--exclude "$glob"); done
 
+# A caret pin is satisfied by ANY release inside it, so an activation newer
+# than the pin's floor (0.18.3 for ^0.18.2) is kept instead of being
+# re-activated on every run. A prerelease never satisfies a caret (pub_semver
+# sorts it below its release), and an unparsable pin re-activates: the safe
+# direction is always "activate".
+version_ge() { # $1 >= $2, as sort -V orders versions
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
+}
+satisfies() { # $1 = activated, $2 = ^X.Y.Z
+    case "${1%%+*}" in *-*) return 1 ;; esac
+    local want="${2#^}" major minor upper
+    case "$want" in ''|*[!0-9.]*) return 1 ;; esac
+    major="${want%%.*}"
+    minor="${want#*.}"; minor="${minor%%.*}"
+    if [ "$major" -gt 0 ]; then
+        upper="$((major + 1)).0.0"
+    elif [ "$minor" -gt 0 ]; then
+        upper="0.$((minor + 1)).0"
+    else
+        upper="0.0.$(( ${want##*.} + 1 ))"
+    fi
+    version_ge "$1" "$want" && ! version_ge "$1" "$upper"
+}
+
 activated="$(dart pub global list 2>/dev/null | awk '$1=="zuraffa_mutation_gate"{print $2; exit}')"
-if [ -z "$activated" ]; then
-    echo "mutation_gate: activating zuraffa_mutation_gate $GATE_VERSION" >&2
+if [ -z "$activated" ] || ! satisfies "$activated" "$GATE_VERSION"; then
+    echo "mutation_gate: activating zuraffa_mutation_gate $GATE_VERSION (had ${activated:-none})" >&2
     dart pub global activate zuraffa_mutation_gate "$GATE_VERSION" >&2
 fi
 

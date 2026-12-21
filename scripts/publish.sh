@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # publish.sh — release this package through a clean-checkout CI simulation.
 #
-# The release-train stop for zuraffa_flutter runs this script:
+# The release entrypoint for zuraffa_flutter:
 #   ./scripts/publish.sh ${VERSION}
 #
 # The order is the fleet release gate (arrrrny/skills AGENTS.md, "RELEASE GATE"):
-# the release commit is made and pushed FIRST, and the full CI gate then runs
-# against a PRISTINE CLONE of that exact commit BEFORE `dart pub publish`.
-# A local tree that passes proves nothing: local lockfiles, local package
-# resolution and local overrides all differ from CI's checkout, so a release
-# is proven by the clean checkout or not at all.
+# the release commit is made LOCALLY, the full CI gate runs against a PRISTINE
+# CLONE of that exact commit, and only a gate that passes is pushed and
+# published. A local tree that passes proves nothing: local lockfiles, local
+# package resolution and local overrides all differ from CI's checkout, so a
+# release is proven by the clean checkout or not at all.
 #
 # What the gate in the clone runs, in CI's order:
 #   1. version-sync: pubspec.yaml, the `zuraffa` pin, README's install
@@ -21,11 +21,16 @@
 #   4. the repo's guard suite, `scripts/local_ci.sh` (it parses the workflow,
 #      so it cannot drift from CI).
 #
+# The release commit and tag stay local until the gate passes. A failed gate,
+# an abort, or any dry run deletes them again (the trap below), so a version
+# that was never published is never blocked by a leftover tag.
+#
 # Usage:
 #   scripts/publish.sh <VERSION> [--dry-run] [--skip-gate] [--yes]
 #
-#   --dry-run    stop before push/tag/publish; gate a local clone of the
-#                release commit and run `dart pub publish --dry-run`
+#   --dry-run    stop before push/publish: gate a local clone of the release
+#                commit, run `dart pub publish --dry-run`, then roll the
+#                release commit and tag back
 #   --skip-gate  skip step 4 only (steps 1-3 still run); always printed
 #   --yes        do not prompt before publishing
 #
@@ -44,7 +49,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY_RUN=true; shift ;;
         --skip-gate) SKIP_GATE=true; shift ;;
         --yes|-y) ASSUME_YES=true; shift ;;
-        -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"; exit 0 ;;
         -*) echo "publish: unknown option: $1" >&2; exit 2 ;;
         *)
             [ -z "$VERSION" ] || { echo "publish: unexpected argument: $1" >&2; exit 2; }
@@ -78,8 +83,36 @@ if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
     exit 1
 fi
 
+# The release refs are LOCAL until the gate passes. Remember where we started
+# and roll back to it on every exit that did not push (a failed gate, a dry
+# run, an abort): a leftover tag would block the next run of this version.
+ORIG_COMMIT="$(git rev-parse HEAD)"
+PUSHED=false
+SCRATCH=""
+cleanup() {
+    local rc=$?
+    trap - EXIT
+    if ! $PUSHED; then
+        # The tree may be dirty without a commit (a failure during version
+        # sync or resolution), so roll back unless nothing changed at all.
+        local changed=false
+        [ "$(git -C "$ROOT_DIR" rev-parse HEAD)" = "$ORIG_COMMIT" ] || changed=true
+        [ -z "$(git -C "$ROOT_DIR" status --porcelain)" ] || changed=true
+        git -C "$ROOT_DIR" rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null && changed=true
+        if $changed; then
+            git -C "$ROOT_DIR" tag -d "v$VERSION" >/dev/null 2>&1 || true
+            git -C "$ROOT_DIR" reset --hard --quiet "$ORIG_COMMIT" || true
+            echo "publish: rolled the local release refs back to ${ORIG_COMMIT:0:12}" >&2
+        fi
+    fi
+    [ -z "$SCRATCH" ] || rm -rf "$SCRATCH"
+    exit "$rc"
+}
+trap cleanup EXIT
+
 # ---------------------------------------------------------------
-# Step 1: version sync, in the four files that carry it.
+# Step 1: version sync, in the four files that carry it, and the
+# lockfiles that must resolve against the new pin.
 # ---------------------------------------------------------------
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
@@ -91,38 +124,37 @@ if ! grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md; then
     mv CHANGELOG.md.tmp CHANGELOG.md
     echo "publish: wrote the CHANGELOG entry for $VERSION (review it before the tag)"
 fi
+
+# The committed lockfiles are what the gate enforces (`--enforce-lockfile` in
+# the clone, and again on verification/ inside CI): a rewritten pin that the
+# locks do not resolve fails the gate AFTER the refs exist. Resolve now, before
+# the commit, so a bad pin dies here with nothing to clean up.
+echo "== resolve (root + verification) =="
+flutter pub get
+(cd verification && flutter pub get)
 git --no-pager diff --stat
 
 # ---------------------------------------------------------------
-# Step 2: the release commit and tag (pushed before the gate).
+# Step 2: the release commit and tag, LOCAL only.
 # ---------------------------------------------------------------
 echo "== release commit =="
 git add -A
 git commit -m "chore: release $VERSION"
 git tag -a "v$VERSION" -m "zuraffa_flutter $VERSION"
 RELEASE_COMMIT="$(git rev-parse HEAD)"
-echo "publish: release commit $RELEASE_COMMIT tagged v$VERSION"
-if ! $DRY_RUN; then
-    git push origin HEAD
-    git push origin "v$VERSION"
-fi
+echo "publish: release commit $RELEASE_COMMIT tagged v$VERSION (local)"
 
 # ---------------------------------------------------------------
 # Step 3: the clean checkout of the exact release commit.
 # ---------------------------------------------------------------
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/publish-$VERSION-XXXXXX")"
-trap 'rm -rf "$SCRATCH"' EXIT
 CLONE="$SCRATCH/checkout"
-if $DRY_RUN; then
-    # A dry run has not pushed, so the local repository is the only source
-    # that carries the release commit.
-    git clone --quiet --no-hardlinks "$ROOT_DIR" "$CLONE"
-    git -C "$CLONE" checkout --quiet "$RELEASE_COMMIT"
-else
-    # The real gate grades what the remote serves, not what we think we pushed.
-    git clone --quiet "$(git remote get-url origin)" "$CLONE"
-    git -C "$CLONE" checkout --quiet "v$VERSION"
-fi
+# Cloned from this repository (nothing was pushed yet) and checked out at the
+# exact commit the tag names, so the gate grades that commit and no other.
+# --no-hardlinks: the clone must not share objects with a checkout the
+# rollback may reset.
+git clone --quiet --no-hardlinks "$ROOT_DIR" "$CLONE"
+git -C "$CLONE" checkout --quiet "$RELEASE_COMMIT"
 cd "$CLONE"
 echo "== clean-checkout gate ($(git rev-parse --short HEAD) in $CLONE) =="
 
@@ -159,11 +191,28 @@ else
 fi
 
 # ---------------------------------------------------------------
-# Step 4: publish (only after the gate passed).
+# Step 4: push the refs only now, after the gate passed.
+# ---------------------------------------------------------------
+if ! $DRY_RUN; then
+    echo "== push =="
+    git -C "$ROOT_DIR" push origin HEAD
+    # The branch is on origin from here on: a tag-push failure must not roll
+    # the branch back, so the retry is a single tag push.
+    PUSHED=true
+    git -C "$ROOT_DIR" push origin "v$VERSION" || {
+        echo "publish: the branch is pushed but the tag is NOT; retry with:" >&2
+        echo "publish:   git push origin v$VERSION" >&2
+        exit 1
+    }
+fi
+
+# ---------------------------------------------------------------
+# Step 5: publish (only after the gate passed).
 # ---------------------------------------------------------------
 if $DRY_RUN; then
     echo "== dart pub publish --dry-run =="
     dart pub publish --dry-run
+    echo "publish: $VERSION dry-run done (the release refs are rolled back)"
 else
     if ! $ASSUME_YES; then
         printf 'Publish zuraffa_flutter %s to pub.dev? [y/N] ' "$VERSION"
@@ -172,6 +221,5 @@ else
     fi
     echo "== dart pub publish =="
     dart pub publish --force
+    echo "publish: $VERSION released"
 fi
-
-echo "publish: $VERSION ${DRY_RUN:+dry-run }done"

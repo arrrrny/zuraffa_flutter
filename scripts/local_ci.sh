@@ -55,7 +55,7 @@
 #   2. a sibling `../zuraffa_ci`      — the usual development layout
 #   3. the published package          — `dart pub global activate` once, then
 #      `dart pub global run`. Pin it with a caret $ZURAFFA_CI_VERSION
-#      (default ^1.2.0).
+#      (default ^1.5.1).
 #
 # The third path is what makes a fresh clone work: no sibling checkout, no
 # dependency in this repository's pubspec, one activation per machine.

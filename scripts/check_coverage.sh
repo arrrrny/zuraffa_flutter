@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
             ARGS+=("$1" "$2"); shift 2 ;;
         --json)
             ARGS+=("$1"); shift ;;
-        -h|--help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"; exit 0 ;;
         *) echo "check_coverage: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -77,9 +77,11 @@ if [ -n "$PACKAGE_DIR" ]; then
 fi
 
 activated="$(dart pub global list 2>/dev/null | awk '$1=="zuraffa_ci"{print $2; exit}')"
-if [ -z "$activated" ] || [ "$activated" != "${CI_VERSION#^}" ]; then
-    # A satisfies() check like local_ci.sh's would be kinder, but a caret floor
-    # re-activates only when the pin moves; the engine prints its own version.
+# A caret pin is a RANGE, not an exact version: ask the engine itself whether
+# the active release satisfies it (1.5.2 active under ^1.5.1 must not
+# re-activate on every run). An engine too old for `--satisfies` fails the
+# check and is re-activated, which is the safe direction.
+if [ -z "$activated" ] || ! dart pub global run zuraffa_ci:zci version --satisfies "$CI_VERSION" >/dev/null 2>&1; then
     echo "check_coverage: ensuring zuraffa_ci $CI_VERSION (had ${activated:-none})" >&2
     dart pub global activate zuraffa_ci "$CI_VERSION" >&2
 fi

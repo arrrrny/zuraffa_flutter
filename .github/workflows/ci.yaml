@@ -63,29 +63,46 @@ jobs:
 
       - name: Root widget tests
         # The emitted bridge/widget tests at the package root. Concurrency is
-        # capped at 2 — this host's fleet guard (forklift#176). Kept before
-        # `Analyze` on purpose: the root analyze step is red at this head
-        # (pre-existing infos), and Actions aborts the job at the first
-        # failed step, so the suite would never execute.
+        # capped at 2 — this host's fleet guard (forklift#176).
         run: flutter test --concurrency=2
-
-      - name: Analyze
-        run: flutter analyze --fatal-infos
 
       - name: Proof chain and TDD evidence
         # The two `zfa` contract gates of the v8 line: `proof check` audits
         # trust boundaries and receipts (ZFA009 and the layer-skew contract),
         # and `tdd verify --branch` audits test-first evidence on this branch.
-        # Both are zuraffa_codegen commands, activated at the same pin the
-        # facade is verified against (`tool/zfa_self_host_gate/pubspec.yaml`),
-        # so the gate and the byte-lock can never disagree about the CLI.
+        # Both are zuraffa_codegen commands, activated at the version the
+        # self-host gate RESOLVED (its committed lockfile, not the caret in
+        # its pubspec), so the gate and the byte-lock can never disagree
+        # about the CLI.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          codegen_version=$(awk '/^  zuraffa_codegen:/{print $2}' tool/zfa_self_host_gate/pubspec.yaml)
+          codegen_version=$(awk '/^  zuraffa_codegen:/{found=1} found&&/^    version:/{gsub(/"/,"",$2); print $2; exit}' tool/zfa_self_host_gate/pubspec.lock)
           dart pub global activate zuraffa_codegen "$codegen_version"
           export PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
           zfa proof check
-          zfa tdd verify --branch
+          # On a push, origin/master already contains the pushed commit, so
+          # --branch's default base (origin/master) selects an EMPTY range.
+          # Audit the pushed range instead, from the event's previous commit.
+          # A first push (all-zero or absent `before`) or a force push whose
+          # previous commit is not in the checkout falls back to HEAD~1; a
+          # root commit keeps the default.
+          if [ "$EVENT_NAME" = "push" ]; then
+            base="$PUSH_BEFORE"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+               || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base="$(git rev-parse -q --verify HEAD~1 || true)"
+            fi
+            if [ -n "$base" ]; then
+              zfa tdd verify --branch --base "$base"
+            else
+              zfa tdd verify --branch
+            fi
+          else
+            zfa tdd verify --branch
+          fi
 
       - name: Coverage floor
         # The fleet's line-coverage gate for this package's own lib/, through
@@ -183,12 +200,15 @@ jobs:
           # seams these bridges name, so this tree did not analyze. dev.30 is
           # the first generator whose emission this facade verifies against
           # byte-for-byte and compiles.
-          # The pin lives in `tool/zfa_self_host_gate/pubspec.yaml`, the way the
-          # Dart sibling does it, not as a literal here: the literal read dev.33
-          # while the facade had been re-emitted by dev.37, so `verify --strict`
-          # reported DRIFT in `lib/src/bridges/zfa_scope.dart` on a tree whose
-          # only defect was the pin.
-          codegen_version=$(awk '/^  zuraffa_codegen:/{print $2}' tool/zfa_self_host_gate/pubspec.yaml)
+          # The pin lives in `tool/zfa_self_host_gate/` (its pubspec AND its
+          # committed lockfile), the way the Dart sibling does it, not as a
+          # literal here: the literal read dev.33 while the facade had been
+          # re-emitted by dev.37, so `verify --strict` reported DRIFT in
+          # `lib/src/bridges/zfa_scope.dart` on a tree whose only defect was
+          # the pin. The RESOLVED version is read from the lockfile: a caret
+          # constraint activates the newest matching release, which can be
+          # later than the release this tree was verified against.
+          codegen_version=$(awk '/^  zuraffa_codegen:/{found=1} found&&/^    version:/{gsub(/"/,"",$2); print $2; exit}' tool/zfa_self_host_gate/pubspec.lock)
           dart pub global activate zuraffa_codegen "$codegen_version"
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
@@ -208,3 +228,11 @@ jobs:
             git --no-pager diff --stat -- lib pubspec.yaml >&2
             exit 1
           fi
+
+      - name: Analyze
+        # LAST on purpose: the root analyze step is red at this head
+        # (pre-existing infos in the emitted tree), and Actions aborts a job
+        # at its first failed step. Running it after every other gate keeps
+        # the red honest without making the proof/TDD, coverage, harness and
+        # smoke gates silently local-only.
+        run: flutter analyze --fatal-infos

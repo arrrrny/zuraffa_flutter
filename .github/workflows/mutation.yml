@@ -38,7 +38,10 @@ jobs:
       mode: diff
       auto-scope: false
       scope: mutation-scope.xml
-      flutter: true
+      # The reusable workflow declares `flutter` as type: string; an unquoted
+      # `true` is a YAML Boolean and fails input validation. `'true'` is the
+      # text its `case "$FLUTTER_INPUT"` branch matches.
+      flutter: 'true'
       min-kill-rate: 100
       # Fast PR defaults from the reusable workflow's own header.
       engine-args: --select-tests=imports --fail-fast-tests --cache .dart_tool/mutation_cache -f json
@@ -55,7 +58,7 @@ jobs:
       auto-scope: false
       scope: mutation-scope.xml
       shards: 4
-      flutter: true
+      flutter: 'true'
       min-kill-rate: 100
       aggregate-shards: true
       certify: true
