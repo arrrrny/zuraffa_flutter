@@ -143,11 +143,13 @@ Future<void> _pump(WidgetTester tester, Widget child) {
 /// `final` and has a private constructor, so there is nothing to fake).
 Future<Result<ZuraffaBootstrap, AppFailure>> _boot({
   List<ZfaModule> modules = const <ZfaModule>[],
+  Future<void> Function()? closeStorageOverride,
 }) {
   return ZuraffaBootstrap.run(
     descriptors: const <ZorphyEntityDescriptor>[],
     modules: modules,
     persistence: ZfaPersistenceDescriptor.inMemory(),
+    closeStorageOverride: closeStorageOverride,
   );
 }
 
@@ -1368,6 +1370,43 @@ void main() {
         // The test binding asserts the handler is back to its own before the
         // teardown runs, so restore it here, not in addTearDown.
         FlutterError.onError = original;
+      });
+
+      testWidgets('a bootstrap whose dispose throws does not break unmount', (
+        tester,
+      ) async {
+        final module = _TrackingModule('failing-dispose');
+        final bootstrap = (await _boot(
+          modules: <ZfaModule>[module],
+          closeStorageOverride: () async {
+            throw StateError('storage close failed');
+          },
+        )).valueOrNull!;
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () async =>
+                Result<ZuraffaBootstrap, AppFailure>.ok(bootstrap),
+            builder: (_, _) => const Text('ready'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ready'), findsOneWidget);
+        expect(module.starts, 1);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+
+        expect(module.stops, 1, reason: 'unmount still disposed the bootstrap');
+        expect(
+          tester.takeException(),
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'storage close failed',
+          ),
+          reason: 'a throwing dispose is reported, never leaked into the zone',
+        );
       });
 
       test('bootstrap dispose is idempotent', () async {
