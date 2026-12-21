@@ -6,8 +6,11 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:zuraffa/zuraffa.dart';
 
-ZfaRouteState _stateFor(String location) {
-  final uri = Uri.parse(location);
+ZfaRouteState? _stateFor(String location) {
+  final uri = Uri.tryParse(location);
+  if (uri == null) {
+    return null;
+  }
   return ZfaRouteState(
     location: location,
     path: _uriPath(uri),
@@ -63,7 +66,11 @@ final class ZfaRoutePattern {
   /// (`zikzak://product/42` matches `/product/:id`); an `http(s)` host
   /// is a server and is not part of the route.
   Map<String, String>? match(String location) {
-    final actual = _uriSegments(Uri.parse(location));
+    final uri = Uri.tryParse(location);
+    if (uri == null) {
+      return null;
+    }
+    final actual = _uriSegments(uri);
     if (actual.length != _segments.length) {
       return null;
     }
@@ -165,12 +172,12 @@ final class ZfaTabDestination {
   final Future<String?> Function(ZfaRouteState, ZfaContext)? redirect;
 }
 
-/// FIFO of OS deep links received before the application is ready.
+/// FIFO of route states parked before the application is ready.
 ///
-/// The delegate parks every non-home location while `isReady()` is
-/// false and replays one per readiness notification afterwards, so a
-/// cold start onto a nested route is not dropped by a router whose
-/// composition is not mounted yet.
+/// The delegate parks every non-home state while `isReady()` is
+/// false and drains the whole FIFO on every readiness notification
+/// afterwards, so a cold start onto a nested route is not dropped by
+/// a router whose composition is not mounted yet.
 final class ZfaDeepLinkBuffer {
   /// Creates a buffer that treats [homePath] as the location to
   /// show while links are parked.
@@ -179,11 +186,11 @@ final class ZfaDeepLinkBuffer {
   /// The location shown while a link is parked.
   final String homePath;
 
-  final List<String> _pending = <String>[];
+  final List<ZfaRouteState> _pending = <ZfaRouteState>[];
 
-  /// The parked locations, oldest first.
-  List<String> get pending {
-    return List<String>.unmodifiable(_pending);
+  /// The parked states, oldest first.
+  List<ZfaRouteState> get pending {
+    return List<ZfaRouteState>.unmodifiable(_pending);
   }
 
   /// Whether a link is waiting.
@@ -191,18 +198,18 @@ final class ZfaDeepLinkBuffer {
     return _pending.isNotEmpty;
   }
 
-  /// Parks [location] (unless it is [homePath]) and answers the
+  /// Parks [state] (unless it is [homePath]) and answers the
   /// location to show instead.
-  String park(String location) {
-    if (location != homePath) {
-      _pending.add(location);
+  String park(ZfaRouteState state) {
+    if (state.location != homePath) {
+      _pending.add(state);
     }
     return homePath;
   }
 
-  /// Removes and returns the oldest parked link, or `null` when
+  /// Removes and returns the oldest parked state, or `null` when
   /// none is waiting.
-  String? take() {
+  ZfaRouteState? take() {
     if (_pending.isEmpty) {
       return null;
     }
@@ -221,12 +228,13 @@ final class ZfaRouteInformationParser
   Future<ZfaRouteState> parseRouteInformation(
     RouteInformation routeInformation,
   ) async {
-    return _stateFor(routeInformation.uri.toString());
+    return _stateFor(routeInformation.uri.toString()) ??
+        const ZfaRouteState(location: '/', path: '/', matchedLocation: '/');
   }
 
   @override
   RouteInformation restoreRouteInformation(ZfaRouteState configuration) {
-    return RouteInformation(uri: Uri.parse(configuration.location));
+    return RouteInformation(uri: Uri.tryParse(configuration.location) ?? Uri());
   }
 }
 
@@ -256,10 +264,6 @@ final class ZfaPage<T> extends Page<T> {
   }
 }
 
-/// The bound on chained guard redirects: a redirect target runs
-/// its own guard, and A -> B -> A ends here instead of looping.
-const int _maxRedirects = 10;
-
 /// The Navigator 2.0 router delegate: the page stack, the guard
 /// redirects and the kernel's [ZfaNavigationPort] over them.
 ///
@@ -281,19 +285,9 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     GlobalKey<NavigatorState>? navigatorKey,
     this.observers = const <NavigatorObserver>[],
   }) : _destinations = List<ZfaDestination>.unmodifiable(destinations),
-       _destinationPatterns = <ZfaDestination, ZfaRoutePattern>{
-         for (final destination in destinations)
-           destination: ZfaRoutePattern(destination.path),
-       },
-       _tabPatterns = <ZfaTabDestination, ZfaRoutePattern>{
-         for (final destination in destinations)
-           for (final tab in destination.tabs) tab: ZfaRoutePattern(tab.path),
-       },
        _navigatorKey = navigatorKey ?? GlobalKey<NavigatorState>(),
        _deepLinks = ZfaDeepLinkBuffer(homePath: homePath) {
-    final initial = _resolve(initialLocation ?? homePath);
-    _stack.add(_StackEntry(_nextStackId++, initial.state));
-    _currentTab = initial.tabIndex ?? 0;
+    _stack.add(_resolve(initialLocation ?? homePath));
     refreshListenable?.addListener(_replayDeepLinks);
   }
 
@@ -301,10 +295,6 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
   final ZfaContext context;
 
   final List<ZfaDestination> _destinations;
-
-  final Map<ZfaDestination, ZfaRoutePattern> _destinationPatterns;
-
-  final Map<ZfaTabDestination, ZfaRoutePattern> _tabPatterns;
 
   /// The location treated as home (the parked deep links'
   /// placeholder).
@@ -330,9 +320,9 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
 
   final ZfaDeepLinkBuffer _deepLinks;
 
-  final List<_StackEntry> _stack = <_StackEntry>[];
+  bool _replaying = false;
 
-  int _nextStackId = 0;
+  final List<ZfaRouteState> _stack = <ZfaRouteState>[];
 
   final StreamController<ZfaRouteState> _states =
       StreamController<ZfaRouteState>.broadcast();
@@ -341,8 +331,6 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       <String, GlobalKey<NavigatorState>>{};
 
   int _currentTab = 0;
-
-  int _selectionSerial = 0;
 
   bool _disposed = false;
 
@@ -358,7 +346,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
 
   @override
   ZfaRouteState get currentState {
-    return _stack.last.state;
+    return _stack.last;
   }
 
   @override
@@ -390,30 +378,44 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     }
     final ready = isReady;
     if (ready != null && !ready()) {
-      _commit(_resolve(_deepLinks.park(configuration.location)).state);
+      _commit(_resolve(_deepLinks.park(configuration)));
       return;
     }
-    final previous = _stack.last;
-    final redirected = await _redirect(configuration.location);
-    if (_disposed || !identical(_stack.last, previous)) {
-      return;
-    }
-    _commit(redirected);
-  }
-
-  void _replayDeepLinks() {
+    final redirected = await _redirect(configuration);
     if (_disposed) {
       return;
     }
-    final ready = isReady;
-    if (ready != null && !ready()) {
+    _commit(
+      redirected.copyWith(
+        ingress: configuration.ingress,
+        sourceUri: configuration.sourceUri,
+      ),
+    );
+  }
+
+  Future<void> _replayDeepLinks() async {
+    if (_disposed) {
       return;
     }
-    final next = _deepLinks.take();
-    if (next == null) {
+    if (_replaying) {
       return;
     }
-    unawaited(setNewRoutePath(_stateFor(next)));
+    _replaying = true;
+    try {
+      while (!_disposed) {
+        final ready = isReady;
+        if (ready != null && !ready()) {
+          return;
+        }
+        final next = _deepLinks.take();
+        if (next == null) {
+          return;
+        }
+        await setNewRoutePath(next);
+      }
+    } finally {
+      _replaying = false;
+    }
   }
 
   @override
@@ -478,7 +480,6 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       }
       if (_stack.length > 1) {
         _stack.removeLast();
-        _currentTab = _tabIndexFor(currentState) ?? _currentTab;
         _notify();
         return Result<void, AppFailure>.ok(null);
       }
@@ -487,7 +488,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       );
     } on ZfaContextAbortedException catch (aborted) {
       return Result<void, AppFailure>.err(aborted.failure);
-    } catch (error, stackTrace) {
+    } on Object catch (error, stackTrace) {
       return Result<void, AppFailure>.err(AppFailure.from(error, stackTrace));
     }
   }
@@ -519,25 +520,27 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       final query = queryParameters.isEmpty
           ? ''
           : '?${Uri(queryParameters: queryParameters).query}';
-      final redirected = await _redirect('$location$query');
+      final state = _stateFor('$location$query');
+      if (state == null) {
+        return Result<void, AppFailure>.err(
+          AppFailure.unexpected(message: 'malformed route location: $location'),
+        );
+      }
+      final redirected = await _redirect(state);
       if (_disposed) {
         return _disposedFailure();
       }
       final shell = _shellOf(redirected);
       if (shell != null) {
         _currentTab = _tabIndexFor(redirected) ?? match.tabIndex ?? 0;
-        final existing = _stack.indexWhere(
-          (entry) => _shellOf(entry.state) == shell,
-        );
+        final existing = _stack.indexWhere((state) => _shellOf(state) == shell);
         if (existing >= 0) {
           // A tab shell is a singleton: its per-tab navigators and tab
           // index live on the delegate, so a second live shell instance
-          // cannot be stacked. Bring the mounted shell to the front,
-          // discarding the routes above it: a tab route has no push
-          // semantics over a shell, and the shell cannot stay mounted
-          // below a route that navigated into one of its tabs.
+          // cannot be stacked. Bring the mounted shell to the front rather
+          // than mutating it behind the routes above it.
           _stack.removeRange(existing + 1, _stack.length);
-          _stack[existing] = _StackEntry(_stack[existing].id, redirected);
+          _stack[existing] = redirected;
           _notify();
           return Result<void, AppFailure>.ok(null);
         }
@@ -546,17 +549,17 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
         case _NavigationMode.go:
           _stack
             ..clear()
-            ..add(_StackEntry(_nextStackId++, redirected));
+            ..add(redirected);
         case _NavigationMode.push:
-          _stack.add(_StackEntry(_nextStackId++, redirected));
+          _stack.add(redirected);
         case _NavigationMode.replace:
-          _stack[_stack.length - 1] = _StackEntry(_stack.last.id, redirected);
+          _stack[_stack.length - 1] = redirected;
       }
       _notify();
       return Result<void, AppFailure>.ok(null);
     } on ZfaContextAbortedException catch (aborted) {
       return Result<void, AppFailure>.err(aborted.failure);
-    } catch (error, stackTrace) {
+    } on Object catch (error, stackTrace) {
       return Result<void, AppFailure>.err(AppFailure.from(error, stackTrace));
     }
   }
@@ -597,15 +600,16 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
           ),
         );
       }
-      final previous = _stack.last;
-      final redirected = await _redirect(location);
+      final ready = isReady;
+      if (ready != null && !ready()) {
+        final parked = _resolve(location)
+            .copyWith(ingress: ZfaRouteIngress.deepLink, sourceUri: location);
+        _commit(_resolve(_deepLinks.park(parked)));
+        return Result<void, AppFailure>.ok(null);
+      }
+      final redirected = await _redirect(_resolve(location));
       if (_disposed) {
         return _disposedFailure();
-      }
-      if (!identical(_stack.last, previous)) {
-        // A newer navigation committed while the guard ran: its state
-        // is the one on top, so the deep link must not replace it.
-        return Result<void, AppFailure>.ok(null);
       }
       _commit(
         redirected.copyWith(
@@ -616,7 +620,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       return Result<void, AppFailure>.ok(null);
     } on ZfaContextAbortedException catch (aborted) {
       return Result<void, AppFailure>.err(aborted.failure);
-    } catch (error, stackTrace) {
+    } on Object catch (error, stackTrace) {
       return Result<void, AppFailure>.err(AppFailure.from(error, stackTrace));
     }
   }
@@ -630,12 +634,14 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
   _NamedMatch? _lookup(String name) {
     for (final destination in _destinations) {
       if (destination.name == name) {
-        return _NamedMatch(_destinationPatterns[destination]!, null);
+        return _NamedMatch(ZfaRoutePattern(destination.path), null);
       }
       for (var index = 0; index < destination.tabs.length; index++) {
-        final tab = destination.tabs[index];
-        if (tab.name == name) {
-          return _NamedMatch(_tabPatterns[tab]!, index);
+        if (destination.tabs[index].name == name) {
+          return _NamedMatch(
+            ZfaRoutePattern(destination.tabs[index].path),
+            index,
+          );
         }
       }
     }
@@ -647,11 +653,11 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       if (!destination.isTabShell) {
         continue;
       }
-      if (_destinationPatterns[destination]!.match(state.location) != null) {
+      if (ZfaRoutePattern(destination.path).match(state.location) != null) {
         return destination;
       }
       for (final tab in destination.tabs) {
-        if (_tabPatterns[tab]!.match(state.location) != null) {
+        if (ZfaRoutePattern(tab.path).match(state.location) != null) {
           return destination;
         }
       }
@@ -661,11 +667,11 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
 
   ZfaDestination? _destinationFor(ZfaRouteState state) {
     for (final destination in _destinations) {
-      if (_destinationPatterns[destination]!.match(state.location) != null) {
+      if (ZfaRoutePattern(destination.path).match(state.location) != null) {
         return destination;
       }
       for (final tab in destination.tabs) {
-        if (_tabPatterns[tab]!.match(state.location) != null) {
+        if (ZfaRoutePattern(tab.path).match(state.location) != null) {
           return destination;
         }
       }
@@ -682,29 +688,26 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     return _tabKeys[destination.tabs[index].name]?.currentState;
   }
 
-  _ResolvedMatch _resolve(String location) {
+  ZfaRouteState _resolve(String location) {
     final match = _match(location);
     if (match != null) {
-      return match;
+      return match.state;
     }
-    final state = _stateFor(location).copyWith(
-      path: _uriPath(Uri.parse(location)),
-      matchedLocation: _uriPath(Uri.parse(location)),
-    );
-    return _ResolvedMatch(state, null, null);
+    final state = _stateFor(location);
+    if (state == null) {
+      return ZfaRouteState(location: location, path: '', matchedLocation: '');
+    }
+    return state;
   }
 
-  Future<ZfaRouteState> _redirect(String location, [int depth = 0]) async {
-    final match = _match(location);
+  Future<ZfaRouteState> _redirect(ZfaRouteState state) async {
+    final match = _match(state.location);
     if (match == null) {
       final fallback = notFoundPath;
-      if (fallback == null || location == fallback) {
-        return _resolve(location).state;
+      if (fallback == null || state.location == fallback) {
+        return state;
       }
-      if (depth >= _maxRedirects) {
-        return _resolve(fallback).state;
-      }
-      return _redirect(fallback, depth + 1);
+      return _resolve(fallback);
     }
     final redirect = match.redirect;
     if (redirect == null) {
@@ -714,30 +717,26 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (next == null) {
       return match.state;
     }
-    if (depth >= _maxRedirects) {
-      return _resolve(next).state;
-    }
-    return _redirect(next, depth + 1);
+    return _resolve(next);
   }
 
   _ResolvedMatch? _match(String location) {
     for (final destination in _destinations) {
-      final values = _destinationPatterns[destination]!.match(location);
+      final values = ZfaRoutePattern(destination.path).match(location);
       if (values != null) {
         return _ResolvedMatch(
           _withMatch(location, destination.path, values),
           destination.redirect,
-          null,
         );
       }
       for (var index = 0; index < destination.tabs.length; index++) {
         final tab = destination.tabs[index];
-        final tabValues = _tabPatterns[tab]!.match(location);
+        final tabValues = ZfaRoutePattern(tab.path).match(location);
         if (tabValues != null) {
+          _currentTab = index;
           return _ResolvedMatch(
             _withMatch(location, tab.path, tabValues),
             tab.redirect ?? destination.redirect,
-            index,
           );
         }
       }
@@ -748,29 +747,20 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
   ZfaRouteState _withMatch(
     String location,
     String path,
-    Map<String, String> values, {
-    ZfaRouteState? from,
-  }) {
-    final uri = Uri.parse(location);
+    Map<String, String> values,
+  ) {
+    final uri = Uri.tryParse(location) ?? Uri();
     return ZfaRouteState(
       location: location,
       path: path,
       matchedLocation: _uriPath(uri),
       pathParameters: values,
       queryParameters: uri.queryParameters,
-      ingress: from?.ingress ?? ZfaRouteIngress.navigation,
-      sourceUri: from?.sourceUri,
     );
   }
 
   void _commit(ZfaRouteState state) {
-    // A commit that changes nothing would still replace the entry
-    // and notify, invalidating every pending guard await.
-    if (state == _stack.last.state) {
-      return;
-    }
-    _currentTab = _tabIndexFor(state) ?? _currentTab;
-    _stack[_stack.length - 1] = _StackEntry(_stack.last.id, state);
+    _stack[_stack.length - 1] = state;
     _notify();
   }
 
@@ -778,8 +768,6 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (_disposed) {
       return;
     }
-    // A later tap supersedes an earlier pending guard.
-    final serial = ++_selectionSerial;
     final destination = _destinationFor(currentState);
     if (destination == null || !destination.isTabShell) {
       return;
@@ -788,7 +776,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (clamped == _currentTab) {
       return;
     }
-    unawaited(_selectTabGuarded(destination, clamped, serial));
+    unawaited(_selectTabGuarded(destination, clamped));
   }
 
   void _notify() {
@@ -801,32 +789,20 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     }
   }
 
-  Future<void> _selectTabGuarded(
-    ZfaDestination destination,
-    int index,
-    int serial,
-  ) async {
+  Future<void> _selectTabGuarded(ZfaDestination destination, int index) async {
     final tab = destination.tabs[index];
-    final location = _tabPatterns[tab]!.expand(currentState.pathParameters);
-    if (location == null) {
-      // A missing path parameter is never a literal `:name` segment in
-      // the location: keep the current valid location instead.
-      return;
-    }
-    final rawQuery = Uri.parse(currentState.location).query;
+    final rawQuery = Uri.tryParse(currentState.location)?.query ?? '';
     final query = rawQuery.isEmpty ? '' : '?$rawQuery';
     final previous = _stack.last;
     try {
-      final redirected = await _redirect('$location$query');
-      if (_disposed ||
-          serial != _selectionSerial ||
-          !identical(_stack.last, previous)) {
+      final redirected = await _redirect(_resolve('${tab.path}$query'));
+      if (_disposed || !identical(_stack.last, previous)) {
         return;
       }
-      _currentTab = _tabIndexFor(redirected) ?? _currentTab;
-      _stack[_stack.length - 1] = _StackEntry(_stack.last.id, redirected);
+      _currentTab = _tabIndexFor(redirected) ?? index;
+      _stack[_stack.length - 1] = redirected;
       _notify();
-    } catch (error, stackTrace) {
+    } on Object catch (error, stackTrace) {
       if (!_states.isClosed) {
         _states.addError(error, stackTrace);
       }
@@ -839,7 +815,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       return null;
     }
     for (var index = 0; index < destination.tabs.length; index++) {
-      if (_tabPatterns[destination.tabs[index]]!.match(state.location) !=
+      if (ZfaRoutePattern(destination.tabs[index].path).match(state.location) !=
           null) {
         return index;
       }
@@ -847,23 +823,16 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     return null;
   }
 
-  ZfaRouteState _branchState(ZfaRouteState owner, ZfaTabDestination tab) {
-    final values = _tabPatterns[tab]!.match(owner.location);
+  ZfaRouteState _branchState(ZfaTabDestination tab) {
+    final values = ZfaRoutePattern(tab.path).match(currentState.location);
     if (values != null) {
-      return _withMatch(owner.location, tab.path, values, from: owner);
+      return _withMatch(currentState.location, tab.path, values);
     }
-    final expanded = _tabPatterns[tab]!.expand(owner.pathParameters);
-    if (expanded == null) {
-      // A missing path parameter is never a literal `:name` segment in
-      // the branch location: hand the builder the real shell state.
-      return owner;
-    }
-    final query = Uri.parse(owner.location).query;
+    final query = Uri.tryParse(currentState.location)?.query ?? '';
     return _withMatch(
-      query.isEmpty ? expanded : '$expanded?$query',
+      query.isEmpty ? tab.path : '${tab.path}?$query',
       tab.path,
-      owner.pathParameters,
-      from: owner,
+      currentState.pathParameters,
     );
   }
 
@@ -875,40 +844,32 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       pages: <Page<Object?>>[
         for (var index = 0; index < _stack.length; index++)
           ZfaPage<void>(
-            key: ValueKey<String>(_pageKey(_stack[index])),
-            child: _buildEntry(_stack[index].state),
+            key: ValueKey<String>(_pageKey(index, _stack[index])),
+            child: _buildEntry(_stack[index]),
           ),
       ],
       onDidRemovePage: (page) {
         if (_stack.length <= 1) {
           return;
         }
-        final key = page.key;
-        if (key is! ValueKey<String>) {
-          return;
-        }
-        // Remove only the entry the navigator actually removed: a
+        // Remove only the page the navigator actually removed: a
         // delegate-side pop already shrank the stack, and removing
         // again here would pop a second route.
-        for (var index = _stack.length - 1; index >= 0; index--) {
-          if (ValueKey<String>(_pageKey(_stack[index])) != key) {
-            continue;
-          }
-          _stack.removeAt(index);
-          _currentTab = _tabIndexFor(currentState) ?? _currentTab;
-          _notify();
+        final top = ValueKey<String>(_pageKey(_stack.length - 1, _stack.last));
+        if (page.key != top) {
           return;
         }
+        _stack.removeLast();
+        _notify();
       },
     );
   }
 
-  /// A page key unique per stack entry, stable for that
-  /// entry's whole life: the entry's id, never its position,
-  /// so removing a middle route never renumbers the entries
-  /// above it (a renumbered key recreates a live route).
-  String _pageKey(_StackEntry entry) {
-    return '${entry.id}:${_shellOf(entry.state)?.path ?? entry.state.location}';
+  /// A page key unique per stack entry: the index separates two
+  /// entries whose location is the same (a route pushed twice, a
+  /// deep link onto a mounted shell).
+  String _pageKey(int index, ZfaRouteState state) {
+    return '$index:${_shellOf(state)?.path ?? state.location}';
   }
 
   Widget _buildEntry(ZfaRouteState state) {
@@ -924,7 +885,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
       currentIndex: _currentTab,
       state: state,
       branchStates: <ZfaRouteState>[
-        for (final tab in destination.tabs) _branchState(state, tab),
+        for (final tab in destination.tabs) _branchState(tab),
       ],
       navigatorKeys: <String, GlobalKey<NavigatorState>>{
         for (final tab in destination.tabs) tab.name: tabNavigatorKey(tab.name),
@@ -936,11 +897,6 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     return wrapper == null ? shell : wrapper(shell);
   }
 
-  /// Releases the state stream and the refresh listener.
-  ///
-  /// [ZfaNavigationPort] declares this `Future<void>` (a host awaits
-  /// the teardown), which also satisfies the `void`
-  /// [ChangeNotifier.dispose] it overrides.
   @override
   Future<void> dispose() async {
     if (_disposed) {
@@ -972,33 +928,12 @@ final class _ResolvedMatch {
   const _ResolvedMatch(
     ZfaRouteState state,
     Future<String?> Function(ZfaRouteState, ZfaContext)? redirect,
-    int? tabIndex,
   ) : state = state,
-      redirect = redirect,
-      tabIndex = tabIndex;
+      redirect = redirect;
 
   final ZfaRouteState state;
 
   final Future<String?> Function(ZfaRouteState, ZfaContext)? redirect;
-
-  /// The tab the match resolved to, or `null` for a shell/plain
-  /// route.
-  final int? tabIndex;
-}
-
-/// One page on the stack: a stable identity plus its route state.
-///
-/// The page key derives from [id], never from the entry's index,
-/// so removing a middle route does not renumber the entries above
-/// it (a renumbered key disposes and recreates a live route).
-final class _StackEntry {
-  _StackEntry(int id, ZfaRouteState state) : id = id, state = state;
-
-  /// The identity this entry keeps for its whole life.
-  final int id;
-
-  /// The route state this entry renders.
-  final ZfaRouteState state;
 }
 
 /// Keeps one [Navigator] alive per tab, so each tab keeps its own
@@ -1009,7 +944,7 @@ final class ZfaTabShellNavigator extends StatelessWidget {
     required this.tabs,
     required this.currentIndex,
     required this.state,
-    this.branchStates = const <ZfaRouteState>[],
+    required this.branchStates,
     required this.navigatorKeys,
     this.onTabSelected,
     this.observers = const <NavigatorObserver>[],
@@ -1027,9 +962,6 @@ final class ZfaTabShellNavigator extends StatelessWidget {
   /// The resolved state of each tab branch, in [tabs] order: a
   /// branch builds from its own match, never from the shell's
   /// current location.
-  ///
-  /// Defaults to empty: a caller with no resolved branches
-  /// builds every tab from [state].
   final List<ZfaRouteState> branchStates;
 
   /// One stable navigator key per tab name.
@@ -1082,7 +1014,7 @@ final class ZfaRouteInformationProvider extends RouteInformationProvider {
   /// Creates the provider, booting on [initialLocation].
   ZfaRouteInformationProvider({required String initialLocation})
     : _value = ValueNotifier<RouteInformation>(
-        RouteInformation(uri: Uri.parse(initialLocation)),
+        RouteInformation(uri: Uri.tryParse(initialLocation) ?? Uri()),
       );
 
   final ValueNotifier<RouteInformation> _value;
@@ -1114,11 +1046,6 @@ final class ZfaRouteInformationProvider extends RouteInformationProvider {
   }) {
     _value.value = routeInformation;
   }
-
-  /// Releases the wrapped value notifier.
-  void dispose() {
-    _value.dispose();
-  }
 }
 
 /// The three pieces a [RouterConfig] needs plus the kernel navigation
@@ -1148,15 +1075,4 @@ final class ZfaAppRouter {
 
   /// The bundle in the shape `MaterialApp.router` consumes.
   final RouterConfig<ZfaRouteState> routerConfig;
-
-  /// Releases the route-information provider this bundle owns.
-  ///
-  /// The delegate is the caller's: it is passed in, so the caller
-  /// disposes it.
-  void dispose() {
-    final provider = routerConfig.routeInformationProvider;
-    if (provider is ZfaRouteInformationProvider) {
-      provider.dispose();
-    }
-  }
 }
