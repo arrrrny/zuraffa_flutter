@@ -1,3 +1,8 @@
+## 8.0.0-dev.58 - 2026-12-21
+
+### Changed
+- Re-emit from zuraffa_core 8.0.0-dev.58 with zuraffa_codegen 8.0.0-dev.58 (21 bridges; zorphy 3.10.2 fixes flow through the kernel).
+
 ## Unreleased
 
 ### Changed
