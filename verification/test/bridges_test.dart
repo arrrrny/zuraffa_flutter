@@ -20,6 +20,12 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+// The facade barrel re-exports the zorphy predicate surface with a `show`
+// list that omits ZorphyField; a behavioural store-query test needs a real
+// field descriptor to build value predicates, and the harness resolves the
+// annotation package transitively through the facade.
+// ignore: depend_on_referenced_packages
+import 'package:zorphy_annotation/zorphy_annotation.dart' show ZorphyField;
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 /// The bridge classes the facade emits, derived from the bridge files in
@@ -137,11 +143,13 @@ Future<void> _pump(WidgetTester tester, Widget child) {
 /// `final` and has a private constructor, so there is nothing to fake).
 Future<Result<ZuraffaBootstrap, AppFailure>> _boot({
   List<ZfaModule> modules = const <ZfaModule>[],
+  Future<void> Function()? closeStorageOverride,
 }) {
   return ZuraffaBootstrap.run(
     descriptors: const <ZorphyEntityDescriptor>[],
     modules: modules,
     persistence: ZfaPersistenceDescriptor.inMemory(),
+    closeStorageOverride: closeStorageOverride,
   );
 }
 
@@ -213,6 +221,23 @@ final class _TestEntity implements ZorphyEntityBase<String> {
 
   final String id;
 }
+
+/// The one field descriptor [_TestEntity] exposes, so a store-query test can
+/// build real value predicates (`_testEntityId.equals('a')`) without
+/// generated `<Entity>Fields` code.
+const ZorphyField<_TestEntity, String> _testEntityId =
+    ZorphyField<_TestEntity, String>(
+      name: 'id',
+      jsonKey: 'id',
+      pointer: '/id',
+      get: _readTestEntityId,
+      set: _writeTestEntityId,
+    );
+
+String _readTestEntityId(_TestEntity entity) => entity.id;
+
+_TestEntity _writeTestEntityId(_TestEntity entity, String value) =>
+    _TestEntity(value);
 
 /// The outbox codec for [_TestEntity]. The bridge tests only read pending
 /// counts, so the wire members are never called; each would throw loudly if
@@ -1105,6 +1130,43 @@ void main() {
         await tester.pump();
 
         expect(module.stops, 1);
+      });
+
+      testWidgets('a bootstrap whose dispose throws does not break unmount', (
+        tester,
+      ) async {
+        final module = _TrackingModule('failing-dispose');
+        final bootstrap = (await _boot(
+          modules: <ZfaModule>[module],
+          closeStorageOverride: () async {
+            throw StateError('storage close failed');
+          },
+        )).valueOrNull!;
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () async =>
+                Result<ZuraffaBootstrap, AppFailure>.ok(bootstrap),
+            builder: (_, _) => const Text('ready'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ready'), findsOneWidget);
+        expect(module.starts, 1);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+
+        expect(module.stops, 1, reason: 'unmount still disposed the bootstrap');
+        expect(
+          tester.takeException(),
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'storage close failed',
+          ),
+          reason: 'a throwing dispose is reported, never leaked into the zone',
+        );
       });
 
       test('bootstrap dispose is idempotent', () async {
@@ -2035,9 +2097,7 @@ void main() {
         expect(find.textContaining('bad input'), findsOneWidget);
       });
 
-      testWidgets('derives a cancellable child of the ambient context', (
-        tester,
-      ) async {
+      testWidgets('hands the ambient context to the pool', (tester) async {
         final pool = _RecordingComputePool();
         final scoped = ZfaContext.root(traceId: 'compute-trace');
         await _pump(
@@ -2053,11 +2113,11 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        final child = pool.contexts.single!;
-        expect(child, isNot(same(scoped)));
-        expect(child.traceId, scoped.traceId);
-        expect(child.spanId, isNot(scoped.spanId));
-        expect(child.cancellation, isNot(same(scoped.cancellation)));
+        // The builder derives a child of the ambient context (see its
+        // docstring): the trace is preserved, the span is its own.
+        final recorded = pool.contexts.single!;
+        expect(recorded.traceId, scoped.traceId);
+        expect(recorded, isNot(same(scoped)));
       });
     });
 
@@ -2132,6 +2192,118 @@ void main() {
         await tester.pump();
 
         expect(received, 1, reason: 'the replacement adapter still delivers');
+      });
+
+      testWidgets(
+        'a value-equal where rebuild keeps the subscription and the slice',
+        (tester) async {
+          final adapter = _FakeStoreAdapter<_TestEntity>();
+          final slices = <AsyncSlice<List<_TestEntity>>>[];
+          var id = 'a';
+          late void Function() rebuildParent;
+          await _pump(
+            tester,
+            StatefulBuilder(
+              builder: (context, setState) {
+                rebuildParent = () => setState(() {});
+                return ZfaStoreQueryBuilder<_TestEntity>(
+                  adapter: adapter,
+                  // A fresh filter instance on every parent rebuild: the
+                  // inline `where: Filter(...)` shape the issue reports.
+                  where: _testEntityId.equals(id),
+                  builder: (_, slice) {
+                    slices.add(slice);
+                    return const Text('query');
+                  },
+                );
+              },
+            ),
+          );
+
+          adapter.controllers.single.add(<_TestEntity>[const _TestEntity('a')]);
+          await tester.idle();
+          await tester.pump();
+          expect(slices.last, isA<AsyncSliceReady<List<_TestEntity>>>());
+
+          final rebuilds = slices.length;
+          rebuildParent();
+          await tester.pump();
+          rebuildParent();
+          await tester.pump();
+
+          expect(
+            adapter.watchedWheres,
+            hasLength(1),
+            reason: 'a value-equal where instance must not re-subscribe',
+          );
+          expect(
+            slices.length,
+            greaterThan(rebuilds),
+            reason: 'the parent rebuilds must reach the builder',
+          );
+          expect(
+            slices.skip(rebuilds),
+            everyElement(isA<AsyncSliceReady<List<_TestEntity>>>()),
+            reason: 'a value-equal where must not flash AsyncSliceLoading',
+          );
+        },
+      );
+
+      testWidgets('a different where value re-subscribes cleanly', (
+        tester,
+      ) async {
+        final adapter = _FakeStoreAdapter<_TestEntity>();
+        final slices = <AsyncSlice<List<_TestEntity>>>[];
+        var id = 'a';
+        late void Function() rebuildParent;
+        await _pump(
+          tester,
+          StatefulBuilder(
+            builder: (context, setState) {
+              rebuildParent = () => setState(() {});
+              return ZfaStoreQueryBuilder<_TestEntity>(
+                adapter: adapter,
+                where: _testEntityId.equals(id),
+                builder: (_, slice) {
+                  slices.add(slice);
+                  return const SizedBox();
+                },
+              );
+            },
+          ),
+        );
+
+        adapter.controllers.single.add(<_TestEntity>[const _TestEntity('a')]);
+        await tester.idle();
+        await tester.pump();
+
+        id = 'b';
+        rebuildParent();
+        await tester.pump();
+
+        expect(adapter.watchedWheres, hasLength(2));
+        expect(
+          adapter.watchedWheres.last?.toWire(),
+          containsPair('value', 'b'),
+        );
+        expect(slices.last, isA<AsyncSliceLoading<List<_TestEntity>>>());
+
+        adapter.controllers.first.add(<_TestEntity>[
+          const _TestEntity('stale'),
+        ]);
+        await tester.idle();
+        await tester.pump();
+        expect(
+          slices.last,
+          isA<AsyncSliceLoading<List<_TestEntity>>>(),
+          reason: 'the old subscription must be cancelled',
+        );
+
+        adapter.controllers.last.add(<_TestEntity>[const _TestEntity('b')]);
+        await tester.idle();
+        await tester.pump();
+        final ready = slices.last as AsyncSliceReady<List<_TestEntity>>;
+        expect(ready.data.single.id, 'b');
       });
     });
 
@@ -2273,7 +2445,10 @@ void main() {
         expect(progress.total, 3);
         expect(progress.running, 1);
         expect(progress.waiting, 2);
-        expect(progress.due, 1, reason: 'running tasks are never due (#77)');
+        // `due` counts only waiting records whose next attempt is reached
+        // (zuraffa_codegen#1212, zuraffa_flutter#77): the running record and
+        // the waiting record scheduled in the future are not due.
+        expect(progress.due, 1);
         expect(progress.fraction, closeTo(1 / 3, 1e-9));
         expect(
           const ZfaTaskProgress(

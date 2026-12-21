@@ -1,4 +1,9 @@
-## [8.0.0-dev.55] - 2026-12-21
+## 8.0.0-dev.58 - 2026-12-21
+
+### Changed
+- Re-emit from zuraffa_core 8.0.0-dev.58 with zuraffa_codegen 8.0.0-dev.58 (21 bridges; zorphy 3.10.2 fixes flow through the kernel).
+
+## Unreleased
 
 ### Changed
 
@@ -18,14 +23,8 @@
   entry's parameters.
 - **Page keys are per-entry identities**, so removing a middle route no
   longer renumbers and recreates the routes above it.
-- **Re-emitted with `zuraffa_codegen` 8.0.0-dev.56 against `zuraffa`
-  8.0.0-dev.55**, carrying the current navigation and bridge generator output
-  and its tests.
-- **The Hive CE persistence descriptor is removed**
-  (`HiveCePersistenceDescriptor`, `ZfaPersistenceDescriptor.hiveCe`): the Hive
-  backend is permanently out of scope on v8 (ZFA013/Q27;
-  `zuraffa_core#427`). The `fileWal`, `inMemory` and `sqlite` descriptors
-  remain; existing Hive boxes are not migrated by this package.
+- **`pubspec.lock` resolves the declared line** (`zuraffa` 8.0.0-dev.51,
+  `zuraffa_core` 8.0.0-dev.52) and the facade is re-emitted against it.
 
 ## [8.0.0-dev.51] - 2026-12-19
 
