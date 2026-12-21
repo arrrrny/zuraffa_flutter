@@ -4,10 +4,10 @@
 # Measured 2026-12-21 through `zci coverage` (zuraffa_ci 1.5.1) on the macOS
 # host that implemented the gate: 700 / 1156 executable lines = 60.55 %.
 #
-# The floor is held half a point below that measurement until an
-# `ubuntu-latest` run records the Linux number: the fleet already documents a
-# per-OS delta (zuraffa: 59.97 % macOS vs 59.89 % linux_x64), and a floor set
-# exactly at the macOS figure would fail the ubuntu job on its first run for a
-# platform difference, not a regression. Raise it to the ubuntu measurement
-# (truncated to two decimals) once that run exists. A floor only ever moves up.
-60.0
+# Re-measured on `ubuntu-latest` by CI run 50764183892 (PR #105, head bec2f77,
+# zuraffa_ci 1.5.1): `coverage: zuraffa_flutter 700 / 1156 executable lines
+# covered (60.55%)` -> `coverage: pass — 60.55% >= required 60.0%`. The Linux
+# number equals the macOS one, so the per-OS delta the fleet documents
+# (zuraffa: 59.97 % macOS vs 59.89 % linux_x64) is zero here and the floor is
+# the ubuntu measurement truncated to two decimals. A floor only ever moves up.
+60.55

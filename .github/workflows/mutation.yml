@@ -33,6 +33,16 @@ jobs:
   diff:
     name: mutation gate (the PR slice)
     if: github.event_name == 'pull_request' || github.event_name == 'push'
+    # The reusable workflow's `aggregate` job requests `statuses: write`
+    # unconditionally, and a called workflow can never widen what its caller
+    # granted: without this grant GitHub rejects the whole call at startup
+    # ("The nested job 'aggregate' is requesting 'statuses: write', but is
+    # only allowed 'statuses: none'") and NO job runs. The PR slice does not
+    # certify (certify is false), so this grant is only what the callee's
+    # static permission declaration requires.
+    permissions:
+      contents: read
+      statuses: write
     uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
     with:
       mode: diff

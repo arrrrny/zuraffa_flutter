@@ -277,11 +277,14 @@ Measured 2026-12-21 through the gate on the macOS host that added it
 (`zuraffa_ci 1.5.1`): **700 / 1156 executable lines = 60.55 %**. The Flutter
 runner's relative lcov `SF:` paths are measured since `arrrrny/zuraffa_ci#64`
 closed, so the old exemption ("the Flutter runner measures nothing") no longer
-holds and is gone. The committed floor is **60.0**, held half a point under the
-macOS measurement until an `ubuntu-latest` run records the Linux number (the
-fleet already documents a per-OS delta, `zuraffa` 59.97 % macOS vs 59.89 %
-linux_x64); raise it to that measurement, never lower it. The fleet record is
-`zuraffa_ci/doc/coverage-fleet.md`.
+holds and is gone. The same number was re-measured on **`ubuntu-latest`** by CI
+run [50764183892](https://github.com/arrrrny/zuraffa_flutter/actions/runs/50764183892)
+(PR #105, head `bec2f77`): `700 / 1156 executable lines covered (60.55%)`. The
+per-OS delta the fleet documents elsewhere (`zuraffa` 59.97 % macOS vs 59.89 %
+linux_x64) is zero here, so the committed floor is **60.55**, the ubuntu
+measurement truncated to two decimals; raise it when coverage rises, never
+lower it. The fleet record is `zuraffa_ci/doc/coverage-fleet.md` (its
+zuraffa_flutter row is updated by `arrrrny/zuraffa_ci#188`, still open).
 
 ## The mutation gate
 
