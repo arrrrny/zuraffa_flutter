@@ -2448,9 +2448,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (constructor: ZfaDeepLinkBuffer Function({required String homePath}))
     hasPending (getter: bool)
     homePath (getter: String)
-    pending (getter: List<String>)
-    park (method: String Function(String))
-    take (method: String? Function())
+    pending (getter: List<ZfaRouteState>)
+    park (method: String Function(ZfaRouteState))
+    take (method: ZfaRouteState? Function())
   ZfaDefaultController (class<D extends ZorphyEntityBase<Object?>, U extends ZfaUseCase<ZorphyIntentBase, D>> extends ZfaController<ZfaFeatureState<D>, ZorphyIntentBase, D>, final):
     new (constructor: ZfaDefaultController<D, U> Function({required ZorphyEntityDescriptor<D> descriptor, required Object owner, required U useCase}))
     featureState (getter: ZfaFeatureState<D>)
@@ -3553,6 +3553,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     path (getter: String)
     expand (method: String? Function(Map<String, String>))
     match (method: Map<String, String>? Function(String))
+    select (method: Map<String, String> Function(Map<String, String>))
   ZfaRouteState (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
     descriptor (static const getter: ZorphyValueDescriptor<ZfaRouteState>)
     ingressPointer (static const getter: String = '/ingress')
