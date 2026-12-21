@@ -1306,6 +1306,47 @@ void main() {
         );
       });
 
+      testWidgets('reports a throwing dispose through FlutterError', (
+        tester,
+      ) async {
+        final original = FlutterError.onError;
+        final forwarded = <FlutterErrorDetails>[];
+        FlutterError.onError = forwarded.add;
+        final failure = StateError('storage close failed');
+
+        await _pump(
+          tester,
+          ZuraffaAppRunner(
+            bootstrap: () => ZuraffaBootstrap.run(
+              descriptors: const <ZorphyEntityDescriptor>[],
+              persistence: ZfaPersistenceDescriptor.inMemory(),
+              closeStorageOverride: () async => throw failure,
+            ),
+            builder: (_, _) => const Text('ready'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ready'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        await tester.pump();
+
+        expect(forwarded, hasLength(1));
+        expect(forwarded.single.exception, same(failure));
+        expect(
+          forwarded.single.context.toString(),
+          contains('disposing the ZuraffaAppRunner bootstrap'),
+        );
+        // The runner catches the dispose failure: had it leaked, the test
+        // binding would have failed the test with an unhandled async error.
+        expect(tester.takeException(), isNull);
+
+        // The test binding asserts the handler is back to its own before the
+        // teardown runs, so restore it here, not in addTearDown.
+        FlutterError.onError = original;
+      });
+
       test('bootstrap dispose is idempotent', () async {
         final module = _TrackingModule('dispose');
         final bootstrap = (await _boot(modules: <ZfaModule>[module]))
