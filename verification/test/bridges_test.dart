@@ -2200,6 +2200,11 @@ void main() {
             reason: 'a value-equal where instance must not re-subscribe',
           );
           expect(
+            slices.length,
+            greaterThan(rebuilds),
+            reason: 'the parent rebuilds must reach the builder',
+          );
+          expect(
             slices.skip(rebuilds),
             everyElement(isA<AsyncSliceReady<List<_TestEntity>>>()),
             reason: 'a value-equal where must not flash AsyncSliceLoading',
