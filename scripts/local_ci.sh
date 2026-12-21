@@ -62,7 +62,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CI_VERSION="${ZURAFFA_CI_VERSION:-^1.2.0}"
+CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.1}"
 
 # The caller's flags, minus the retired simulator's. See the header: each one
 # is dropped because the engine already behaves the way the flag asked for.

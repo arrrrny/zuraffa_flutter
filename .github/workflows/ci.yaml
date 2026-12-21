@@ -38,9 +38,14 @@ jobs:
       # 1.0.x/1.1.x already activated would keep it. The caret stays because
       # `scripts/local_ci.sh` parses only caret pins; its default is bumped in
       # step with this one.
-      ZURAFFA_CI_VERSION: ^1.2.0
+      ZURAFFA_CI_VERSION: ^1.5.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # `zfa tdd verify --branch` audits the branch's history for
+          # test-first evidence, so the base tip and every commit under test
+          # must be present; the default depth-1 checkout hides them.
+          fetch-depth: 0
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
@@ -66,6 +71,27 @@ jobs:
 
       - name: Analyze
         run: flutter analyze --fatal-infos
+
+      - name: Proof chain and TDD evidence
+        # The two `zfa` contract gates of the v8 line: `proof check` audits
+        # trust boundaries and receipts (ZFA009 and the layer-skew contract),
+        # and `tdd verify --branch` audits test-first evidence on this branch.
+        # Both are zuraffa_codegen commands, activated at the same pin the
+        # facade is verified against (`tool/zfa_self_host_gate/pubspec.yaml`),
+        # so the gate and the byte-lock can never disagree about the CLI.
+        run: |
+          set -euo pipefail
+          codegen_version=$(awk '/^  zuraffa_codegen:/{print $2}' tool/zfa_self_host_gate/pubspec.yaml)
+          dart pub global activate zuraffa_codegen "$codegen_version"
+          export PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
+          zfa proof check
+          zfa tdd verify --branch
+
+      - name: Coverage floor
+        # The fleet's line-coverage gate for this package's own lib/, through
+        # `zci coverage` (the engine activated above). The floor is committed;
+        # `scripts/check_coverage.sh` is the one-line adapter.
+        run: bash scripts/check_coverage.sh --floor-file coverage-floor.txt
 
       - name: Resolve verification harness
         # The harness is a sibling package: the emitted root pubspec cannot
