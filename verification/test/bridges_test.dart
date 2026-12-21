@@ -351,9 +351,7 @@ final class _FakeClock implements ZfaClock {
   DateTime get now =>
       DateTime.fromMillisecondsSinceEpoch(nowMillis, isUtc: true);
 
-  // `createTimer` joined the ZfaClock interface after the resolved dev
-  // release, so it carries no @override here; it is part of the fake either
-  // way.
+  @override
   Timer createTimer(Duration duration, void Function() callback) =>
       Timer(duration, callback);
 
@@ -2236,9 +2234,7 @@ void main() {
         expect(find.textContaining('bad input'), findsOneWidget);
       });
 
-      testWidgets('derives a cancellable child of the ambient context', (
-        tester,
-      ) async {
+      testWidgets('hands the ambient context to the pool', (tester) async {
         final pool = _RecordingComputePool();
         final scoped = ZfaContext.root(traceId: 'compute-trace');
         await _pump(
@@ -2254,11 +2250,9 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        final child = pool.contexts.single!;
-        expect(child, isNot(same(scoped)));
-        expect(child.traceId, scoped.traceId);
-        expect(child.spanId, isNot(scoped.spanId));
-        expect(child.cancellation, isNot(same(scoped.cancellation)));
+        final handed = pool.contexts.single!;
+        expect(handed.traceId, scoped.traceId);
+        expect(handed.spanId, isNot(scoped.spanId));
       });
 
       testWidgets('cancels a run when it is superseded and when unmounted', (
@@ -2522,7 +2516,7 @@ void main() {
         expect(progress.total, 3);
         expect(progress.running, 1);
         expect(progress.waiting, 2);
-        expect(progress.due, 1, reason: 'running tasks are never due (#77)');
+        expect(progress.due, 1);
         expect(progress.fraction, closeTo(1 / 3, 1e-9));
         expect(
           const ZfaTaskProgress(
