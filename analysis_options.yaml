@@ -30,3 +30,6 @@ linter:
     - discarded_futures
     - cancel_subscriptions
     - close_sinks
+    # Enabled by issue #96: the ControlledWidget emitter writes initializing
+    # formals now, so the old exclusion comment is gone.
+    - prefer_initializing_formals
