@@ -13,12 +13,18 @@
 
 ## Scripts
 
-There are no `scripts/` release helpers here. The release is driven from
-`~/Developer/zuraffa`:
-
-- **Release core + this package**: `~/Developer/zuraffa/scripts/publish.sh <version>`
+- **Release this repository alone**:
+  `scripts/publish.sh <version>` (from this checkout, on `master`) — makes the
+  release commit and `v<version>` tag, then runs the full CI gate in a pristine
+  clone of that exact commit before `dart pub publish`. `--dry-run` gates a
+  local clone and runs `dart pub publish --dry-run` instead.
+- **Release core + this package together**: `~/Developer/zuraffa/scripts/publish.sh <version>`
   (commits/tags/pushes `zuraffa`, then bumps and publishes `zuraffa_flutter` at
   the same version)
+- **The release train**: the `zuraffa_flutter` stop in `release-train.json`
+  (`arrrrny/zuraffa`) is `"release": null` (manual) today; wiring it to
+  `./scripts/publish.sh ${VERSION}` is pending until `arrrrny/zuraffa#2511`
+  lands. Until then release this repository with the standalone command above.
 - **GitHub binaries (optional)**: `~/Developer/zuraffa/scripts/release.sh <version>`
 - **Back to local path deps (optional)**: `~/Developer/zuraffa/scripts/restore_dev.sh`
 
@@ -58,17 +64,24 @@ unprefixed tags here — that convention belongs to `zuraffa_ui`, a different re
 
 ## Coverage gate
 
-Not enabled yet. The fleet gate is `zuraffa_ci`'s `zci coverage` behind a
-one-line `scripts/check_coverage.sh` adapter. `zuraffa_ci 1.1.0` carries the
-Flutter runner, but `flutter test --coverage` writes relative lcov `SF:` paths
-(`SF:lib/src/...`) and the engine only measures records under the absolute
-package root, so it drops every one of them and reports a vacuous pass instead
-of a percentage (arrrrny/zuraffa_ci#64). The full rationale and the measured
-state live in `AGENTS.md`, section "The line-coverage gate: not enabled yet".
-The exemption row in `zuraffa_ci/doc/coverage-fleet.md` is updated together
-with the gate. The facade's behaviour is still gated by the emitted root widget
-tests, `verification/`'s widget tests, the strict emit diff, and the
-zero-override consumer gate.
+Enabled. `scripts/check_coverage.sh` is the one-line adapter over `zuraffa_ci`'s
+`zci coverage`, `coverage-floor.txt` is the committed floor (60.0), and
+`.github/workflows/ci.yaml` runs
+`bash scripts/check_coverage.sh --floor-file coverage-floor.txt`. Measured
+2026-12-21 on the macOS host: 700 / 1156 executable lines = 60.55 %. The floor
+is held half a point under that until an `ubuntu-latest` run records the Linux
+number; raise it, never lower it. The fleet record is
+`zuraffa_ci/doc/coverage-fleet.md`, and the full rationale lives in `AGENTS.md`,
+section "The line-coverage gate".
+
+## Proof, TDD evidence and mutation
+
+`ci.yaml` also runs `zfa proof check` and `zfa tdd verify --branch` at the
+self-host `zuraffa_codegen` pin. `mutation-scope.xml` (explicit scope),
+`scripts/mutation_gate.sh` and `.github/workflows/mutation.yml` carry the
+mutation gate: the diff slice on a PR, a sharded weekly sweep on master. See
+`AGENTS.md`, sections "The mutation gate" and "Proof, TDD evidence and
+release".
 
 ## Notes and gotchas
 

@@ -1,0 +1,13 @@
+# The line-coverage floor for this package's own lib/, read by
+# `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`.
+#
+# Measured 2026-12-21 through `zci coverage` (zuraffa_ci 1.5.1) on the macOS
+# host that implemented the gate: 700 / 1156 executable lines = 60.55 %.
+#
+# The floor is held half a point below that measurement until an
+# `ubuntu-latest` run records the Linux number: the fleet already documents a
+# per-OS delta (zuraffa: 59.97 % macOS vs 59.89 % linux_x64), and a floor set
+# exactly at the macOS figure would fail the ubuntu job on its first run for a
+# platform difference, not a regression. Raise it to the ubuntu measurement
+# (truncated to two decimals) once that run exists. A floor only ever moves up.
+60.0
