@@ -22,9 +22,9 @@
   (commits/tags/pushes `zuraffa`, then bumps and publishes `zuraffa_flutter` at
   the same version)
 - **The release train**: the `zuraffa_flutter` stop in `release-train.json`
-  (`arrrrny/zuraffa`) is `"release": null` (manual) today; wiring it to
-  `./scripts/publish.sh ${VERSION}` is pending until `arrrrny/zuraffa#2511`
-  lands. Until then release this repository with the standalone command above.
+  (`arrrrny/zuraffa`) runs `./scripts/publish.sh ${VERSION}` (wired by
+  `arrrrny/zuraffa` commit `0a860bc`, #2567), so the train releases this
+  repository with the standalone command above.
 - **GitHub binaries (optional)**: `~/Developer/zuraffa/scripts/release.sh <version>`
 - **Back to local path deps (optional)**: `~/Developer/zuraffa/scripts/restore_dev.sh`
 
