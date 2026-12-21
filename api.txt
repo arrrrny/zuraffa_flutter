@@ -2140,6 +2140,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     routeInformationParser (getter: ZfaRouteInformationParser)
     routerConfig (getter: RouterConfig<ZfaRouteState>)
     routerDelegate (getter: ZfaRouterDelegate)
+    dispose (method: void Function())
   ZfaAppVersionGate (class extends StatefulWidget, final):
     new (const constructor: ZfaAppVersionGate Function({Widget Function(BuildContext, AppVersionStatus)? blocked, required Widget child, required AppVersionGateService gate, Key? key}))
     blocked (getter: Widget Function(BuildContext, AppVersionStatus)?)
@@ -2447,9 +2448,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (constructor: ZfaDeepLinkBuffer Function({required String homePath}))
     hasPending (getter: bool)
     homePath (getter: String)
-    pending (getter: List<String>)
-    park (method: String Function(String))
-    take (method: String? Function())
+    pending (getter: List<ZfaRouteState>)
+    park (method: String Function(ZfaRouteState))
+    take (method: ZfaRouteState? Function())
   ZfaDefaultController (class<D extends ZorphyEntityBase<Object?>, U extends ZfaUseCase<ZorphyIntentBase, D>> extends ZfaController<ZfaFeatureState<D>, ZorphyIntentBase, D>, final):
     new (constructor: ZfaDefaultController<D, U> Function({required ZorphyEntityDescriptor<D> descriptor, required Object owner, required U useCase}))
     featureState (getter: ZfaFeatureState<D>)
@@ -3527,6 +3528,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     new (constructor: ZfaRouteInformationProvider Function({required String initialLocation}))
     value (getter: RouteInformation)
     addListener (method: void Function(void Function()))
+    dispose (method: void Function())
     removeListener (method: void Function(void Function()))
     routerReportsNewRouteInformation (method: void Function(RouteInformation, {RouteInformationReportingType type = RouteInformationReportingType.navigate}))
     setRouteInformation (method: void Function(RouteInformation))
@@ -3551,6 +3553,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     path (getter: String)
     expand (method: String? Function(Map<String, String>))
     match (method: Map<String, String>? Function(String))
+    select (method: Map<String, String> Function(Map<String, String>))
   ZfaRouteState (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
     descriptor (static const getter: ZorphyValueDescriptor<ZfaRouteState>)
     ingressPointer (static const getter: String = '/ingress')
@@ -3921,7 +3924,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     path (getter: String)
     redirect (getter: Future<String?> Function(ZfaRouteState, ZfaContext)?)
   ZfaTabShellNavigator (class extends StatelessWidget, final):
-    new (const constructor: ZfaTabShellNavigator Function({required List<ZfaRouteState> branchStates, required int currentIndex, Key? key, required Map<String, GlobalKey<NavigatorState>> navigatorKeys, List<NavigatorObserver> observers = [], void Function(int)? onTabSelected, required ZfaRouteState state, required List<ZfaTabDestination> tabs}))
+    new (const constructor: ZfaTabShellNavigator Function({List<ZfaRouteState> branchStates = [], required int currentIndex, Key? key, required Map<String, GlobalKey<NavigatorState>> navigatorKeys, List<NavigatorObserver> observers = [], void Function(int)? onTabSelected, required ZfaRouteState state, required List<ZfaTabDestination> tabs}))
     branchStates (getter: List<ZfaRouteState>)
     currentIndex (getter: int)
     navigatorKeys (getter: Map<String, GlobalKey<NavigatorState>>)
