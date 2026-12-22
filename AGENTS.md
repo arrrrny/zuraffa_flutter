@@ -283,9 +283,9 @@ run [50764183892](https://github.com/arrrrny/zuraffa_flutter/actions/runs/507641
 per-OS delta the fleet documents elsewhere (`zuraffa` 59.97 % macOS vs 59.89 %
 linux_x64) is zero here, so the committed floor is **60.55**, the ubuntu
 measurement truncated to two decimals; raise it when coverage rises, never
-lower it. The fleet record is `zuraffa_ci/doc/coverage-fleet.md` (its
-zuraffa_flutter row still reads pending #105 / floor 60.0 on master;
-`arrrrny/zuraffa_ci#193` updates it).
+lower it. The fleet record is `zuraffa_ci/doc/coverage-fleet.md`; its
+zuraffa_flutter row is measured (60.55 % on macOS, `ubuntu-latest` and
+`linux_x64`) since `arrrrny/zuraffa_ci#193` merged.
 
 ## The mutation gate
 

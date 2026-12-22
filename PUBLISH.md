@@ -17,14 +17,20 @@
   `scripts/publish.sh <version>` (from this checkout, on `master`) — makes the
   release commit and `v<version>` tag, then runs the full CI gate in a pristine
   clone of that exact commit before `dart pub publish`. `--dry-run` gates a
-  local clone and runs `dart pub publish --dry-run` instead.
+  local clone and runs `dart pub publish --dry-run` instead. **An unattended
+  run needs `--yes`**: after the gate passes the script pushes the branch and
+  tag first, then prompts before publishing, so with stdin closed the `read`
+  fails under `set -e` and the refs stay on origin without a pub.dev release.
 - **Release core + this package together**: `~/Developer/zuraffa/scripts/publish.sh <version>`
   (commits/tags/pushes `zuraffa`, then bumps and publishes `zuraffa_flutter` at
   the same version)
 - **The release train**: the `zuraffa_flutter` stop in `release-train.json`
-  (`arrrrny/zuraffa`) is `"release": null` (manual) today; wiring it to
-  `./scripts/publish.sh ${VERSION}` is pending until `arrrrny/zuraffa#2511`
-  lands. Until then release this repository with the standalone command above.
+  (`arrrrny/zuraffa`) runs `./scripts/publish.sh ${VERSION}` (wired by
+  `arrrrny/zuraffa` commit `0a860bc`, #2567), so the train drives this
+  repository with the standalone command above. **It does not yet release it
+  unattended**: the stop's invocation carries no `--yes`, so until
+  `arrrrny/zuraffa` adds it the train can push the refs and then abort at the
+  publish prompt (see the `--yes` note above).
 - **GitHub binaries (optional)**: `~/Developer/zuraffa/scripts/release.sh <version>`
 - **Back to local path deps (optional)**: `~/Developer/zuraffa/scripts/restore_dev.sh`
 
