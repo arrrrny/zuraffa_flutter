@@ -39,3 +39,7 @@ dev_dependencies:
 # Fleet dev policy: xml pinned to the latest release; sibling fleet
 # checkouts resolve not-yet-published constraints locally.
 # dependency_overrides are stripped on publish.
+
+# Fleet dev policy: xml pinned to the latest release; sibling fleet
+# checkouts resolve not-yet-published constraints locally.
+# dependency_overrides are stripped on publish.
