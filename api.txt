@@ -3194,6 +3194,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     idempotencyKey (method: String Function([String?]))
     memoize (method: Future<T> Function<T>({required Future<T> Function() compute, required T Function(Map<String, Object?>) fromWire, required String key, required Map<String, Object?> Function(T) toWire}))
     renewLease (method: Future<bool> Function())
+    withLeaseRenewal (method: Future<Result<R, AppFailure>> Function<R>(Future<Result<R, AppFailure>> Function(), {Duration? interval}))
   ZfaPiiRedactionPolicy (class extends Object, final, immutable):
     new (const constructor: ZfaPiiRedactionPolicy Function({Map<String, Set<String>> redactedFieldsByType = {}, Set<String> sensitiveKeyFragments = {'authorization', 'cookie', 'credential', 'password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'session', 'email', 'phone', 'iban', 'cardnumber', 'ssn', 'passport'}}))
     redactedFieldsByType (getter: Map<String, Set<String>>)
@@ -4097,7 +4098,9 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     maxDelay (getter: Duration?)
     delayFor (method: Duration Function({required int attempt, Duration? retryAfter, required String taskId}))
   ZfaTaskRunner (class extends Object, final):
+    minLeaseRenewalInterval (static const getter: Duration = Duration(milliseconds: 10), visible for testing)
     childLeaseRenewalInterval (static method: Duration Function(Duration), visible for testing)
+    phaseLeaseRenewalInterval (static method: Duration Function(Duration), visible for testing)
     new (constructor: ZfaTaskRunner Function({ZfaConnectivityService? connectivity, Duration leaseDuration = Duration(seconds: 30), int maxPausedFlushes = 1024, required String ownerId, ZfaTaskRegistry? registry, ZfaTaskRetryPolicy retryPolicy = ZfaTaskRetryPolicy.noRetry(), required ZfaTaskStorage storage, TelemetryInstrumentation? telemetry}))
     inFlightTaskCount (getter: int, visible for testing)
     leaseDuration (getter: Duration)
@@ -4327,9 +4330,10 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     or (method: ZorphyFilter<T> Function(ZorphyFilter<T>))
     toWire (method: Map<String, Object?> Function())
   ZorphyIntent (class extends Object, final):
-    new (const constructor: ZorphyIntent Function({String discriminator = 'kind', List<Type> explicitSubTypes = [], String? name, required bool replaySafe}))
+    new (const constructor: ZorphyIntent Function({String discriminator = 'kind', List<Type> explicitSubTypes = [], List<Symbol>? identity, String? name, required bool replaySafe}))
     discriminator (getter: String)
     explicitSubTypes (getter: List<Type>)
+    identity (getter: List<Symbol>?)
     name (getter: String?)
     replaySafe (getter: bool)
   ZorphyIntentBase (class extends Object implements ZorphyPolymorphicBase, abstract, interface)
@@ -4365,7 +4369,7 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     base64Of (static method: String? Function(List<int>?))
     describe (static method: String Function(Object?))
     entityTypeOf (static method: String? Function(Map<String, Object?>))
-    enumByName (static method: E? Function<E extends Enum>(List<E>, Object?, String, List<FieldViolation>))
+    enumByName (static method: E? Function<E extends Enum>(List<E>, Object?, String, List<FieldViolation>, {ZorphyWireMode mode = ZorphyWireMode.tolerant, E? unknownValue}))
     fieldValue (static method: Object? Function(Object?, String, List<FieldViolation>))
     listDelta (static method: ListPatchDelta<E>? Function<E>(Object?, String, List<FieldViolation>, E? Function(Object?, String, List<FieldViolation>)))
     listValue (static method: List<E>? Function<E>(Object?, String, List<FieldViolation>, E? Function(Object?, String, List<FieldViolation>)))
