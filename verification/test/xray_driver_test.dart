@@ -67,9 +67,18 @@ final class _HarnessState extends State<_Harness> {
           builder: (context) => TextButton(
             onPressed: () => showDialog<void>(
               context: context,
-              builder: (_) => const ZfaContractMarker(
-                contractId: 'dialog.hello',
-                child: Text('dialog body'),
+              builder: (_) => const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ZfaContractMarker(
+                    contractId: 'dialog.hello',
+                    child: Text('dialog body'),
+                  ),
+                  // Unmarked on purpose: capture must report this plain
+                  // widget as its own node, not fold its text into the
+                  // marker above.
+                  Text('dialog plain copy'),
+                ],
               ),
             ),
             child: const Text('open dialog'),
@@ -169,10 +178,22 @@ void main() {
       await tester.tap(find.text('open dialog'));
       await tester.pumpAndSettle();
 
-      final node = _capture(tester).byContractId['dialog.hello']!;
+      final snapshot = _capture(tester);
+      final node = snapshot.byContractId['dialog.hello']!;
       expect(node.resolvedText, 'dialog body');
       expect(node.layer, 'overlay');
       expect(node.bounds, isNotNull);
+
+      // The unmarked widget beside the marker is discovered as a separate
+      // node of its own, not as text aggregated into the marker node.
+      final plain = snapshot.nodes
+          .where((candidate) => candidate.resolvedText == 'dialog plain copy')
+          .toList();
+      expect(plain, isNotEmpty);
+      expect(
+        plain.every((candidate) => candidate.contractId != 'dialog.hello'),
+        isTrue,
+      );
     });
 
     testWidgets('discovers an open showModalBottomSheet overlay', (
