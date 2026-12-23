@@ -19,6 +19,11 @@ dev.59 release: zorphy 3.11.0, zuraffa_ci 1.5.4, mutation_test 2.0.3, mutation_g
 
 ### Changed
 
+- **Re-emitted from `zuraffa_core` 8.0.0-dev.63 with `zuraffa_codegen`
+  8.0.0-dev.63**: `ZuraffaAppRunner` gains the optional `xrayRegistrar`
+  (`ZfaXrayUiRegistrar`) attach/detach seam, guarded by `!kReleaseMode`, and the
+  new `zuraffa_flutter_testing` entrypoint exposes the widget and VM-service E2E
+  drivers (#110).
 - **`ZfaTabShellNavigator.branchStates` is optional** (`const <ZfaRouteState>[]`
   by default): a caller with no resolved branches builds every tab from
   `state`, so existing construction sites keep compiling. The router delegate
