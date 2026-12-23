@@ -31,3 +31,19 @@ dev_dependencies:
   # Layer 3 boundary keeps it out), but the composition proof drives a real
   # GoRouter through ZuraffaAppRunner. Never add this to the root pubspec.
   go_router: ^16.3.0
+  # Integration-test-only: the live X-Ray Element walker and programmatic UI
+  # action handler live in the UI kit (zuraffa_ui#266), which consumes this
+  # facade. The X-Ray acceptance test (arrrrny/zuraffa_flutter#110) drives
+  # them against a real mounted tree from this harness. Never add this to the
+  # root pubspec: the facade declares the registrar seam, it does not import
+  # the kit.
+  zuraffa_ui: ^8.0.0-dev.61
+
+# The X-Ray acceptance harness drives `zuraffa_ui` (which consumes the facade
+# from pub.dev) against THIS checkout's facade. Pub unifies a package to one
+# source per resolution, so the path source this harness already uses for
+# `zuraffa_flutter` is restated here for the whole graph. Harness-only: the
+# root facade pubspec stays override-free (tools/flutter_smoke_gate.sh).
+dependency_overrides:
+  zuraffa_flutter:
+    path: ..
