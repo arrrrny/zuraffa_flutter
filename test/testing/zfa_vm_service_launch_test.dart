@@ -56,9 +56,11 @@ void _killRecordedPid(String pidFile) {
 /// success test drives: `getVM`, `getIsolate` (success and RPCError) and the
 /// `ext.zuraffa.describe` extension.
 final class _FakeVmService {
-  _FakeVmService._(this._server);
+  _FakeVmService._(this._server, {required this.noFlutterIsolates});
 
   final HttpServer _server;
+
+  final bool noFlutterIsolates;
 
   StreamSubscription<HttpRequest>? _subscription;
 
@@ -72,9 +74,9 @@ final class _FakeVmService {
 
   Uri get vmServiceUri => Uri.parse('http://127.0.0.1:$port/token=/');
 
-  static Future<_FakeVmService> start() async {
+  static Future<_FakeVmService> start({bool noFlutterIsolates = false}) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final fake = _FakeVmService._(server);
+    final fake = _FakeVmService._(server, noFlutterIsolates: noFlutterIsolates);
     fake._subscription = server.listen(fake._handle);
     return fake;
   }
@@ -113,20 +115,22 @@ final class _FakeVmService {
         'result': <String, Object?>{
           'type': 'VM',
           'name': 'vm',
-          'isolates': <Object?>[
-            <String, Object?>{
-              'type': '@Isolate',
-              'id': 'isolates/1',
-              'name': 'main',
-              'isSystemIsolate': false,
-            },
-            <String, Object?>{
-              'type': '@Isolate',
-              'id': 'isolates/2',
-              'name': 'vm-service',
-              'isSystemIsolate': true,
-            },
-          ],
+          'isolates': noFlutterIsolates
+              ? <Object?>[]
+              : <Object?>[
+                  <String, Object?>{
+                    'type': '@Isolate',
+                    'id': 'isolates/1',
+                    'name': 'main',
+                    'isSystemIsolate': false,
+                  },
+                  <String, Object?>{
+                    'type': '@Isolate',
+                    'id': 'isolates/2',
+                    'name': 'vm-service',
+                    'isSystemIsolate': true,
+                  },
+                ],
         },
       };
     }
@@ -292,6 +296,41 @@ exit 3
     },
   );
 
+  test('connect surfaces the no-Flutter-isolate diagnostic', () async {
+    final fake = await _FakeVmService.start(noFlutterIsolates: true);
+    addTearDown(fake.close);
+    final driver = await ZfaVmServiceE2eDriver.connect(fake.vmServiceUri);
+
+    try {
+      await expectLater(
+        driver.call('describe'),
+        throwsA(
+          isA<ZfaE2eUnavailable>().having(
+            (error) => error.fixHint,
+            'fixHint',
+            allOf(contains('ext.zuraffa.*'), contains('ext.flutter.*')),
+          ),
+        ),
+      );
+    } finally {
+      await driver.close();
+    }
+    await fake.closed.future.timeout(const Duration(seconds: 5));
+  });
+
+  test('zfaVmServiceWebSocketUri completes a path without trailing slash', () {
+    expect(
+      zfaVmServiceWebSocketUri(Uri.parse('http://127.0.0.1:1234/abc='))
+          .toString(),
+      'ws://127.0.0.1:1234/abc=/ws',
+    );
+    expect(
+      zfaVmServiceWebSocketUri(Uri.parse('ws://127.0.0.1:1234/abc='))
+          .toString(),
+      'ws://127.0.0.1:1234/abc=/ws',
+    );
+  });
+
   test('selectMainFlutterIsolate skips kernel-worker service isolates', () {
     expect(
       selectMainFlutterIsolate(const <ZfaVmIsolate>[
@@ -311,8 +350,8 @@ exit 3
       await dir.delete(recursive: true);
     });
     final script = await _makeExecutable(dir, '''
-echo \$\$ > "$pidFile"
 trap 'printf "%s\\n" killed > "$killFile"; exit 0' TERM
+echo \$\$ > "$pidFile"
 printf 'no banner here\\n'
 while true; do sleep 0.05; done
 ''');
@@ -321,7 +360,7 @@ while true; do sleep 0.05; done
     await expectLater(
       ZfaVmServiceE2eDriver.launch(
         executable: script,
-        timeout: const Duration(milliseconds: 300),
+        timeout: const Duration(seconds: 2),
         onOutput: outputs.add,
       ),
       throwsA(isA<TimeoutException>()),
