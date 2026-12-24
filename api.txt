@@ -3,8 +3,8 @@ environment:
   sdk: ^3.14.0
 package:zuraffa_flutter/zuraffa_flutter.dart:
   kZfaPluginApiVersion (static const getter: int = 1)
-  packageVersion (static const getter: String = '8.0.0-dev.63')
-  version (static const getter: String = '8.0.0-dev.63')
+  packageVersion (static const getter: String = '8.0.0-dev.64')
+  version (static const getter: String = '8.0.0-dev.64')
   zfaDefaultSensitiveKeyFragments (static const getter: Set<String> = {'authorization', 'cookie', 'credential', 'password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'session', 'email', 'phone', 'iban', 'cardnumber', 'ssn', 'passport'})
   zfaIncidentBundleSchemaVersion (static const getter: String = 'zfa.trace.v1')
   zfaIso4217MinorUnits (static const getter: Map<String, int> = {'BIF': 0, 'CLP': 0, 'DJF': 0, 'GNF': 0, 'ISK': 0, 'JPY': 0, 'KMF': 0, 'KRW': 0, 'PYG': 0, 'RWF': 0, 'UGX': 0, 'UYI': 0, 'VND': 0, 'VUV': 0, 'XAF': 0, 'XOF': 0, 'XPF': 0, 'BHD': 3, 'IQD': 3, 'JOD': 3, 'KWD': 3, 'LYD': 3, 'OMR': 3, 'TND': 3, 'CLF': 4, 'UYW': 4})
@@ -5025,86 +5025,86 @@ package:zorphy_annotation/src/zorphy_query_predicates.dart:
   ZorphySort (referenced)
 package:zorphy_annotation/src/zorphy_wire_mode.dart:
   ZorphyWireMode (see above)
-package:zuraffa/src/data/providers/clock_scheduler_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/clock_scheduler_provider.dart (^8.0.0-dev.64):
   ClockSchedulerProvider (see above)
-package:zuraffa/src/data/providers/file_key_value_store_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/file_key_value_store_provider.dart (^8.0.0-dev.64):
   FileKeyValueStoreProvider (see above)
   FileRowsReader (see above)
   FileRowsWriter (see above)
-package:zuraffa/src/data/providers/in_memory_key_value_store_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/in_memory_key_value_store_provider.dart (^8.0.0-dev.64):
   InMemoryKeyValueStoreProvider (see above)
-package:zuraffa/src/data/providers/in_memory_session_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/in_memory_session_provider.dart (^8.0.0-dev.64):
   InMemorySessionProvider (see above)
-package:zuraffa/src/data/providers/map_i18n_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/map_i18n_provider.dart (^8.0.0-dev.64):
   MapI18nProvider (see above)
-package:zuraffa/src/data/providers/persisted_session_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/persisted_session_provider.dart (^8.0.0-dev.64):
   PersistedSessionProvider (see above)
-package:zuraffa/src/data/providers/process_idempotency_owner_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/process_idempotency_owner_provider.dart (^8.0.0-dev.64):
   ProcessIdempotencyOwnerProvider (see above)
-package:zuraffa/src/data/providers/seeded_random_id_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/seeded_random_id_provider.dart (^8.0.0-dev.64):
   SeededRandomIdProvider (see above)
-package:zuraffa/src/data/providers/sha256_crypto_hash_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/sha256_crypto_hash_provider.dart (^8.0.0-dev.64):
   Sha256CryptoHashProvider (see above)
-package:zuraffa/src/data/providers/system_clock_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/system_clock_provider.dart (^8.0.0-dev.64):
   SystemClockProvider (see above)
-package:zuraffa/src/data/providers/uuid_random_id_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/uuid_random_id_provider.dart (^8.0.0-dev.64):
   UuidRandomIdProvider (see above)
-package:zuraffa/src/data/providers/virtual_clock_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/data/providers/virtual_clock_provider.dart (^8.0.0-dev.64):
   VirtualClockProvider (see above)
-package:zuraffa/src/di/zfa_container.dart (^8.0.0-dev.63):
+package:zuraffa/src/di/zfa_container.dart (^8.0.0-dev.64):
   ZfaContainer (see above)
-package:zuraffa/src/di/zuraffa_bootstrap.dart (^8.0.0-dev.63):
+package:zuraffa/src/di/zuraffa_bootstrap.dart (^8.0.0-dev.64):
   ZfaStartupReport (see above)
   ZuraffaBootstrap (see above)
-package:zuraffa/src/infrastructure/durable/jsonl_durable_storage.dart (^8.0.0-dev.63):
+package:zuraffa/src/infrastructure/durable/jsonl_durable_storage.dart (^8.0.0-dev.64):
   JsonlDurableStorage (see above)
-package:zuraffa/src/infrastructure/durable/sqlite_durable_storage.dart (^8.0.0-dev.63):
+package:zuraffa/src/infrastructure/durable/sqlite_durable_storage.dart (^8.0.0-dev.64):
   SqliteDurableStorage (see above)
-package:zuraffa/src/link/in_process_zfa_link.dart (^8.0.0-dev.63):
+package:zuraffa/src/link/in_process_zfa_link.dart (^8.0.0-dev.64):
   InProcessZfaLink (see above)
-package:zuraffa/src/link/isolate_zfa_link.dart (^8.0.0-dev.63):
+package:zuraffa/src/link/isolate_zfa_link.dart (^8.0.0-dev.64):
   IsolateZfaLinkAdapter (see above)
-package:zuraffa/src/link/socket_zfa_link.dart (^8.0.0-dev.63):
+package:zuraffa/src/link/socket_zfa_link.dart (^8.0.0-dev.64):
   SocketZfaLinkAdapter (see above)
-package:zuraffa/src/persistence/file_wal_store_datasource.dart (^8.0.0-dev.63):
+package:zuraffa/src/persistence/file_wal_store_datasource.dart (^8.0.0-dev.64):
   FileWalStoreDataSource (see above)
-package:zuraffa/src/persistence/in_memory_store_datasource.dart (^8.0.0-dev.63):
+package:zuraffa/src/persistence/in_memory_store_datasource.dart (^8.0.0-dev.64):
   InMemoryStoreDataSource (see above)
-package:zuraffa/src/persistence/persistent_rows.dart (^8.0.0-dev.63):
+package:zuraffa/src/persistence/persistent_rows.dart (^8.0.0-dev.64):
   FileWalRows (see above)
   PersistentStoreRows (see above)
   WalCorruption (see above)
-package:zuraffa/src/persistence/persistent_store_adapter.dart (^8.0.0-dev.63):
+package:zuraffa/src/persistence/persistent_store_adapter.dart (^8.0.0-dev.64):
   PersistentStoreDataSource (see above)
-package:zuraffa/src/persistence/sqlite_store_datasource.dart (^8.0.0-dev.63):
+package:zuraffa/src/persistence/sqlite_store_datasource.dart (^8.0.0-dev.64):
   SqliteStoreDataSource (see above)
-package:zuraffa/src/runtime/zfa_app_version_gate_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_app_version_gate_provider.dart (^8.0.0-dev.64):
   AppVersionGateProvider (see above)
-package:zuraffa/src/runtime/zfa_compute_pool_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_compute_pool_provider.dart (^8.0.0-dev.64):
   IsolateComputePool (see above)
-package:zuraffa/src/runtime/zfa_connectivity_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_connectivity_provider.dart (^8.0.0-dev.64):
   ZfaConnectivityProvider (see above)
-package:zuraffa/src/runtime/zfa_feature_flag_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_feature_flag_provider.dart (^8.0.0-dev.64):
   FeatureFlagProvider (see above)
-package:zuraffa/src/runtime/zfa_flight_recorder_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_flight_recorder_provider.dart (^8.0.0-dev.64):
   FileFlightRecorderArchive (see above)
   ZfaFlightRecorderProvider (see above)
-package:zuraffa/src/runtime/zfa_market_context_provider.dart (^8.0.0-dev.63):
+package:zuraffa/src/runtime/zfa_market_context_provider.dart (^8.0.0-dev.64):
   ZfaMarketContextProvider (see above)
-package:zuraffa/src/sync/graphql_sync_transport.dart (^8.0.0-dev.63):
+package:zuraffa/src/sync/graphql_sync_transport.dart (^8.0.0-dev.64):
   GraphQLSyncTransport (see above)
-package:zuraffa/src/sync/http_json_sync_transport.dart (^8.0.0-dev.63):
+package:zuraffa/src/sync/http_json_sync_transport.dart (^8.0.0-dev.64):
   HttpJsonSyncTransport (see above)
-package:zuraffa/src/sync/in_memory_sync_transport.dart (^8.0.0-dev.63):
+package:zuraffa/src/sync/in_memory_sync_transport.dart (^8.0.0-dev.64):
   InMemorySyncTransport (see above)
-package:zuraffa/src/sync/zfa_sync_coordinator.dart (^8.0.0-dev.63):
+package:zuraffa/src/sync/zfa_sync_coordinator.dart (^8.0.0-dev.64):
   ZfaSyncCoordinator (see above)
   ZfaSyncRegistration (see above)
-package:zuraffa/src/sync/zfa_sync_report.dart (^8.0.0-dev.63):
+package:zuraffa/src/sync/zfa_sync_report.dart (^8.0.0-dev.64):
   ZfaSyncEntityReport (see above)
   ZfaSyncOutcome (see above)
   ZfaSyncReport (see above)
-package:zuraffa/src/version.dart (^8.0.0-dev.63):
+package:zuraffa/src/version.dart (^8.0.0-dev.64):
   packageVersion (see above)
   version (see above)
 package:zuraffa_core/src/durable/background/zfa_background_run_outcome.dart:

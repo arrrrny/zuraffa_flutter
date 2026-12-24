@@ -8,7 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: ^8.0.0-dev.63
+  zuraffa: ^8.0.0-dev.64
   # The emitted `zuraffa_flutter_testing` drivers import the Flutter test
   # framework and the VM service, so the emitter declares both runtime
   # dependencies of the facade.
