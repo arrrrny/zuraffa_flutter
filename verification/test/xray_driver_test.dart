@@ -268,24 +268,72 @@ void main() {
       final after = _firstMatch(handler, <String, Object?>{
         'contractId': 'row.40',
       });
-      expect((after['bounds']! as Map<String, Object?>)['y'], lessThan(600));
+      final bounds = after['bounds']! as Map<String, Object?>;
+      final rowRect = Rect.fromLTWH(
+        (bounds['x']! as num).toDouble(),
+        (bounds['y']! as num).toDouble(),
+        (bounds['width']! as num).toDouble(),
+        (bounds['height']! as num).toDouble(),
+      );
+      final viewport = tester.getRect(find.byType(SingleChildScrollView));
+      expect(rowRect.left, greaterThanOrEqualTo(viewport.left));
+      expect(rowRect.top, greaterThanOrEqualTo(viewport.top));
+      expect(rowRect.right, lessThanOrEqualTo(viewport.right));
+      expect(rowRect.bottom, lessThanOrEqualTo(viewport.bottom));
       expect(after['scrollable'], isTrue);
     });
 
     testWidgets('waitFor resolves once the UI matches', (tester) async {
       final handler = await pump(tester);
+      var completed = false;
+      final waiting = handler
+          .act(<String, Object?>{
+            'action': 'waitFor',
+            'contractId': 'row.counter',
+            'text': 'taps 1',
+          })
+          .then((result) {
+            completed = true;
+            return result;
+          });
+
+      // The text still reads "taps 0": waitFor must keep polling rather than
+      // answer success immediately.
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(completed, isFalse);
+      expect(
+        _firstMatch(handler, <String, Object?>{
+          'contractId': 'row.counter',
+        })['resolvedText'],
+        'taps 0',
+      );
+
       await _act(tester, handler, <String, Object?>{
         'action': 'tap',
         'contractId': 'row.counter',
       });
-
-      final result = await handler.act(<String, Object?>{
-        'action': 'waitFor',
-        'contractId': 'row.counter',
-        'text': 'taps 1',
-      });
+      await tester.pump(const Duration(milliseconds: 100));
+      final result = await waiting;
 
       expect(result['ok'], isTrue, reason: '${result['error']}');
+    });
+
+    testWidgets('waitFor reports no success when the text never matches', (
+      tester,
+    ) async {
+      final handler = await pump(tester);
+
+      final pending = handler.act(<String, Object?>{
+        'action': 'waitFor',
+        'contractId': 'row.counter',
+        'text': 'taps 99',
+        'timeoutMs': 150,
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+      final result = await pending;
+
+      expect(result['ok'], isFalse);
+      expect('${result['error']}', contains('timed out'));
     });
 
     testWidgets('a release-mode handler refuses and captures nothing', (
@@ -297,11 +345,14 @@ void main() {
         mode: ZfaXrayBuildMode.release,
       );
 
-      final acted = await handler.act(<String, Object?>{
+      final pending = handler.act(<String, Object?>{
         'action': 'tap',
         'contractId': 'row.counter',
       });
+      await tester.pump();
+      final acted = await pending;
       expect(acted['ok'], isFalse);
+      expect(find.text('taps 0'), findsOneWidget);
       expect(
         handler.query(<String, Object?>{'contractId': 'row.counter'}),
         <String, Object?>{'count': 0, 'matches': <Object?>[]},
