@@ -1,3 +1,8 @@
+## 8.0.0-dev.65 - 2026-12-25
+
+### Change
+- Release 8.0.0-dev.65: re-emit the facade with zuraffa_codegen 8.0.0-dev.65 against zuraffa_core 8.0.0-dev.65. Carries ZfaFlutterXrayDriver and HydrateFacet (#110/#111, PR #112 emitters, zuraffa_codegen#1709) alongside ZfaE2eDriver / ZfaWidgetE2eDriver / ZfaVmServiceE2eDriver / waitForTaskIdle.
+
 ## 8.0.0-dev.64 - 2026-12-24
 
 ### Change

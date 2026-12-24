@@ -758,10 +758,10 @@ packages:
     dependency: transitive
     description:
       name: zuraffa
-      sha256: "54be405acca6447cab3616ea18f768d51630094a58abbaee578dd32dafeaab38"
+      sha256: aef0a54fe5849f30d9d161471e0432df568ef2d91b00b22c9c0f93f4ea276898
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.64"
+    version: "8.0.0-dev.65"
   zuraffa_ast:
     dependency: transitive
     description:
@@ -774,17 +774,17 @@ packages:
     dependency: transitive
     description:
       name: zuraffa_core
-      sha256: "7e4f675ed1273c546d49a075d612c13c449048b70b6e3db99da126c84abff7b1"
+      sha256: "1510b1ca4ab886228ecc71625ce2be54402e11b18ed4cd4d1f88753450dffa29"
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.64"
+    version: "8.0.0-dev.65"
   zuraffa_flutter:
     dependency: "direct main"
     description:
       path: ".."
       relative: true
     source: path
-    version: "8.0.0-dev.64"
+    version: "8.0.0-dev.65"
   zuraffa_ui:
     dependency: "direct dev"
     description:
