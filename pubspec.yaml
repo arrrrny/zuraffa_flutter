@@ -1,6 +1,6 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.63
+version: 8.0.0-dev.64
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
   sdk: ^3.14.0
@@ -9,10 +9,14 @@ dependencies:
   flutter:
     sdk: flutter
   zuraffa: ^8.0.0-dev.63
-dev_dependencies:
-  zuraffa_ci: ^1.5.7
+  # The emitted `zuraffa_flutter_testing` drivers import the Flutter test
+  # framework and the VM service, so the emitter declares both runtime
+  # dependencies of the facade.
   flutter_test:
     sdk: flutter
+  vm_service: ^15.4.0
+dev_dependencies:
+  zuraffa_ci: ^1.5.7
   flutter_lints: ^6.0.0
   # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
   # fleet's reusable workflow, whose steps run both from THIS package's own
