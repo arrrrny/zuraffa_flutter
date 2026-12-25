@@ -19,3 +19,4 @@ export 'package:zuraffa_core/durable.dart'
 export 'src/zfa_background.dart';
 export 'src/json_file_storage.dart';
 export 'src/method_channel_platform.dart';
+export 'src/zfa_background_module.dart';

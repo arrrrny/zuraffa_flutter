@@ -61,8 +61,9 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
           entry.key.toString(): _copyValue(entry.value),
       };
     }
-    if (value is List)
+    if (value is List) {
       return <Object?>[for (final item in value) _copyValue(item)];
+    }
     return value;
   }
 

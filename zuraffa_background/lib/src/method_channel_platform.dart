@@ -56,6 +56,13 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   Future<void> cancelAll() =>
       _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
 
+  @override
+  Future<void> dispose() async {
+    // Detach the method-call handler so no late OS reply lands on a released
+    // platform; idempotent (a second call is a no-op).
+    _channel.setMethodCallHandler(null);
+  }
+
   Future<Object?> _handleCall(MethodCall call) async {
     switch (call.method) {
       case 'reportOutcome':

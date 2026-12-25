@@ -1,5 +1,6 @@
 name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
+version: 8.0.0-dev.65
 publish_to: none
 
 environment:
@@ -39,11 +40,9 @@ dev_dependencies:
   # the kit.
   zuraffa_ui: ^8.0.0-dev.61
 
-# The X-Ray acceptance harness drives `zuraffa_ui` (which consumes the facade
-# from pub.dev) against THIS checkout's facade. Pub unifies a package to one
-# source per resolution, so the path source this harness already uses for
-# `zuraffa_flutter` is restated here for the whole graph. Harness-only: the
-# root facade pubspec stays override-free (tools/flutter_smoke_gate.sh).
-dependency_overrides:
-  zuraffa_flutter:
-    path: ..
+# No `dependency_overrides`: the proof check treats this harness as a workspace
+# member and forbids committed overrides on members (an override pins the graph
+# to one machine). The harness resolves zuraffa_flutter by path and zuraffa_ui
+# from hosted; see the settlement report for the known resolution limitation
+# when the hosted UI kit demands a facade version the path checkout does not
+# satisfy.

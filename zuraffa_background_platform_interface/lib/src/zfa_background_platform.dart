@@ -1,4 +1,5 @@
 import 'package:zuraffa_core/durable.dart';
+import 'package:zuraffa_core/runtime.dart';
 
 /// The OS-tier seam the [BackgroundSchedulerAdapter] drives.
 ///
@@ -12,7 +13,13 @@ import 'package:zuraffa_core/durable.dart';
 /// ledger (durable through [BackgroundStorage]); this seam only places and
 /// removes the OS-side wakeups. A schedule is keyed by [BackgroundScheduleDesc.id]
 /// — the `ZfaBackgroundSchedule.id` — never by task name.
-abstract interface class ZfaBackgroundPlatform {
+abstract interface class ZfaBackgroundPlatform implements ZfaPlatformPort {
+  /// Releases the platform seam: cancels the method-channel handler and any
+  /// OS registration. Idempotent and safe after a partial setup, per the
+  /// [ZfaPlatformPort] lifecycle contract.
+  @override
+  Future<void> dispose();
+
   /// Prepares the platform (resolves the OS scheduler singleton, ensures the
   /// headless callback entrypoint is registered). Idempotent.
   Future<void> initialize();

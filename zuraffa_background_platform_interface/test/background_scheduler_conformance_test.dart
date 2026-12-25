@@ -41,6 +41,9 @@ class _InMemoryBackgroundPlatform implements ZfaBackgroundPlatform {
     cancelAllCalls++;
     scheduled.clear();
   }
+
+  @override
+  Future<void> dispose() async => scheduled.clear();
 }
 
 ZfaContext _liveContext() => ZfaContext.root();
@@ -190,6 +193,9 @@ class _ReplacingPlatform implements ZfaBackgroundPlatform {
 
   @override
   Future<void> cancelAll() async => scheduled.clear();
+
+  @override
+  Future<void> dispose() async => scheduled.clear();
 }
 
 /// The taxonomy keys on the exact runtime type name (`PlatformException`,
