@@ -29,7 +29,7 @@ import UIKit
 /// `qualityOfService`, `shouldDefer`). The Dart adapter is authoritative for
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
-final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
+final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallHandler {
   private var channel: FlutterMethodChannel?
   private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
   // id -> the live OS request/handle (observed by the Darwin test suite).
