@@ -1,6 +1,6 @@
 name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
-version: 8.0.0-dev.65
+version: 8.0.0-dev.66
 publish_to: none
 
 environment:

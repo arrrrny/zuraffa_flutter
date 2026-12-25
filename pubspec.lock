@@ -436,18 +436,18 @@ packages:
     dependency: transitive
     description:
       name: zorphy_annotation
-      sha256: c0abf96d0b358c27a634aefb90ba2b09cfbe6782c61467532aa18a11c884c28f
+      sha256: cbb6ff7fc53149f234d9af3762bab8a904c9908a58f7834cbadae3debaa0b02a
       url: "https://pub.dev"
     source: hosted
-    version: "3.11.3"
+    version: "3.11.4"
   zuraffa:
     dependency: "direct main"
     description:
       name: zuraffa
-      sha256: aef0a54fe5849f30d9d161471e0432df568ef2d91b00b22c9c0f93f4ea276898
+      sha256: "21bd2dd620e4961c19591b169fa5b78d9be7e844148af0bb3a8169a642fdad29"
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.65"
+    version: "8.0.0-dev.66"
   zuraffa_ci:
     dependency: "direct dev"
     description:
@@ -457,13 +457,13 @@ packages:
     source: hosted
     version: "1.5.7"
   zuraffa_core:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: zuraffa_core
-      sha256: "1510b1ca4ab886228ecc71625ce2be54402e11b18ed4cd4d1f88753450dffa29"
+      sha256: "58ef41000a64d6bb0219d55054c5d6c9e93502b2a951296acc99e34cab9a6a27"
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.0-dev.65"
+    version: "8.0.0-dev.66"
   zuraffa_mutation_gate:
     dependency: "direct dev"
     description:
