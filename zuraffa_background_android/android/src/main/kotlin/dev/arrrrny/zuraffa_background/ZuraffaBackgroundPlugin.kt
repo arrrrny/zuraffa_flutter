@@ -1,20 +1,27 @@
 package dev.arrrrny.zuraffa_background
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.BinaryMessenger
-import io.flutter.plugin.common.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import androidx.work.Operation
 import androidx.work.WorkManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The Android method-channel entry point. Dart places/removes wakeups through
  * this channel; the OS reports finished wakeups back over the same channel
  * (`reportOutcome`) and the app-facing glue routes them into the ledger.
  *
- * The work hook (`workHandler`) is the integration seam: the application (or
- * zik_zak's background graph) sets it to run the actual background work for a
- * wakeup. When unset, the worker parks the task for the foreground tier.
+ * The work hook (`workHandler`) is an optional native fast path; when unset
+ * the Dart `runWork` entrypoint runs the app's work (fix: a reachable work
+ * hook). With neither, the wakeup parks for the foreground tier without
+ * burning the retry budget. Outcomes are delivered on the Android main thread
+ * and the WorkManager Operation is observed before the channel answers.
  */
 class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private lateinit var channel: MethodChannel
@@ -23,17 +30,69 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   companion object {
     @Volatile private var channelRef: MethodChannel? = null
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     /// The integration hook: runs the background work for a wakeup and answers
-    /// a BackgroundRunOutcomeWire index. Set by the application.
+    /// a BackgroundRunOutcomeWire index. Set by the application. When unset,
+    /// the Dart `runWork` entrypoint runs the app's work (fix: reachable work
+    /// hook); with neither, the wakeup parks for the foreground tier.
     @Volatile
     var workHandler: ((taskId: String, taskName: String) -> Int)? = null
 
-    internal fun reportOutcome(taskId: String, outcomeCode: Int) {
-      channelRef?.invokeMethod("reportOutcome", mapOf("id" to taskId, "outcome" to outcomeCode))
+    /// Resolves a wakeup's outcome: the native hook when set, else the Dart
+    /// entrypoint, else park. Returns null only when there is no Flutter
+    /// engine attached (cold start) so the worker can requeue instead of
+    /// silently consuming the wakeup (fix).
+    internal fun resolveOutcome(taskId: String, taskName: String): Int? {
+      val channel = channelRef ?: return null
+      return try {
+        workHandler?.invoke(taskId, taskName)
+          ?: channel.invokeMethod<Int>(
+            "runWork",
+            mapOf("id" to taskId, "taskName" to taskName),
+          )
+          ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
+      } catch (error: Exception) {
+        // The Dart entrypoint is not installed (scheduling-only usage) or the
+        // engine tore down mid-flight: park rather than loop.
+        BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
+      }
+    }
+
+    /// Reports an outcome on the Android main thread (MethodChannel requires
+    /// the UI thread) and returns a latch so the worker can await delivery
+    /// before returning its WorkManager result. Null when no engine is
+    /// attached (fix: the nullable channel call must not be a recorded
+    /// outcome).
+    internal fun reportOutcome(taskId: String, outcomeCode: Int): CountDownLatch? {
+      val channel = channelRef ?: return null
+      val latch = CountDownLatch(1)
+      val message = mapOf("id" to taskId, "outcome" to outcomeCode)
+      mainHandler.post {
+        try {
+          channel.invokeMethod("reportOutcome", message)
+        } finally {
+          latch.countDown()
+        }
+      }
+      return latch
+    }
+
+    /// Waits for a WorkManager Operation before answering the channel: the
+    /// operation can fail asynchronously (e.g. a REPLACE over a stale
+    /// one-off), and runCatching around the enqueue does not establish
+    /// successful placement (fix).
+    private fun awaitOperation(operation: Operation, result: MethodChannel.Result) {
+      try {
+        operation.getResult().get()
+        result.success(null)
+      } catch (error: Exception) {
+        result.error("SCHEDULE_FAILED", "background operation failed: ${error.message}", null)
+      }
     }
   }
 
-  override fun onAttachedToEngine(binding: io.flutter.plugin.common.FlutterPluginBinding) {
+  override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     val messenger: BinaryMessenger = binding.binaryMessenger
     channel = MethodChannel(messenger, "zuraffa_background")
     channel.setMethodCallHandler(this)
@@ -42,7 +101,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     scheduler = BackgroundWorkScheduler(WorkManager.getInstance(context))
   }
 
-  override fun onDetachedFromEngine(binding: io.flutter.plugin.common.FlutterPluginBinding) {
+  override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
     channelRef = null
   }
@@ -53,7 +112,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       "initialize" -> result.success(null)
       "registerPeriodic" -> {
         if (args == null) return result.error("BAD_ARGS", "registerPeriodic needs a map", null)
-        runCatching {
+        val operation = runCatching {
           scheduler.schedulePeriodic(
             id = requiredString(args, "id"),
             taskName = requiredString(args, "taskName"),
@@ -64,12 +123,12 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             requiresCharging = args["requiresCharging"] as? Boolean ?: false,
             backoffPolicy = (args["backoffPolicy"] as? Number)?.toInt() ?: 0,
           )
-          result.success(null)
-        }.onFailure { result.error("SCHEDULE_FAILED", it.message, null) }
+        }.getOrElse { error -> return result.error("SCHEDULE_FAILED", error.message, null) }
+        awaitOperation(operation, result)
       }
       "registerOneOff" -> {
         if (args == null) return result.error("BAD_ARGS", "registerOneOff needs a map", null)
-        runCatching {
+        val operation = runCatching {
           scheduler.scheduleOneOff(
             id = requiredString(args, "id"),
             taskName = requiredString(args, "taskName"),
@@ -79,18 +138,16 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             requiresCharging = args["requiresCharging"] as? Boolean ?: false,
             backoffPolicy = (args["backoffPolicy"] as? Number)?.toInt() ?: 0,
           )
-          result.success(null)
-        }.onFailure { result.error("SCHEDULE_FAILED", it.message, null) }
+        }.getOrElse { error -> return result.error("SCHEDULE_FAILED", error.message, null) }
+        awaitOperation(operation, result)
       }
       "cancel" -> {
         val id = (args?.get("id") as? String)
         if (id == null) return result.error("BAD_ARGS", "cancel needs an id", null)
-        scheduler.cancel(id)
-        result.success(null)
+        awaitOperation(scheduler.cancel(id), result)
       }
       "cancelAll" -> {
-        scheduler.cancelAll()
-        result.success(null)
+        awaitOperation(scheduler.cancelAll(), result)
       }
       else -> result.notImplemented()
     }

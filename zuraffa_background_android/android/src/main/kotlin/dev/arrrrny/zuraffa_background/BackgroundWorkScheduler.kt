@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.PeriodicWorkRequest
+import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.Data
 import java.util.concurrent.TimeUnit
@@ -18,9 +19,11 @@ import java.util.concurrent.TimeUnit
  *
  * Contract notes:
  * - A periodic registration replaces any existing registration with the same
- *   id (`ExistingPeriodicWorkPolicy.UPDATE`); a one-off replaces too
- *   (`ExistingWorkPolicy.REPLACE`), so scheduling an existing id replaces it
- *   across kinds.
+ *   id (`ExistingPeriodicWorkPolicy.REPLACE`, which also replaces an existing
+ *   one-off); a one-off replaces too (`ExistingWorkPolicy.REPLACE`), so
+ *   scheduling an existing id replaces it across kinds. UPDATE is not used:
+ *   WorkManager 2.9.1 rejects it over an existing one-off. Both builders carry
+ *   a plugin tag so cancelAll cannot touch other plugins' work.
  * - Android's `PeriodicWorkRequest` floor is 15 minutes; a shorter periodic
  *   interval is clamped to that floor with a logged warning (WorkManager would
  *   reject it otherwise). The Dart contract still requires a positive interval.
@@ -40,7 +43,7 @@ internal class BackgroundWorkScheduler(
     requiresUnmetered: Boolean,
     requiresCharging: Boolean,
     backoffPolicy: Int,
-  ) {
+  ): Operation {
     val flooredIntervalMs = flooredPeriodicMs(intervalMs)
     if (flooredIntervalMs != intervalMs) {
       // Documented clamping: Android cannot express a periodic wakeup shorter
@@ -53,15 +56,19 @@ internal class BackgroundWorkScheduler(
     }
     val request = PeriodicWorkRequest.Builder(
       BackgroundWorker::class.java,
-      TimeUnit.MILLISECONDS,
       flooredIntervalMs,
+      TimeUnit.MILLISECONDS,
     )
       .setInitialDelay(initialDelayMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
       .setConstraints(buildConstraints(requiresNetwork, requiresUnmetered, requiresCharging))
       .applyBackoff(backoffPolicy)
       .setInputData(workInput(id, taskName))
+      .addTag(WORK_TAG)
       .build()
-    workManager.enqueueUniquePeriodicWork(id, ExistingPeriodicWorkPolicy.UPDATE, request)
+    // REPLACE, not UPDATE: WorkManager 2.9.1 rejects UPDATE when the existing
+    // unique work is a one-off (cross-kind replacement), and REPLACE handles
+    // both directions (fix: one-off-to-periodic replacement).
+    return workManager.enqueueUniquePeriodicWork(id, ExistingPeriodicWorkPolicy.REPLACE, request)
   }
 
   fun scheduleOneOff(
@@ -72,22 +79,25 @@ internal class BackgroundWorkScheduler(
     requiresUnmetered: Boolean,
     requiresCharging: Boolean,
     backoffPolicy: Int,
-  ) {
+  ): Operation {
     val request = OneTimeWorkRequest.Builder(BackgroundWorker::class.java)
       .setInitialDelay(initialDelayMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
       .setConstraints(buildConstraints(requiresNetwork, requiresUnmetered, requiresCharging))
       .applyBackoff(backoffPolicy)
       .setInputData(workInput(id, taskName))
+      .addTag(WORK_TAG)
       .build()
-    workManager.enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
+    return workManager.enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
   }
 
-  fun cancel(id: String) {
-    workManager.cancelUniqueWork(id)
+  fun cancel(id: String): Operation {
+    return workManager.cancelUniqueWork(id)
   }
 
-  fun cancelAll() {
-    workManager.cancelAllWork()
+  fun cancelAll(): Operation {
+    // Cancel only work tagged with this plugin (fix: cancelAllWork would
+    // cancel other plugins'/app modules' work in the shared database).
+    return workManager.cancelWorkByTag(WORK_TAG)
   }
 
   private fun buildConstraints(
@@ -111,11 +121,14 @@ internal class BackgroundWorkScheduler(
       .build()
 
   /** Applies the Dart backoff index onto a request builder (fluent). */
-  private fun <B : androidx.work.WorkRequest.Builder<*>> B.applyBackoff(policy: Int): B {
+  private fun <B : androidx.work.WorkRequest.Builder<B, *>> B.applyBackoff(policy: Int): B {
     val (backoffPolicy, delaySeconds) = when (policy) {
       1 -> BackoffPolicy.LINEAR to 30L
       2 -> BackoffPolicy.EXPONENTIAL to 30L
-      else -> BackoffPolicy.EXPONENTIAL to 0L // none => default immediate retry
+      // none => no backoff criteria: keep the builder default rather than
+      // setting EXPONENTIAL with a 0 delay (fix: the default policy must not
+      // become exponential-with-zero-delay).
+      else -> return this
     }
     return setBackoffCriteria(backoffPolicy, delaySeconds, TimeUnit.SECONDS)
   }
@@ -125,6 +138,9 @@ internal class BackgroundWorkScheduler(
 
   companion object {
     const val TAG = "ZuraffaBackground"
+    /// The tag every work request this plugin schedules carries, so cancelAll
+    /// targets only this plugin's work (fix: cancelAllWork is app-wide).
+    const val WORK_TAG = "zuraffa_background"
     const val KEY_ID = "taskId"
     const val KEY_TASK_NAME = "taskName"
     const val MIN_PERIODIC_MS = 15 * 60 * 1000L // Android's periodic floor.

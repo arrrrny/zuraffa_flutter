@@ -36,6 +36,14 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
   @override
   void write(Map<String, Object?> document) {
     _file.parent.createSync(recursive: true);
-    _file.writeAsStringSync(const JsonEncoder().convert(document));
+    // Write the replacement to a temporary file in the same directory and
+    // rename it over the destination: rename is atomic, so a process killed
+    // mid-write leaves the previous complete document intact instead of a
+    // truncated one (which read() would treat as empty, losing the ledger).
+    final temp = File(
+      '${_file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    temp.writeAsStringSync(const JsonEncoder().convert(document));
+    temp.renameSync(_file.path);
   }
 }

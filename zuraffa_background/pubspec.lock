@@ -232,6 +232,20 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.11.3"
+  zuraffa_background_android:
+    dependency: "direct main"
+    description:
+      path: "../zuraffa_background_android"
+      relative: true
+    source: path
+    version: "8.0.0-dev.65"
+  zuraffa_background_darwin:
+    dependency: "direct main"
+    description:
+      path: "../zuraffa_background_darwin"
+      relative: true
+    source: path
+    version: "8.0.0-dev.65"
   zuraffa_background_platform_interface:
     dependency: "direct main"
     description:

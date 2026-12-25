@@ -114,6 +114,30 @@ void main() {
     expect(restarted.attemptCountOf('persist-me'), 1);
   });
 
+  test('a failed replacement restores the previous registration '
+      '(fix: roll back to the previous descriptor, not a delete)', () async {
+    final storage = InMemoryBackgroundStorage();
+    final subject = BackgroundSchedulerAdapter(
+      platform: _ReplacingPlatform(),
+      storage: storage,
+    );
+    expect(
+      (await subject.schedulePeriodic(_schedule('t1'), _liveContext())).isOk,
+      true,
+    );
+    // The same id with a different taskName: the platform rejects it.
+    final rejected = await subject.schedulePeriodic(
+      _schedule('t1', taskName: 'other'),
+      _liveContext(),
+    );
+    expect(rejected.isErr, true);
+    // The registry still shows the ORIGINAL descriptor, and the id is kept.
+    final listed = await subject.listScheduled(_liveContext());
+    expect(listed.isOk, true);
+    expect(listed.valueOrNull!.single.id, 't1');
+    expect(listed.valueOrNull!.single.taskName, 'sync-outbox');
+  });
+
   test('platform errors are typed through the taxonomy '
       'ZfaPlatformConformanceSuite pins (adapter platform boundary)', () {
     // The adapter never lets a raw platform/channel exception cross its port:
@@ -133,6 +157,39 @@ void main() {
     final native = mapper.map<Object?>('a raw native trap');
     expect(native.errorOrNull?.code, zfaPlatformNativeErrorCode);
   });
+}
+
+/// An in-memory platform that rejects re-registering an existing id, to pin
+/// the adapter's rollback: a failed replacement must restore the previous
+/// descriptor rather than drop the id (review thread on
+/// background_scheduler_adapter.dart:184).
+class _ReplacingPlatform implements ZfaBackgroundPlatform {
+  final Set<String> scheduled = <String>{};
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> registerPeriodic(BackgroundScheduleDesc schedule) async {
+    if (scheduled.contains(schedule.id)) {
+      throw StateError('rejected replacement for ${schedule.id}');
+    }
+    scheduled.add(schedule.id);
+  }
+
+  @override
+  Future<void> registerOneOff(BackgroundScheduleDesc schedule) async {
+    if (scheduled.contains(schedule.id)) {
+      throw StateError('rejected replacement for ${schedule.id}');
+    }
+    scheduled.add(schedule.id);
+  }
+
+  @override
+  Future<void> cancel(String id) async => scheduled.remove(id);
+
+  @override
+  Future<void> cancelAll() async => scheduled.clear();
 }
 
 /// The taxonomy keys on the exact runtime type name (`PlatformException`,

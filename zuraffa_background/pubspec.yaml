@@ -20,6 +20,10 @@ dependencies:
   zuraffa_core: ^8.0.0-dev.65
   zuraffa_background_platform_interface:
     path: ../zuraffa_background_platform_interface
+  zuraffa_background_android:
+    path: ../zuraffa_background_android
+  zuraffa_background_darwin:
+    path: ../zuraffa_background_darwin
 
 dev_dependencies:
   flutter_test:

@@ -22,6 +22,15 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   /// the outcome. Null when the embedder drives outcomes itself.
   void Function(String taskId, ZfaBackgroundRunOutcome outcome)? onRunOutcome;
 
+  /// Runs the app's background work for a wakeup and answers the outcome wire
+  /// index. Set by the app through [ZfaBackground.create]'s onRunWork; null
+  /// means the plugin is used for scheduling only, and a wakeup then parks for
+  /// the foreground tier without invoking application work (fix: the work hook
+  /// is reachable from Dart instead of a native closure nothing sets).
+  /// Returns `BackgroundRunOutcomeWire.checkpointedForForeground.index` when no
+  /// handler is installed.
+  int Function(String taskId, String taskName)? onRunWork;
+
   @override
   Future<void> initialize() async {
     // Register the incoming-outcome handler. The native side is attached by
@@ -53,6 +62,18 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         final wire = BackgroundRunOutcomeWire.values[args['outcome']! as int];
         onRunOutcome?.call(id, outcomeFromWire(wire));
         return null;
+      case 'runWork':
+        // The native side asks Dart to run a wakeup's application work (fix:
+        // reachable work entrypoint). Answers the outcome wire index.
+        final args = (call.arguments as Map).cast<String, Object?>();
+        final id = args['id']! as String;
+        final taskName = args['taskName']! as String;
+        final handler = onRunWork;
+        if (handler == null) {
+          // Scheduling-only usage: park, matching the native fallback.
+          return BackgroundRunOutcomeWire.checkpointedForForeground.index;
+        }
+        return handler(id, taskName);
       default:
         // An unhandled method: answer null rather than throwing, so a native
         // probe never surfaces as a raw channel error.

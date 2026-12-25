@@ -1,7 +1,7 @@
 package dev.arrrrny.zuraffa_background
 
 import androidx.work.WorkManager
-import androidx.work.WorkManagerTestInitHelper
+import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,7 +10,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import java.util.concurrent.TimeUnit
 
 /**
  * Robolectric coverage of the Android scheduling logic: place periodic/one-off,
@@ -27,7 +26,7 @@ class BackgroundWorkSchedulerTest {
 
   @Before
   fun setUp() {
-    context = RuntimeEnvironment.getApplicationContext()
+    context = RuntimeEnvironment.getApplication()
     WorkManagerTestInitHelper.initializeTestWorkManager(context)
     workManager = WorkManager.getInstance(context)
     scheduler = BackgroundWorkScheduler(workManager)
@@ -42,11 +41,11 @@ class BackgroundWorkSchedulerTest {
   fun `periodic floor clamps a sub-15-minute interval`() {
     assertEquals(
       BackgroundWorkScheduler.MIN_PERIODIC_MS,
-      BackgroundWorkScheduler.flooredPeriodicMs(5 * 60 * 1000L),
+      scheduler.flooredPeriodicMs(5 * 60 * 1000L),
     )
     assertEquals(
       30 * 60 * 1000L,
-      BackgroundWorkScheduler.flooredPeriodicMs(30 * 60 * 1000L),
+      scheduler.flooredPeriodicMs(30 * 60 * 1000L),
     )
   }
 
@@ -56,12 +55,12 @@ class BackgroundWorkSchedulerTest {
       id = "t1", taskName = "sync", intervalMs = 30_000L,
       initialDelayMs = 0L, requiresNetwork = true, requiresUnmetered = false,
       requiresCharging = false, backoffPolicy = 2,
-    )
+    ).getResult().get()
     scheduler.schedulePeriodic(
       id = "t1", taskName = "sync", intervalMs = 60_000L,
       initialDelayMs = 0L, requiresNetwork = true, requiresUnmetered = false,
       requiresCharging = false, backoffPolicy = 2,
-    )
+    ).getResult().get()
     val infos = workManager.getWorkInfosForUniqueWork("t1").get()
     assertEquals(1, infos.size) // replacement, not a duplicate
     assertEquals(
@@ -76,14 +75,14 @@ class BackgroundWorkSchedulerTest {
       id = "same", taskName = "a", intervalMs = 60_000L,
       initialDelayMs = 0L, requiresNetwork = false, requiresUnmetered = false,
       requiresCharging = false, backoffPolicy = 0,
-    )
+    ).getResult().get()
     scheduler.scheduleOneOff(
       id = "same", taskName = "b", initialDelayMs = 0L,
       requiresNetwork = false, requiresUnmetered = false,
       requiresCharging = true, backoffPolicy = 1,
-    )
+    ).getResult().get()
     val infos = workManager.getWorkInfosForUniqueWork("same").get()
-    assertEquals(1, infos.size) // cross-kind replace
+    assertEquals(1, infos.size) // cross-kind replace (REPLACE, not UPDATE)
     assertEquals(androidx.work.WorkInfo.State.ENQUEUED, infos[0].state)
   }
 
@@ -93,17 +92,25 @@ class BackgroundWorkSchedulerTest {
       id = "a", taskName = "a", intervalMs = 60_000L, initialDelayMs = 0L,
       requiresNetwork = false, requiresUnmetered = false,
       requiresCharging = false, backoffPolicy = 0,
-    )
+    ).getResult().get()
     scheduler.schedulePeriodic(
       id = "b", taskName = "b", intervalMs = 60_000L, initialDelayMs = 0L,
       requiresNetwork = false, requiresUnmetered = false,
       requiresCharging = false, backoffPolicy = 0,
-    )
-    scheduler.cancel("a")
-    assertTrue(workManager.getWorkInfosForUniqueWork("a").get().isEmpty())
-    assertEquals(1, workManager.getWorkInfosForUniqueWork("b").get().size)
+    ).getResult().get()
+    scheduler.cancel("a").getResult().get()
+    // WorkManager 2.9.1 cancellation keeps the record with state CANCELLED
+    // (fix: assert the state, not the record's absence).
+    val aInfos = workManager.getWorkInfosForUniqueWork("a").get()
+    assertEquals(1, aInfos.size)
+    assertEquals(androidx.work.WorkInfo.State.CANCELLED, aInfos[0].state)
+    // b is untouched and still active after cancelling only a.
+    val bStates = workManager.getWorkInfosForUniqueWork("b").get().map { it.state }
+    assertTrue(bStates.all { it == androidx.work.WorkInfo.State.ENQUEUED })
 
-    scheduler.cancelAll()
-    assertTrue(workManager.getWorkInfosForUniqueWork("b").get().isEmpty())
+    scheduler.cancelAll().getResult().get()
+    val bInfos = workManager.getWorkInfosForUniqueWork("b").get()
+    assertEquals(1, bInfos.size)
+    assertEquals(androidx.work.WorkInfo.State.CANCELLED, bInfos[0].state)
   }
 }

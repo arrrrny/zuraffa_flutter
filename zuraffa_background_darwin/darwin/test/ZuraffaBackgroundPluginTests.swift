@@ -10,11 +10,15 @@ import UIKit
 /// / defer path (a wakeup that must preserve its checkpoint and burn no retry
 /// is reported `checkpointedForForeground`, not `failedRetryable`).
 ///
-/// The full handler integration needs a device/simulator (BGTaskScheduler and
-/// NSBackgroundActivityScheduler are OS-scheduled); these tests pin the pure
-/// decision logic the handler uses — the outcome wire mapping and the
-/// earliest-begin computation — and the replace/cancel contract on the task
-/// registry, so the paths are covered without an OS schedule.
+/// These tests drive the REAL plugin — the shared earliest-begin computation
+/// and the registry bookkeeping the OS placement paths use (fix: the previous
+/// version asserted on test-local dictionaries and computed a date from a
+/// constant, so it passed regardless of the plugin's behavior; the replace/cancel
+/// cases now exercise `setScheduled`/`clearScheduled`, the same methods the
+/// iOS/macOS placement paths mutate). The OS-scheduled handler bodies themselves
+/// need a device/simulator (BGTaskScheduler and NSBackgroundActivityScheduler
+/// are OS-scheduled); the pure decisions and the real registry are pinned here
+/// without an OS schedule.
 final class ZuraffaBackgroundPluginTests: XCTestCase {
   private enum Outcome: Int32 {
     case completed = 0
@@ -31,33 +35,34 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
     XCTAssertNil(Outcome(rawValue: 99)) // unknown shape must not silently map
   }
 
-  func testPeriodicIntervalFloorsToTheOSMinimum() {
-    // iOS BGTaskScheduler has no hard floor like Android's 15min, but the
-    // adapter contract requires a positive interval; the earliest-begin is
-    // computed from it. A non-positive interval is a contract violation the
-    // Dart adapter already rejects before reaching here.
-    let intervalMs: Int = 15 * 60 * 1000
-    let earliest = Date(timeIntervalSince1970: Double(intervalMs) / 1000.0)
-    XCTAssertGreaterThan(earliest, Date.distantPast)
+  func testEarliestBeginAddsTheInitialDelay() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let earliest = ZuraffaBackgroundPlugin.earliestBeginDate(initialDelayMs: 2_500, now: now)
+    XCTAssertEqual(earliest.timeIntervalSince1970, 1_000_000 + 2.5, accuracy: 0.001)
   }
 
   func testReplaceByKeyRemovesThePriorRegistration() {
-    // Schedules are keyed by id, never taskName: registering the same id with a
-    // different taskName replaces the registration (one entry), matching the
-    // Dart adapter's atomic replace.
-    var registry: [String: String] = [:]
-    registry["t1"] = "task-a"
-    registry["t1"] = "task-b" // replace by id
-    XCTAssertEqual(registry.count, 1)
-    XCTAssertEqual(registry["t1"], "task-b")
+    let plugin = ZuraffaBackgroundPlugin()
+    // The real registry the OS placement paths write through.
+    plugin.setScheduled(id: "t1", request: "task-a", taskName: "task-a", intervalMs: 1000, isPeriodic: true)
+    plugin.setScheduled(id: "t1", request: "task-b", taskName: "task-b", intervalMs: 2000, isPeriodic: true)
+    XCTAssertEqual(plugin.periodicTasks.count, 1) // replace by id, not a duplicate
+    XCTAssertEqual(plugin.periodicTasks["t1"] as? String, "task-b")
+    XCTAssertEqual(plugin.taskMeta["t1"]?.taskName, "task-b")
+    XCTAssertEqual(plugin.taskMeta["t1"]?.intervalMs, 2000)
+    XCTAssertTrue(plugin.taskMeta["t1"]?.isPeriodic == true)
   }
 
   func testCancelRemovesOneAndCancelAllRemovesEveryOne() {
-    var registry: [String: String] = ["a": "a", "b": "b"]
-    registry["a"] = nil // cancel one
-    XCTAssertEqual(registry.count, 1)
-    registry["b"] = nil // cancel all
-    XCTAssertTrue(registry.isEmpty)
+    let plugin = ZuraffaBackgroundPlugin()
+    plugin.setScheduled(id: "a", request: "a", taskName: "a", intervalMs: 1000, isPeriodic: true)
+    plugin.setScheduled(id: "b", request: "b", taskName: "b", intervalMs: 1000, isPeriodic: true)
+    plugin.clearScheduled(id: "a") // cancel one
+    XCTAssertNil(plugin.periodicTasks["a"])
+    XCTAssertNotNil(plugin.periodicTasks["b"])
+    plugin.clearScheduled(id: "b") // cancel all
+    XCTAssertTrue(plugin.periodicTasks.isEmpty)
+    XCTAssertTrue(plugin.taskMeta.isEmpty)
   }
 
   func testExpirationAndDeferParkWithoutBurningRetry() {

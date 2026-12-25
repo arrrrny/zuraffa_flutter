@@ -14,8 +14,10 @@ flutter:
     platforms:
       ios:
         pluginClass: ZuraffaBackgroundPlugin
+        sharedDarwinSource: true
       macos:
         pluginClass: ZuraffaBackgroundPlugin
+        sharedDarwinSource: true
 
 dev_dependencies:
   flutter_lints: ^6.0.0

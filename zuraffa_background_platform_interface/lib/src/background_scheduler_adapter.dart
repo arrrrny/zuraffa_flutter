@@ -2,6 +2,8 @@
 // parameter names (platform/storage) differ from the private fields so the
 // conformance suite and embedders construct the adapter with readable names.
 
+import 'dart:convert';
+
 import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
@@ -63,6 +65,10 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       return <Object?>[for (final item in value) _copyValue(item)];
     return value;
   }
+
+  /// Deep equality for JSON-ish maps (`Map` `==` is identity).
+  static bool _sameJson(Object? a, Object? b) =>
+      const JsonEncoder().convert(a) == const JsonEncoder().convert(b);
 
   Map<String, Object?> _registrations(Map<String, Object?> document) =>
       (document['registrations'] as Map<String, Object?>? ??
@@ -166,12 +172,25 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         ),
       );
     }
-    final document = _load();
-    final registrations = _registrations(document);
-    // Atomic replace: an existing id is overwritten, never duplicated.
-    registrations[schedule.id] = _scheduleToJson(schedule);
-    document['registrations'] = registrations;
-    _save(document);
+    final Map<String, Object?> document;
+    final Map<String, Object?> registrations;
+    final Map<String, Object?>? previous;
+    try {
+      document = _load();
+      registrations = _registrations(document);
+      // Keep the previous descriptor so a failed replacement restores it
+      // instead of dropping the id (fix: restore the previous registration).
+      previous = registrations[schedule.id] as Map<String, Object?>?;
+      // Atomic replace: an existing id is overwritten, never duplicated.
+      registrations[schedule.id] = _scheduleToJson(schedule);
+      document['registrations'] = registrations;
+      _save(document);
+    } catch (error) {
+      // A storage failure is an Err on the port, not a raw exception.
+      return Err<void, AppFailure>(
+        AppFailure.unexpected(message: 'background storage failed: $error'),
+      );
+    }
     try {
       if (isPeriodic) {
         await _platform.registerPeriodic(_desc(schedule));
@@ -179,11 +198,29 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         await _platform.registerOneOff(_desc(schedule));
       }
     } catch (error) {
-      // Roll back the durable registration so the registry never claims a
-      // wakeup the OS does not hold.
-      registrations.remove(schedule.id);
-      document['registrations'] = registrations;
-      _save(document);
+      // Roll back from a FRESH document (never the pre-await snapshot, which
+      // could erase a checkpoint saved while placement was pending) and change
+      // only the failed operation's registration: restore the previous
+      // descriptor when the id existed, remove it only when this call created
+      // it, and skip the rollback when the id now holds a newer registration.
+      try {
+        final fresh = _load();
+        final freshRegistrations = _registrations(fresh);
+        if (_sameJson(
+          freshRegistrations[schedule.id],
+          _scheduleToJson(schedule),
+        )) {
+          if (previous != null) {
+            freshRegistrations[schedule.id] = previous;
+          } else {
+            freshRegistrations.remove(schedule.id);
+          }
+          fresh['registrations'] = freshRegistrations;
+          _save(fresh);
+        }
+      } catch (_) {
+        // Placement already failed; a failed rollback must not mask it.
+      }
       return Err<void, AppFailure>(
         AppFailure.unexpected(message: 'background scheduling failed: $error'),
       );
@@ -207,14 +244,23 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         ),
       );
     }
-    final document = _load();
-    final registrations = _registrations(document);
-    registrations.remove(taskId);
-    document['registrations'] = registrations;
-    final ledger = _ledger(document);
-    ledger.remove(taskId);
-    document['ledger'] = ledger;
-    _save(document);
+    try {
+      final document = _load();
+      final registrations = _registrations(document);
+      registrations.remove(taskId);
+      document['registrations'] = registrations;
+      final ledger = _ledger(document);
+      ledger.remove(taskId);
+      document['ledger'] = ledger;
+      _save(document);
+    } catch (error) {
+      // The OS wakeup is gone; the registry must not keep listing the id, and
+      // the caller gets an Err instead of a raw storage exception (fix: map
+      // storage failures to the port's error channel).
+      return Err<void, AppFailure>(
+        AppFailure.unexpected(message: 'background storage failed: $error'),
+      );
+    }
     return const Ok<void, AppFailure>(null);
   }
 
@@ -231,10 +277,16 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         ),
       );
     }
-    _save(<String, Object?>{
-      'registrations': <String, Object?>{},
-      'ledger': <String, Object?>{},
-    });
+    try {
+      _save(<String, Object?>{
+        'registrations': <String, Object?>{},
+        'ledger': <String, Object?>{},
+      });
+    } catch (error) {
+      return Err<void, AppFailure>(
+        AppFailure.unexpected(message: 'background storage failed: $error'),
+      );
+    }
     return const Ok<void, AppFailure>(null);
   }
 
@@ -246,7 +298,15 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     if (abort != null) {
       return Err<List<ZfaBackgroundSchedule>, AppFailure>(abort);
     }
-    final registrations = _registrations(_load());
+    final Map<String, Object?> document;
+    try {
+      document = _load();
+    } catch (error) {
+      return Err<List<ZfaBackgroundSchedule>, AppFailure>(
+        AppFailure.unexpected(message: 'background storage failed: $error'),
+      );
+    }
+    final registrations = _registrations(document);
     final schedules =
         registrations.values
             .map((json) => _scheduleFromJson(json as Map<String, Object?>))

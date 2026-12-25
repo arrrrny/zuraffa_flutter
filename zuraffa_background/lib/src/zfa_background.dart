@@ -25,6 +25,11 @@ class ZfaBackground {
   static Future<ZfaBackgroundSchedulerSubject> create({
     required String appDataDirectory,
     MethodChannel? channel,
+
+    /// Runs the app's background work for a native wakeup and answers the
+    /// outcome wire index. When null, wakeups are not executed by the app and
+    /// the OS parks them for the foreground tier (scheduling-only usage).
+    int Function(String taskId, String taskName)? onRunWork,
   }) async {
     final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
     final adapter = BackgroundSchedulerAdapter(
@@ -33,6 +38,9 @@ class ZfaBackground {
     );
     // Route OS-reported wakeup outcomes into the adapter's checkpoint ledger.
     platform.onRunOutcome = adapter.recordRunOutcome;
+    // The native work hook: a wakeup with no native handler asks Dart to run
+    // the app's work here, and the answer is reported back to the ledger.
+    platform.onRunWork = onRunWork;
     await platform.initialize();
     return adapter;
   }

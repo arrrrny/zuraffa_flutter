@@ -3,6 +3,7 @@ package dev.arrrrny.zuraffa_background
 import android.content.Context
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
 
 /**
  * The headless OS wakeup. Runs outside the Flutter widget tree with no Flutter
@@ -23,9 +24,21 @@ internal class BackgroundWorker(
   override fun doWork(): Result {
     val id = inputData.getString(BackgroundWorkScheduler.KEY_ID) ?: return Result.failure()
     val taskName = inputData.getString(BackgroundWorkScheduler.KEY_TASK_NAME) ?: id
-    val outcome = ZuraffaBackgroundPlugin.workHandler?.invoke(id, taskName)
-      ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
-    ZuraffaBackgroundPlugin.reportOutcome(id, outcome)
+    val outcome = ZuraffaBackgroundPlugin.resolveOutcome(id, taskName)
+      ?: run {
+        // No Flutter engine attached (cold start): the outcome cannot be
+        // recorded in the Dart ledger, so do not consume the wakeup as a
+        // successful park — requeue it for when an engine is available (fix).
+        android.util.Log.w(
+          BackgroundWorkScheduler.TAG,
+          "no Flutter engine attached for wakeup $id; requeueing",
+        )
+        return Result.retry()
+      }
+    // Deliver the outcome on the main thread and wait for it before returning
+    // the WorkManager result (fix: coordinate delivery with the worker).
+    val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome)
+    latch?.await(5, TimeUnit.SECONDS)
     return when (outcome) {
       BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
       BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()
