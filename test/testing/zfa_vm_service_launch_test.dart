@@ -157,6 +157,13 @@ final class _FakeVmService {
       };
     }
     if (method == 'ext.zuraffa.describe') {
+      // The real contract wraps the extension args in a `request` JSON
+      // string and the answer echoes them alongside the isolate id, so
+      // unwrap both instead of echoing the raw envelope.
+      final requestRaw = params['request'];
+      final request = requestRaw is String
+          ? (jsonDecode(requestRaw) as Map<String, Object?>)
+          : const <String, Object?>{};
       return <String, Object?>{
         'jsonrpc': '2.0',
         'id': id,
@@ -164,7 +171,10 @@ final class _FakeVmService {
           'type': 'Response',
           'route': '/',
           'method': method,
-          'params': params,
+          'params': <String, Object?>{
+            ...request,
+            if (params['isolateId'] != null) 'isolateId': params['isolateId'],
+          },
         },
       };
     }
