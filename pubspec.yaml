@@ -9,8 +9,11 @@ dependencies:
   flutter:
     sdk: flutter
   zuraffa: ^8.0.0-dev.66
+  # The emitted `zuraffa_flutter_testing` drivers import the Flutter test
+  # framework and the VM service, so the emitter declares both runtime
+  # dependencies of the facade.
+  flutter_test:
+    sdk: flutter
   vm_service: ^15.4.0
 dev_dependencies:
   flutter_lints: ^6.0.0
-  flutter_test:
-    sdk: flutter
