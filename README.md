@@ -25,7 +25,7 @@ tree byte-for-byte against the generator.
 
 ```yaml
 dependencies:
-  zuraffa_flutter: ^8.0.0-dev.65
+  zuraffa_flutter: ^8.0.0-dev.66
 ```
 
 ```dart
