@@ -17,3 +17,7 @@ dependencies:
   vm_service: ^15.4.0
 dev_dependencies:
   flutter_lints: ^6.0.0
+
+# Fleet dev policy: xml pinned to the latest release; sibling fleet
+# checkouts resolve not-yet-published constraints locally.
+# dependency_overrides are stripped on publish.
