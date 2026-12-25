@@ -40,6 +40,9 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   // Identifiers whose handler is registered; a second registration for the same
   // identifier terminates the app, so it happens once per id.
   private var registeredHandlers: Set<String> = []
+  // id -> the registration epoch the live work reports with (mcp:88); a stale
+  // report from a superseded/cancelled registration is rejected by Dart.
+  private var taskEpoch: [String: Int] = [:]
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
   private enum Outcome: Int32 {
@@ -91,9 +94,14 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // forwarding closure (fix: FlutterMethodCallHandler is a callback type, not
     // a protocol, so it cannot be a conformance; setMethodCallHandler takes a
     // callback, not a plugin instance).
-    let channel = FlutterMethodChannel(name: "zuraffa_background", binaryMessenger: registrar.messenger())
+    #if os(macOS)
+    let messenger = registrar.messenger
+#else
+    let messenger = registrar.messenger()
+#endif
+    let channel = FlutterMethodChannel(name: "zuraffa_background", binaryMessenger: messenger)
     plugin.channel = channel
-    channel.setMethodCallHandler { call, result in plugin.handle(call, result) }
+    channel.setMethodCallHandler { call, result in plugin.handle(call, result: result) }
   }
 
   // MARK: - Method channel (Dart -> native)
@@ -114,6 +122,8 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
+        let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
+        taskEpoch[id] = epoch
         #if os(iOS)
         try schedulePeriodic(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresNetwork: requiresNetwork,
@@ -136,6 +146,8 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresNetwork = args["requiresNetwork"] as? Bool ?? false
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
+        let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
+        taskEpoch[id] = epoch
         #if os(iOS)
         try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresNetwork: requiresNetwork, requiresCharging: requiresCharging, backoff: backoff)
@@ -161,10 +173,10 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Outcome reporting and work (native -> Dart, and the work entrypoint)
 
-  private func reportOutcome(_ taskId: String, _ code: Outcome) {
+  private func reportOutcome(_ taskId: String, _ code: Outcome, _ epoch: Int) {
     // Main-queue dispatch: Flutter's platform-channel threading contract.
     DispatchQueue.main.async {
-      channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue])
+      self.channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch])
     }
   }
 
@@ -260,14 +272,27 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       task.setTaskCompleted(success: false)
       return
     }
+    let fireEpoch = taskEpoch[id] ?? 0
     // Re-schedule the next occurrence FIRST so a crash mid-work does not lose
     // the cadence; the interval is read fresh from the runtime meta (fix: do
     // not retain the first registration's interval).
     let next = BGAppRefreshTaskRequest(identifier: id)
     next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
-    try? BGTaskScheduler.shared.submit(next)
-    periodicTasks[id] = next
+    do {
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
+    } catch {
+      // Submission rejected: do not record a request the OS did not accept
+      // (it would show as scheduled with no accepted request). Report
+      // failedRetryable so the Dart adapter re-places the wakeup (recovery);
+      // the current occurrence is retried rather than silently dropped.
+      periodicTasks[id] = nil
+      taskMeta[id] = nil
+      self.reportOutcome(id, .failedRetryable, fireEpoch)
+      task.setTaskCompleted(success: false)
+      return
+    }
 
     // Run and report ONCE in the task.begin completion; expiration is handled
     // by an expirationHandler installed BEFORE beginning work (fix: the old
@@ -276,7 +301,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task, !gate.finished else { return }
       gate.finish()
-      self.reportOutcome(id, .checkpointedForForeground) // park, checkpoint kept, no retry burned
+      self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
       task.setTaskCompleted(success: true)
     }
     task.begin { [weak self] current in
@@ -284,7 +309,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       if gate.finished { current.setTaskCompleted(success: false); return }
       self.runWork(id: id, taskName: meta.taskName) { outcome in
         gate.finish()
-        self.reportOutcome(id, outcome)
+        self.reportOutcome(id, outcome, fireEpoch)
         let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
         current.setTaskCompleted(success: success)
       }
@@ -296,6 +321,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       task.setTaskCompleted(success: false)
       return
     }
+    let fireEpoch = taskEpoch[id] ?? 0
     // A periodic processing task (network/charging constrained) must reschedule
     // its next occurrence with the preserved constraints and the current
     // interval before running work, so the cadence survives (fix: the old guard
@@ -306,14 +332,25 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       next.requiresExternalPower = stored.requiresExternalPower
       next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
       BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
-      try? BGTaskScheduler.shared.submit(next)
-      periodicTasks[id] = next
+      do {
+        try BGTaskScheduler.shared.submit(next)
+        periodicTasks[id] = next
+      } catch {
+        // Submission rejected: do not record an unscheduled registration.
+        // Report failedRetryable so the Dart adapter re-places the wakeup
+        // (recovery); the current occurrence is retried, not silently dropped.
+        periodicTasks[id] = nil
+        taskMeta[id] = nil
+        self.reportOutcome(id, .failedRetryable, fireEpoch)
+        task.setTaskCompleted(success: false)
+        return
+      }
     }
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task, !gate.finished else { return }
       gate.finish()
-      self.reportOutcome(id, .checkpointedForForeground)
+      self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
       task.setTaskCompleted(success: true)
     }
     task.begin { [weak self] current in
@@ -321,7 +358,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       if gate.finished { current.setTaskCompleted(success: false); return }
       self.runWork(id: id, taskName: meta.taskName) { outcome in
         gate.finish()
-        self.reportOutcome(id, outcome)
+        self.reportOutcome(id, outcome, fireEpoch)
         let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
         current.setTaskCompleted(success: success)
       }
@@ -331,12 +368,14 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private func cancel(id: String) {
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
     clearScheduled(id: id)
+    taskEpoch[id] = nil
   }
 
   private func cancelAll() {
     BGTaskScheduler.shared.cancelAllTaskRequests()
     periodicTasks.removeAll()
     taskMeta.removeAll()
+    taskEpoch.removeAll()
   }
   #endif
 
@@ -362,6 +401,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private func schedulePeriodicDarwin(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
     let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: true, initialDelayMs: initialDelayMs)
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
+    let fireEpoch = taskEpoch[id] ?? 0
     // NSBackgroundActivityScheduler's execution/completion protocol (fix: the
     // old code used a non-existent completionHandler and a Bool schedule
     // block): work runs inside the schedule block, which answers shouldDefer
@@ -374,12 +414,12 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       }
       if scheduler.shouldDefer {
         // Defer cleanly: keep the checkpoint, retry on the next opportunity.
-        self.reportOutcome(id, .checkpointedForForeground)
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
         completion(.deferred)
         return
       }
       self.runWork(id: id, taskName: taskName) { outcome in
-        self.reportOutcome(id, outcome)
+        self.reportOutcome(id, outcome, fireEpoch)
         completion(.finished)
       }
     }
@@ -388,18 +428,19 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
     let scheduler = activityScheduler(id: id, intervalMs: 0, repeats: false, initialDelayMs: initialDelayMs)
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: 0, isPeriodic: false)
+    let fireEpoch = taskEpoch[id] ?? 0
     scheduler.schedule { [weak self, weak scheduler] completion in
       guard let self, let scheduler else {
         completion(.deferred)
         return
       }
       if scheduler.shouldDefer {
-        self.reportOutcome(id, .checkpointedForForeground)
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
         completion(.deferred)
         return
       }
       self.runWork(id: id, taskName: taskName) { outcome in
-        self.reportOutcome(id, outcome)
+        self.reportOutcome(id, outcome, fireEpoch)
         completion(.finished)
       }
     }
@@ -408,12 +449,14 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private func cancel(id: String) {
     (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
     clearScheduled(id: id)
+    taskEpoch[id] = nil
   }
 
   private func cancelAll() {
     periodicTasks.values.forEach { ($0 as? NSBackgroundActivityScheduler)?.invalidate() }
     periodicTasks.removeAll()
     taskMeta.removeAll()
+    taskEpoch.removeAll()
   }
   #endif
 

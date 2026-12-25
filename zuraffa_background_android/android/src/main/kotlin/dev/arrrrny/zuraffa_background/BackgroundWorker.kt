@@ -39,7 +39,8 @@ internal class BackgroundWorker(
     // acknowledgement before returning the WorkManager result (fix: the old
     // latch counted down on send, so the worker reported success even when the
     // Dart ledger never recorded the outcome).
-    val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome)
+    val epoch = inputData.getInt("epoch", 0)
+    val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
       ?: run {
         android.util.Log.w(
           BackgroundWorkScheduler.TAG,

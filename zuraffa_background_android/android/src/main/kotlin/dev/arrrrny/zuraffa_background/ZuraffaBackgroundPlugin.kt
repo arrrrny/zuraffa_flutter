@@ -48,7 +48,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       return try {
         workHandler?.invoke(taskId, taskName)
           ?: runWorkOnMain(taskId, taskName)
-          ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
+          ?: return null // 5s pending reply (or no engine): requeue, never a park
       } catch (error: Exception) {
         // The Dart entrypoint is not installed (scheduling-only usage) or the
         // engine tore down mid-flight: park rather than loop.
@@ -98,10 +98,10 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// before returning its WorkManager result. Null when no engine is
     /// attached (fix: the nullable channel call must not be a recorded
     /// outcome).
-    internal fun reportOutcome(taskId: String, outcomeCode: Int): CountDownLatch? {
+    internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): CountDownLatch? {
       val channel = channelRef ?: return null
       val latch = CountDownLatch(1)
-      val message = mapOf("id" to taskId, "outcome" to outcomeCode)
+      val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
       mainHandler.post {
         channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
           override fun success(result: Any?) {
@@ -136,7 +136,8 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private fun awaitOperation(operation: Operation, result: MethodChannel.Result) {
       operation.getResult().addListener({
         val success = try {
-          operation.isSuccessful
+          operation.getResult().get()
+          true
         } catch (error: Exception) {
           false
         }
@@ -171,9 +172,11 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       "initialize" -> result.success(null)
       "registerPeriodic" -> {
         if (args == null) return result.error("BAD_ARGS", "registerPeriodic needs a map", null)
+        val epoch = (args["epoch"] as? Number)?.toInt() ?: 0
         val operation = runCatching {
           scheduler.schedulePeriodic(
             id = requiredString(args, "id"),
+            epoch = epoch,
             taskName = requiredString(args, "taskName"),
             intervalMs = args["intervalMs"] as? Long ?: (args["intervalMs"] as? Number)?.toLong() ?: 0L,
             initialDelayMs = (args["initialDelayMs"] as? Number)?.toLong() ?: 0L,
@@ -187,9 +190,11 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       }
       "registerOneOff" -> {
         if (args == null) return result.error("BAD_ARGS", "registerOneOff needs a map", null)
+        val epoch = (args["epoch"] as? Number)?.toInt() ?: 0
         val operation = runCatching {
           scheduler.scheduleOneOff(
             id = requiredString(args, "id"),
+            epoch = epoch,
             taskName = requiredString(args, "taskName"),
             initialDelayMs = (args["initialDelayMs"] as? Number)?.toLong() ?: 0L,
             requiresNetwork = args["requiresNetwork"] as? Boolean ?: false,

@@ -40,26 +40,53 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     _channel.setMethodCallHandler(_handleCall);
   }
 
+  /// Per-id registration epoch (mcp:88). Bumped on every register and on
+  /// cancel/cancelAll so a late report from a superseded or cancelled
+  /// registration is rejected instead of updating the new registration's
+  /// ledger state.
+  final Map<String, int> _epochs = <String, int>{};
+
+  int _bumpEpoch(String id) {
+    final next = (_epochs[id] ?? 0) + 1;
+    _epochs[id] = next;
+    return next;
+  }
+
   @override
   Future<void> registerPeriodic(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerPeriodic', schedule.toMap());
+      _channel.invokeMethod<void>('registerPeriodic',
+          <String, Object?>{...schedule.toMap(), 'epoch': _bumpEpoch(schedule.id)});
 
   @override
   Future<void> registerOneOff(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerOneOff', schedule.toMap());
+      _channel.invokeMethod<void>('registerOneOff',
+          <String, Object?>{...schedule.toMap(), 'epoch': _bumpEpoch(schedule.id)});
 
   @override
-  Future<void> cancel(String id) =>
-      _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
+  Future<void> cancel(String id) async {
+    _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone: invalidate late reports
+    await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
+  }
 
   @override
-  Future<void> cancelAll() =>
-      _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
+  Future<void> cancelAll() async {
+    for (final id in _epochs.keys.toList()) {
+      _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone every live registration
+    }
+    await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
+  }
 
   @override
   Future<void> dispose() async {
-    // Detach the method-call handler so no late OS reply lands on a released
-    // platform; idempotent (a second call is a no-op).
+    // Cancel OS registrations before detaching the handler so no late wakeup
+    // fires after release; the interface promises dispose cancels OS
+    // registrations. Best-effort and nonthrowing (a failed cancel must not
+    // break disposal); idempotent (a second call is a no-op).
+    try {
+      await _channel.invokeMethod<void>('cancelAll');
+    } catch (_) {
+      // Best effort: disposal must not throw.
+    }
     _channel.setMethodCallHandler(null);
   }
 
@@ -69,6 +96,11 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         final args = (call.arguments as Map).cast<String, Object?>();
         final id = args['id']! as String;
         final wire = BackgroundRunOutcomeWire.values[args['outcome']! as int];
+        // mcp:88: reject a report from a superseded/cancelled registration. A
+        // report carrying no epoch (legacy native) is accepted; one whose epoch
+        // does not match the current registration is stale and dropped.
+        final rawEpoch = args['epoch'];
+        if (rawEpoch != null && _epochs[id] != rawEpoch) return null;
         onRunOutcome?.call(id, outcomeFromWire(wire));
         return null;
       case 'runWork':

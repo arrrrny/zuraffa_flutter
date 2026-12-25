@@ -36,6 +36,7 @@ internal class BackgroundWorkScheduler(
 ) {
   fun schedulePeriodic(
     id: String,
+    epoch: Int,
     taskName: String,
     intervalMs: Long,
     initialDelayMs: Long,
@@ -62,7 +63,7 @@ internal class BackgroundWorkScheduler(
       .setInitialDelay(initialDelayMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
       .setConstraints(buildConstraints(requiresNetwork, requiresUnmetered, requiresCharging))
       .applyBackoff(backoffPolicy)
-      .setInputData(workInput(id, taskName))
+      .setInputData(workInput(id, taskName, epoch))
       .addTag(WORK_TAG)
       .build()
     // REPLACE, not UPDATE: WorkManager 2.9.1 rejects UPDATE when the existing
@@ -73,6 +74,7 @@ internal class BackgroundWorkScheduler(
 
   fun scheduleOneOff(
     id: String,
+    epoch: Int,
     taskName: String,
     initialDelayMs: Long,
     requiresNetwork: Boolean,
@@ -84,7 +86,7 @@ internal class BackgroundWorkScheduler(
       .setInitialDelay(initialDelayMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
       .setConstraints(buildConstraints(requiresNetwork, requiresUnmetered, requiresCharging))
       .applyBackoff(backoffPolicy)
-      .setInputData(workInput(id, taskName))
+      .setInputData(workInput(id, taskName, epoch))
       .addTag(WORK_TAG)
       .build()
     return workManager.enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
@@ -114,10 +116,11 @@ internal class BackgroundWorkScheduler(
     return builder.build()
   }
 
-  private fun workInput(id: String, taskName: String): Data =
+  private fun workInput(id: String, taskName: String, epoch: Int): Data =
     Data.Builder()
       .putString(KEY_ID, id)
       .putString(KEY_TASK_NAME, taskName)
+      .putInt("epoch", epoch)
       .build()
 
   /** Applies the Dart backoff index onto a request builder (fluent). */
