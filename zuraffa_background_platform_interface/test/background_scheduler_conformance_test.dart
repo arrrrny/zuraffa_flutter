@@ -1,0 +1,152 @@
+import 'package:test/test.dart';
+import 'package:zuraffa_core/durable.dart';
+import 'package:zuraffa_core/runtime.dart';
+import 'package:zuraffa_core/testing.dart';
+import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
+
+/// An in-memory [ZfaBackgroundPlatform]: records what the adapter placed and
+/// answers immediately, so the conformance suite exercises the adapter's
+/// validation, keying, replacement, cancellation bookkeeping and ledger
+/// without any OS. The real platform packages swap in behind the same seam.
+class _InMemoryBackgroundPlatform implements ZfaBackgroundPlatform {
+  final Set<String> scheduled = <String>{};
+  int periodicPlacements = 0;
+  int oneOffPlacements = 0;
+  int cancels = 0;
+  int cancelAllCalls = 0;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> registerPeriodic(BackgroundScheduleDesc schedule) async {
+    periodicPlacements++;
+    scheduled.add(schedule.id);
+  }
+
+  @override
+  Future<void> registerOneOff(BackgroundScheduleDesc schedule) async {
+    oneOffPlacements++;
+    scheduled.add(schedule.id);
+  }
+
+  @override
+  Future<void> cancel(String id) async {
+    cancels++;
+    scheduled.remove(id);
+  }
+
+  @override
+  Future<void> cancelAll() async {
+    cancelAllCalls++;
+    scheduled.clear();
+  }
+}
+
+ZfaContext _liveContext() => ZfaContext.root();
+
+ZfaBackgroundSchedule _schedule(
+  String id, {
+  String taskName = 'sync-outbox',
+  Duration interval = const Duration(minutes: 15),
+}) => ZfaBackgroundSchedule(
+  id: id,
+  taskName: taskName,
+  interval: interval,
+  initialDelay: const Duration(seconds: 30),
+  requiresNetwork: true,
+  backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
+);
+
+void main() {
+  // The suite registers its cases at declaration time (it calls group/test),
+  // so it runs in main, not inside a test. One shared subject: every case
+  // starts by cancelAll-ing it, so the cases are independent.
+  final subject = BackgroundSchedulerAdapter(
+    platform: _InMemoryBackgroundPlatform(),
+    storage: InMemoryBackgroundStorage(),
+  );
+  final harness = ZfaConformanceHarness(
+    group: group,
+    test: test,
+    expectEqual: expect,
+    fail: fail,
+    addTearDown: addTearDown,
+  );
+  ZfaBackgroundSchedulerConformanceSuite(
+    harness: harness,
+    subject: subject,
+  ).run();
+
+  test('the adapter survives a process restart: a new adapter over the same '
+      'durable document sees the registrations and the ledger', () async {
+    final storage = InMemoryBackgroundStorage();
+    final first = BackgroundSchedulerAdapter(
+      platform: _InMemoryBackgroundPlatform(),
+      storage: storage,
+    );
+    expect(
+      (await first.schedulePeriodic(
+        _schedule('persist-me'),
+        _liveContext(),
+      )).isOk,
+      true,
+    );
+    first.saveCheckpoint('persist-me', <String, Object?>{
+      'step': 'before-kill',
+    });
+    first.recordRunOutcome(
+      'persist-me',
+      ZfaBackgroundRunOutcome.failedRetryable,
+    );
+
+    // "Process termination": a fresh adapter over the same durable document.
+    final restarted = BackgroundSchedulerAdapter(
+      platform: _InMemoryBackgroundPlatform(),
+      storage: storage,
+    );
+    final listed = await restarted.listScheduled(_liveContext());
+    expect(listed.isOk, true);
+    expect(listed.valueOrNull!.single.id, 'persist-me');
+    expect(restarted.checkpointOf('persist-me'), <String, Object?>{
+      'step': 'before-kill',
+    });
+    expect(restarted.attemptCountOf('persist-me'), 1);
+  });
+
+  test('platform errors are typed through the taxonomy '
+      'ZfaPlatformConformanceSuite pins (adapter platform boundary)', () {
+    // The adapter never lets a raw platform/channel exception cross its port:
+    // the same ZfaPlatformFailureMapper ZfaPlatformConformanceSuite classifies
+    // with maps every channel/missing-plugin/native shape to a typed
+    // AppFailure. The mapper matches on exact runtime type name, so
+    // same-named stand-ins exercise it here without a Flutter import in this
+    // zuraffa_core-only package.
+    const mapper = ZfaPlatformFailureMapper();
+    final channelError = mapper.map<Object?>(PlatformException('boom'));
+    expect(channelError.isErr, true);
+    expect(channelError.errorOrNull?.code, zfaPlatformChannelErrorCode);
+
+    final missingPlugin = mapper.map<Object?>(MissingPluginException());
+    expect(missingPlugin.errorOrNull?.code, zfaPlatformMissingPluginCode);
+
+    final native = mapper.map<Object?>('a raw native trap');
+    expect(native.errorOrNull?.code, zfaPlatformNativeErrorCode);
+  });
+}
+
+/// The taxonomy keys on the exact runtime type name (`PlatformException`,
+/// `MissingPluginException`), so these same-named stand-ins exercise the real
+/// mapping without importing Flutter into a package whose lib/ must stay
+/// zuraffa_core-only.
+class PlatformException implements Exception {
+  PlatformException(this.message);
+  final String message;
+  @override
+  String toString() => 'PlatformException($message)';
+}
+
+class MissingPluginException implements Exception {
+  @override
+  String toString() => 'MissingPluginException';
+}
