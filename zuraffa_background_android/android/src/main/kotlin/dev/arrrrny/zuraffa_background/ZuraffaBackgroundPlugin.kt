@@ -47,16 +47,50 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       val channel = channelRef ?: return null
       return try {
         workHandler?.invoke(taskId, taskName)
-          ?: channel.invokeMethod<Int>(
-            "runWork",
-            mapOf("id" to taskId, "taskName" to taskName),
-          )
+          ?: runWorkOnMain(taskId, taskName)
           ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
       } catch (error: Exception) {
         // The Dart entrypoint is not installed (scheduling-only usage) or the
         // engine tore down mid-flight: park rather than loop.
         BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
       }
+    }
+
+    /// Runs the Dart `runWork` entrypoint on the Android main thread (Flutter's
+    /// platform-message contract — the background-thread invoke throws) and
+    /// receives the outcome through a `MethodChannel.Result` callback (fix: the
+    /// generic `invokeMethod<Int>` does not compile and the no-result overload
+    /// does not return the Dart reply).
+    private fun runWorkOnMain(taskId: String, taskName: String): Int? {
+      val channel = channelRef ?: return null
+      val outcome = java.util.concurrent.atomic.AtomicInteger(-1)
+      val latch = CountDownLatch(1)
+      mainHandler.post {
+        try {
+          channel.invokeMethod(
+            "runWork",
+            mapOf("id" to taskId, "taskName" to taskName),
+            object : MethodChannel.Result {
+              override fun success(result: Any?) {
+                outcome.set((result as? Number)?.toInt() ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+                latch.countDown()
+              }
+              override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+                latch.countDown()
+              }
+              override fun notImplemented() {
+                outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+                latch.countDown()
+              }
+            },
+          )
+        } catch (e: Exception) {
+          outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+          latch.countDown()
+        }
+      }
+      return if (latch.await(5, TimeUnit.SECONDS)) outcome.get() else null
     }
 
     /// Reports an outcome on the Android main thread (MethodChannel requires
@@ -69,26 +103,51 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       val latch = CountDownLatch(1)
       val message = mapOf("id" to taskId, "outcome" to outcomeCode)
       mainHandler.post {
-        try {
-          channel.invokeMethod("reportOutcome", message)
-        } finally {
-          latch.countDown()
-        }
+        channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
+          override fun success(result: Any?) {
+            // Acked: the Dart ledger recorded the outcome (fix: the old latch
+            // counted down on send, not on acknowledgement).
+            latch.countDown()
+          }
+          override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+            // Not acknowledged (ledger write failed): leave uncounted so the
+            // worker retries/replays rather than reporting success.
+          }
+          override fun notImplemented() {
+            // Not acknowledged: leave uncounted so the worker retries.
+          }
+        })
       }
       return latch
     }
 
-    /// Waits for a WorkManager Operation before answering the channel: the
-    /// operation can fail asynchronously (e.g. a REPLACE over a stale
-    /// one-off), and runCatching around the enqueue does not establish
-    /// successful placement (fix).
+    /// A single daemon thread for observing WorkManager Operations without
+    /// blocking the Android main thread (fix: the old `getResult().get()`
+    /// froze the UI while queued work finished).
+    private val operationExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "zuraffa-background-operation").apply { isDaemon = true }
+    }
+
+    /// Observes the WorkManager Operation without blocking the main thread: the
+    /// operation can fail asynchronously (e.g. a REPLACE over a stale one-off),
+    /// and runCatching around the enqueue does not establish successful placement
+    /// (fix). Failure propagates as SCHEDULE_FAILED so the Dart adapter can roll
+    /// back the operation.
     private fun awaitOperation(operation: Operation, result: MethodChannel.Result) {
-      try {
-        operation.getResult().get()
-        result.success(null)
-      } catch (error: Exception) {
-        result.error("SCHEDULE_FAILED", "background operation failed: ${error.message}", null)
-      }
+      operation.getResult().addListener({
+        val success = try {
+          operation.isSuccessful
+        } catch (error: Exception) {
+          false
+        }
+        mainHandler.post {
+          if (success) {
+            result.success(null)
+          } else {
+            result.error("SCHEDULE_FAILED", "background operation failed", null)
+          }
+        }
+      }, operationExecutor)
     }
   }
 

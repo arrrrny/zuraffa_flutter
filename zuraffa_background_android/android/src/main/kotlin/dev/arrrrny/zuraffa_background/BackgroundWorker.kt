@@ -35,10 +35,27 @@ internal class BackgroundWorker(
         )
         return Result.retry()
       }
-    // Deliver the outcome on the main thread and wait for it before returning
-    // the WorkManager result (fix: coordinate delivery with the worker).
+    // Deliver the outcome on the main thread and wait for the Dart
+    // acknowledgement before returning the WorkManager result (fix: the old
+    // latch counted down on send, so the worker reported success even when the
+    // Dart ledger never recorded the outcome).
     val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome)
-    latch?.await(5, TimeUnit.SECONDS)
+      ?: run {
+        android.util.Log.w(
+          BackgroundWorkScheduler.TAG,
+          "no Flutter engine attached for wakeup $id; requeueing",
+        )
+        return Result.retry()
+      }
+    if (!latch.await(5, TimeUnit.SECONDS)) {
+      // No Dart acknowledgement: the checkpoint was not recorded, so requeue
+      // for replay rather than consume the wakeup as a successful park.
+      android.util.Log.w(
+        BackgroundWorkScheduler.TAG,
+        "no Dart acknowledgement for wakeup $id outcome $outcome; requeueing",
+      )
+      return Result.retry()
+    }
     return when (outcome) {
       BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
       BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()

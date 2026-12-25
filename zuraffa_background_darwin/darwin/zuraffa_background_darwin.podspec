@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.source = { git: 'https://github.com/arrrrny/zuraffa_flutter', tag: s.version.to_s, subpath: 'zuraffa_background_darwin/darwin' }
   s.platforms = { ios: '13.0', osx: '10.15' }
 
-  s.source_files = '**.swift'
+  s.source_files = 'src/**/*.swift'
   s.dependency 'Flutter/Flutter'
   s.dependency 'Flutter/Plugin'
 

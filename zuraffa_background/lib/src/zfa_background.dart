@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
 import 'package:zuraffa_core/durable.dart';
@@ -29,7 +31,7 @@ class ZfaBackground {
     /// Runs the app's background work for a native wakeup and answers the
     /// outcome wire index. When null, wakeups are not executed by the app and
     /// the OS parks them for the foreground tier (scheduling-only usage).
-    int Function(String taskId, String taskName)? onRunWork,
+    FutureOr<int> Function(String taskId, String taskName)? onRunWork,
   }) async {
     final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
     final adapter = BackgroundSchedulerAdapter(

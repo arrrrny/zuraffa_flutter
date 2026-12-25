@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
 import 'package:zuraffa_core/durable.dart';
@@ -29,7 +31,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   /// is reachable from Dart instead of a native closure nothing sets).
   /// Returns `BackgroundRunOutcomeWire.checkpointedForForeground.index` when no
   /// handler is installed.
-  int Function(String taskId, String taskName)? onRunWork;
+  FutureOr<int> Function(String taskId, String taskName)? onRunWork;
 
   @override
   Future<void> initialize() async {
@@ -73,7 +75,10 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
           // Scheduling-only usage: park, matching the native fallback.
           return BackgroundRunOutcomeWire.checkpointedForForeground.index;
         }
-        return handler(id, taskName);
+        // Await the callback so an async onRunWork completes before the native
+        // task is reported done (fix: `int Function` returned the outcome
+        // before asynchronous work finished).
+        return await handler(id, taskName);
       default:
         // An unhandled method: answer null rather than throwing, so a native
         // probe never surfaces as a raw channel error.

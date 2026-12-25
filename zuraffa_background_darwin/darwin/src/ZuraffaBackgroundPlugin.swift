@@ -29,7 +29,7 @@ import UIKit
 /// `qualityOfService`, `shouldDefer`). The Dart adapter is authoritative for
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
-final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallHandler {
+final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var channel: FlutterMethodChannel?
   private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
   // id -> the live OS request/handle (observed by the Darwin test suite).
@@ -87,9 +87,13 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallH
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let plugin = ZuraffaBackgroundPlugin()
-    let channel = FlutterMethodChannel(name: "zuraffa_background", registrar: registrar)
+    // Construct the channel from the registrar's binary messenger and register a
+    // forwarding closure (fix: FlutterMethodCallHandler is a callback type, not
+    // a protocol, so it cannot be a conformance; setMethodCallHandler takes a
+    // callback, not a plugin instance).
+    let channel = FlutterMethodChannel(name: "zuraffa_background", binaryMessenger: registrar.messenger())
     plugin.channel = channel
-    channel.setMethodCallHandler(plugin)
+    channel.setMethodCallHandler { call, result in plugin.handle(call, result) }
   }
 
   // MARK: - Method channel (Dart -> native)
@@ -158,7 +162,10 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallH
   // MARK: - Outcome reporting and work (native -> Dart, and the work entrypoint)
 
   private func reportOutcome(_ taskId: String, _ code: Outcome) {
-    channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue])
+    // Main-queue dispatch: Flutter's platform-channel threading contract.
+    DispatchQueue.main.async {
+      channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue])
+    }
   }
 
   /// Runs a wakeup's work: the native hook when installed, else the Dart
@@ -174,11 +181,15 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallH
       completion(.checkpointedForForeground)
       return
     }
-    channel.invokeMethod("runWork", arguments: ["id": id, "taskName": taskName]) { result in
-      if let code = result as? Int, let outcome = Outcome(rawValue: Int32(code)) {
-        completion(outcome)
-      } else {
-        completion(.checkpointedForForeground)
+    // The channel invocation runs on the main queue (Flutter's platform-channel
+    // threading contract); the synchronous native workHandler above stays off it.
+    DispatchQueue.main.async {
+      channel.invokeMethod("runWork", arguments: ["id": id, "taskName": taskName]) { result in
+        if let code = result as? Int, let outcome = Outcome(rawValue: Int32(code)) {
+          completion(outcome)
+        } else {
+          completion(.checkpointedForForeground)
+        }
       }
     }
   }
@@ -281,9 +292,22 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin, FlutterMethodCallH
   }
 
   private func handleProcessing(task: BGProcessingTask, id: String) {
-    guard let meta = taskMeta[id], !meta.isPeriodic else {
+    guard let meta = taskMeta[id] else {
       task.setTaskCompleted(success: false)
       return
+    }
+    // A periodic processing task (network/charging constrained) must reschedule
+    // its next occurrence with the preserved constraints and the current
+    // interval before running work, so the cadence survives (fix: the old guard
+    // rejected every periodic processing task and it completed unfinished).
+    if meta.isPeriodic, let stored = periodicTasks[id] as? BGProcessingTaskRequest {
+      let next = BGProcessingTaskRequest(identifier: id)
+      next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
+      next.requiresExternalPower = stored.requiresExternalPower
+      next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+      try? BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
     }
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
