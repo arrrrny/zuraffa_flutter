@@ -1,0 +1,236 @@
+// Hand-written coverage test for bridge branches the generated smoke tests
+// do not exercise: `of` outside a scope throwing, `maybeOf` outside returning
+// null, `updateShouldNotify` firing on rebuild, and the `FieldViolation.matches`
+// path branches. This file is deliberately NOT emitted by zuraffa_codegen (no
+// GENERATED header) — it complements, and never edits, the generated
+// test/bridges/*_test.dart files, which the codegen owns.
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zuraffa_flutter/zuraffa_flutter.dart';
+
+ZfaMarketContext _market(String countryCode) => ZfaMarketContext(
+  languageTag: 'en',
+  countryCode: countryCode,
+  currencyCode: 'USD',
+  timeZoneId: 'UTC',
+  isRtl: false,
+);
+
+void main() {
+  group('ZfaScope', () {
+    testWidgets('of outside a scope throws a FlutterError', (tester) async {
+      BuildContext? captured;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(
+            builder: (c) {
+              captured = c;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(() => ZfaScope.of<int>(captured!), throwsA(isA<FlutterError>()));
+    });
+
+    testWidgets('maybeOf outside returns null, inside returns the value', (
+      tester,
+    ) async {
+      BuildContext? outside;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(
+            builder: (c) {
+              outside = c;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(ZfaScope.maybeOf<int>(outside!), isNull);
+
+      String? inside;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: ZfaScope<int>(
+            value: 42,
+            child: Builder(
+              builder: (c) {
+                inside = ZfaScope.maybeOf<int>(c)?.toString();
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(inside, '42');
+    });
+
+    testWidgets(
+      'updateShouldNotify fires and rebuilds when the value changes',
+      (tester) async {
+        Widget build(int v) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: ZfaScope<int>(
+            value: v,
+            child: Builder(builder: (c) => Text('${ZfaScope.of<int>(c)}')),
+          ),
+        );
+        await tester.pumpWidget(build(7));
+        expect(find.text('7'), findsOneWidget);
+        await tester.pumpWidget(build(8));
+        expect(find.text('8'), findsOneWidget);
+      },
+    );
+  });
+
+  group('ZfaMarketScope', () {
+    testWidgets('of outside a scope throws a FlutterError', (tester) async {
+      BuildContext? captured;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(
+            builder: (c) {
+              captured = c;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(() => ZfaMarketScope.of(captured!), throwsA(isA<FlutterError>()));
+    });
+
+    testWidgets('maybeOf outside returns null, inside returns the market', (
+      tester,
+    ) async {
+      BuildContext? outside;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(
+            builder: (c) {
+              outside = c;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(ZfaMarketScope.maybeOf(outside!), isNull);
+
+      String? inside;
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: ZfaMarketScope(
+            market: _market('US'),
+            child: Builder(
+              builder: (c) {
+                inside = ZfaMarketScope.maybeOf(c)?.countryCode;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(inside, 'US');
+    });
+
+    testWidgets(
+      'updateShouldNotify fires and rebuilds when the market changes',
+      (tester) async {
+        Widget build(String code) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: ZfaMarketScope(
+            market: _market(code),
+            child: Builder(
+              builder: (c) => Text(ZfaMarketScope.of(c).countryCode),
+            ),
+          ),
+        );
+        await tester.pumpWidget(build('US'));
+        expect(find.text('US'), findsOneWidget);
+        await tester.pumpWidget(build('CA'));
+        expect(find.text('CA'), findsOneWidget);
+      },
+    );
+  });
+
+  group('ZfaFormField violation matching', () {
+    testWidgets('matches a nested path under the field (field/)', (
+      tester,
+    ) async {
+      await _pumpViolation(tester, '/email/sub', 'email');
+      expect(find.text('invalid'), findsOneWidget);
+    });
+
+    testWidgets('matches an indexed path under the field (field[)', (
+      tester,
+    ) async {
+      await _pumpViolation(tester, '/email[0]', 'email');
+      expect(find.text('invalid'), findsOneWidget);
+    });
+
+    testWidgets('matches a path ending in the field (/field)', (tester) async {
+      await _pumpViolation(tester, '/x/email', 'email');
+      expect(find.text('invalid'), findsOneWidget);
+    });
+
+    testWidgets('does not match an unrelated path', (tester) async {
+      await _pumpViolation(tester, '/other', 'email');
+      expect(find.text('ok'), findsOneWidget);
+    });
+
+    testWidgets('updateShouldNotify fires when the violations list changes', (
+      tester,
+    ) async {
+      Widget build(List<FieldViolation> violations) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: ZfaViolationScope(
+          violations: violations,
+          child: ZfaFormField(
+            field: 'email',
+            builder: (context, v) => Text(v?.path ?? 'ok'),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        build([
+          FieldViolation(path: '/email', expected: 'String', actual: 'int'),
+        ]),
+      );
+      expect(find.text('/email'), findsOneWidget);
+      await tester.pumpWidget(
+        build([
+          FieldViolation(path: '/email/sub', expected: 'String', actual: 'int'),
+        ]),
+      );
+      expect(find.text('/email/sub'), findsOneWidget);
+    });
+  });
+}
+
+Future<void> _pumpViolation(
+  WidgetTester tester,
+  String path,
+  String field,
+) async {
+  await tester.pumpWidget(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: ZfaViolationScope(
+        violations: [
+          FieldViolation(path: path, expected: 'String', actual: 'int'),
+        ],
+        child: ZfaFormField(
+          field: field,
+          builder: (context, v) => Text(v == null ? 'ok' : 'invalid'),
+        ),
+      ),
+    ),
+  );
+}
