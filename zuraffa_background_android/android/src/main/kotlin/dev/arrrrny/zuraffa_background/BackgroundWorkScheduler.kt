@@ -24,6 +24,11 @@ import java.util.concurrent.TimeUnit
  *   scheduling an existing id replaces it across kinds. UPDATE is not used:
  *   WorkManager 2.9.1 rejects it over an existing one-off. Both builders carry
  *   a plugin tag so cancelAll cannot touch other plugins' work.
+ * - The WorkManager unique-work name is plugin-prefixed (`zuraffa_background:<id>`)
+ *   while the original id stays in the input data (fix: a host app's own unique
+ *   work named like a schedule id is neither replaced nor cancelled by this
+ *   plugin; periodic/one-off/cancel share the prefixed name so cross-kind
+ *   replacement still works).
  * - Android's `PeriodicWorkRequest` floor is 15 minutes; a shorter periodic
  *   interval is clamped to that floor with a logged warning (WorkManager would
  *   reject it otherwise). The Dart contract still requires a positive interval.
@@ -68,8 +73,13 @@ internal class BackgroundWorkScheduler(
       .build()
     // REPLACE, not UPDATE: WorkManager 2.9.1 rejects UPDATE when the existing
     // unique work is a one-off (cross-kind replacement), and REPLACE handles
-    // both directions (fix: one-off-to-periodic replacement).
-    return workManager.enqueueUniquePeriodicWork(id, ExistingPeriodicWorkPolicy.REPLACE, request)
+    // both directions (fix: one-off-to-periodic replacement). The unique-work
+    // name is plugin-prefixed so host work with a matching id is untouched.
+    return workManager.enqueueUniquePeriodicWork(
+      workName(id),
+      ExistingPeriodicWorkPolicy.REPLACE,
+      request,
+    )
   }
 
   fun scheduleOneOff(
@@ -89,11 +99,17 @@ internal class BackgroundWorkScheduler(
       .setInputData(workInput(id, taskName, epoch))
       .addTag(WORK_TAG)
       .build()
-    return workManager.enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
+    return workManager.enqueueUniqueWork(
+      workName(id),
+      ExistingWorkPolicy.REPLACE,
+      request,
+    )
   }
 
   fun cancel(id: String): Operation {
-    return workManager.cancelUniqueWork(id)
+    // Cancel by the same plugin-prefixed unique-work name, so a host app's work
+    // named like the schedule id is untouched (fix).
+    return workManager.cancelUniqueWork(workName(id))
   }
 
   fun cancelAll(): Operation {
@@ -122,6 +138,13 @@ internal class BackgroundWorkScheduler(
       .putString(KEY_TASK_NAME, taskName)
       .putInt("epoch", epoch)
       .build()
+
+  /** The plugin-prefixed WorkManager unique-work name for [id]. The original
+   * id is kept in the input data (see [workInput]); the prefix namespaces the
+   * unique work so host work with a matching id is not selected/cancelled
+   * (fix: work-name namespacing). Periodic, one-off and cancel all use this
+   * same name, so cross-kind replacement by id still works. */
+  private fun workName(id: String): String = "$WORK_TAG:$id"
 
   /** Applies the Dart backoff index onto a request builder (fluent). */
   private fun <B : androidx.work.WorkRequest.Builder<B, *>> B.applyBackoff(policy: Int): B {

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
@@ -11,7 +13,7 @@ import 'package:zuraffa_core/durable.dart';
 /// report finished wakeups back to [onRunOutcome], which the app-facing factory
 /// wires to the adapter's checkpoint ledger.
 class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
-  MethodChannelZfaBackgroundPlatform({MethodChannel? channel})
+  MethodChannelZfaBackgroundPlatform({MethodChannel? channel, this.appDataDirectory})
     : _channel = channel ?? const MethodChannel(_channelName);
 
   /// The method channel every implementation shares.
@@ -19,6 +21,13 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   static const String _channelName = 'zuraffa_background';
 
   final MethodChannel _channel;
+
+  /// The app data directory, when the platform is backed by a durable store.
+  /// When set, the per-id registration epochs are persisted to
+  /// `zuraffa_background_epochs.json` and restored on [initialize], so a wakeup
+  /// reported after a process restart still carries the epoch its live native
+  /// registration was placed with and is not dropped as stale (fix: #11).
+  final String? appDataDirectory;
 
   /// Invoked when the OS reports a finished wakeup, so the ledger can record
   /// the outcome. Null when the embedder drives outcomes itself.
@@ -35,6 +44,12 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
 
   @override
   Future<void> initialize() async {
+    // Restore the durable registration epochs BEFORE the report handler is
+    // installed, so a late report from a registration that survived a process
+    // restart is accepted instead of dropped as stale. A platform constructed
+    // without [appDataDirectory] (in-memory/conformance) has nothing to restore
+    // and keeps its in-memory epochs.
+    await _loadEpochs();
     // Register the incoming-outcome handler. The native side is attached by
     // the plugin before Dart runs, so no handshake call is needed here.
     _channel.setMethodCallHandler(_handleCall);
@@ -52,32 +67,107 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     return next;
   }
 
+  File? get _epochsFile {
+    final dir = appDataDirectory;
+    if (dir == null) return null;
+    return File('$dir${Platform.pathSeparator}zuraffa_background_epochs.json');
+  }
+
+  Future<void> _loadEpochs() async {
+    final file = _epochsFile;
+    if (file == null) return;
+    try {
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          final value = entry.value;
+          if (value is int) _epochs[entry.key as String] = value;
+        }
+      }
+    } catch (_) {
+      // Corrupt epoch file: start clean; the OS registrations remain
+      // authoritative for wakeups and the next schedule re-persists.
+    }
+  }
+
+  void _saveEpochs() {
+    final file = _epochsFile;
+    if (file == null) return;
+    try {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(const JsonEncoder().convert(_epochs));
+    } catch (_) {
+      // Best-effort: a failed epoch persist must not break scheduling.
+    }
+  }
+
   @override
   Future<void> registerPeriodic(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerPeriodic', <String, Object?>{
-        ...schedule.toMap(),
-        'epoch': _bumpEpoch(schedule.id),
-      });
+      _register('registerPeriodic', schedule);
 
   @override
   Future<void> registerOneOff(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerOneOff', <String, Object?>{
+      _register('registerOneOff', schedule);
+
+  Future<void> _register(String method, BackgroundScheduleDesc schedule) async {
+    final id = schedule.id;
+    final previous = _epochs[id];
+    final epoch = _bumpEpoch(id);
+    try {
+      await _channel.invokeMethod<void>(method, <String, Object?>{
         ...schedule.toMap(),
-        'epoch': _bumpEpoch(schedule.id),
+        'epoch': epoch,
       });
+    } catch (_) {
+      // Placement failed without changing the native registration: restore
+      // the active epoch so a late report from the old registration is still
+      // accepted (fix: do not leave the attempted epoch in place).
+      _restoreEpoch(id, previous);
+      rethrow;
+    }
+    _saveEpochs();
+  }
 
   @override
   Future<void> cancel(String id) async {
+    final previous = _epochs[id];
     _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone: invalidate late reports
-    await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
+    try {
+      await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
+    } catch (_) {
+      // Cancellation failed without changing the native registration: restore
+      // the active epoch so its legitimate outcomes are still accepted.
+      _restoreEpoch(id, previous);
+      rethrow;
+    }
+    _saveEpochs();
   }
 
   @override
   Future<void> cancelAll() async {
+    final previous = <String, int?>{};
     for (final id in _epochs.keys.toList()) {
+      previous[id] = _epochs[id];
       _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone every live registration
     }
-    await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
+    try {
+      await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
+    } catch (_) {
+      // Restore every active epoch so still-live registrations keep accepting
+      // their outcomes (fix).
+      previous.forEach((id, epoch) => _restoreEpoch(id, epoch));
+      rethrow;
+    }
+    _saveEpochs();
+  }
+
+  void _restoreEpoch(String id, int? previous) {
+    if (previous == null) {
+      _epochs.remove(id);
+    } else {
+      _epochs[id] = previous;
+    }
   }
 
   @override

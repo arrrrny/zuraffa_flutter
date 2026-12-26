@@ -29,7 +29,7 @@ import UIKit
 /// `qualityOfService`, `shouldDefer`). The Dart adapter is authoritative for
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
-final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
+public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var channel: FlutterMethodChannel?
   private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
   // id -> the live OS request/handle (observed by the Darwin test suite).
@@ -88,7 +88,7 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     taskMeta[id] = nil
   }
 
-  static func register(with registrar: FlutterPluginRegistrar) {
+  public static func register(with registrar: FlutterPluginRegistrar) {
     let plugin = ZuraffaBackgroundPlugin()
     // Construct the channel from the registrar's binary messenger and register a
     // forwarding closure (fix: FlutterMethodCallHandler is a callback type, not
@@ -251,18 +251,23 @@ final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private func schedulePeriodic(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
     try ensureHandlerRegistered(for: id)
     let request = makeRequest(id: id, taskName: taskName, intervalMs: intervalMs, initialDelayMs: initialDelayMs, oneOff: false, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
-    // Replace the submitted request under the same id (cancel then submit);
-    // the handler stays registered once (fix: re-registering terminates the
-    // app).
-    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+    // Submit under the same id; BGTaskScheduler.submit replaces an existing
+    // request with the same identifier, so a rejected submit leaves the prior
+    // registration intact (fix #8: preserve the accepted request on
+    // replacement failure) — no cancel-then-submit window. The handler stays
+    // registered once (re-registering terminates the app).
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
   }
 
   private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresCharging: Bool, backoff: Int) throws {
     try ensureHandlerRegistered(for: id)
-    let request = makeRequest(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, oneOff: true, requiresNetwork: requiresNetwork, requiresUnmetered: false, requiresCharging: requiresCharging, backoff: backoff)
-    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+    let request = makeRequest(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, oneOff: true, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
+    // Submit under the same id; BGTaskScheduler.submit replaces an existing
+    // request with the same identifier, so a rejected submit leaves the prior
+    // registration intact (fix #8: preserve the accepted request on
+    // replacement failure) — no cancel-then-submit window. The handler stays
+    // registered once (re-registering terminates the app).
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: 0, isPeriodic: false)
   }

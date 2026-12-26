@@ -163,7 +163,12 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
-    channelRef = null
+    // Clear the shared channelRef only if it still refers to THIS instance's
+    // channel, so detaching engine A while engine B is attached does not null
+    // out B's channel and strand its workers (fix: channelRef ownership).
+    if (channelRef == channel) {
+      channelRef = null
+    }
   }
 
   override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {

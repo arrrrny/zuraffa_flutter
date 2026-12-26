@@ -92,16 +92,9 @@ final class _FakeVmService {
         final id = decoded['id'];
         final method = decoded['method'] as String?;
         final rawParams = decoded['params'];
-        // The dev.66 driver wraps each service-extension call as
-        // {'request': jsonEncode(args)}; the extension decodes that wrapper
-        // before handling, so mirror it here. Flat params still pass through.
-        final base = rawParams is Map
+        final params = rawParams is Map
             ? rawParams.cast<String, Object?>()
             : const <String, Object?>{};
-        final params = base.containsKey('request') && base['request'] is String
-            ? (jsonDecode(base['request'] as String) as Map)
-                  .cast<String, Object?>()
-            : base;
         socket.add(jsonEncode(_response(id, method, params)));
       },
       onDone: () {
@@ -164,11 +157,10 @@ final class _FakeVmService {
       };
     }
     if (method == 'ext.zuraffa.describe') {
-      // The real contract wraps the extension args in a `request` JSON
-      // string and the answer echoes them alongside the isolate id, so
-      // unwrap both instead of echoing the raw envelope.
+      // Decode the `request` wrapper once and echo the args alongside the
+      // isolate id, preserving a caller-supplied isolateId (or defaulting it).
       final requestRaw = params['request'];
-      final request = requestRaw is String
+      final decoded = requestRaw is String
           ? (jsonDecode(requestRaw) as Map<String, Object?>)
           : const <String, Object?>{};
       return <String, Object?>{
@@ -179,8 +171,8 @@ final class _FakeVmService {
           'route': '/',
           'method': method,
           'params': <String, Object?>{
-            ...request,
-            if (params['isolateId'] != null) 'isolateId': params['isolateId'],
+            ...decoded,
+            'isolateId': params['isolateId'] ?? 'isolates/1',
           },
         },
       };

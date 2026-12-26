@@ -33,7 +33,10 @@ class ZfaBackground {
     /// the OS parks them for the foreground tier (scheduling-only usage).
     FutureOr<int> Function(String taskId, String taskName)? onRunWork,
   }) async {
-    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    final platform = MethodChannelZfaBackgroundPlatform(
+      channel: channel,
+      appDataDirectory: appDataDirectory,
+    );
     final adapter = BackgroundSchedulerAdapter(
       platform: platform,
       storage: JsonFileBackgroundStorage(appDataDirectory),
