@@ -180,6 +180,20 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Ack-aware outcome reporting (fix #6): invokes the channel with a result
+  /// callback and reports whether the Dart ledger acknowledged the write, so
+  /// the caller completes the wakeup only after the ledger recorded it and can
+  /// retry when it did not. The Dart side acks (success) after recording and
+  /// errors (non-ack) if the ledger write threw; a stale report is acked but
+  /// not recorded. Non-ack => the caller retries/defers rather than completing
+  /// as success.
+  private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
+    guard let channel else { completion(false); return }
+    channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
+      completion(!(result is NSError))
+    }
+  }
+
   /// Runs a wakeup's work: the native hook when installed, else the Dart
   /// `runWork` entrypoint (fix: a reachable work hook — the app-facing Dart
   /// layer implements `onRunWork`). No engine/channel or a Dart side that did
@@ -314,9 +328,16 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       if gate.finished { current.setTaskCompleted(success: false); return }
       self.runWork(id: id, taskName: meta.taskName) { outcome in
         gate.finish()
-        self.reportOutcome(id, outcome, fireEpoch)
-        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-        current.setTaskCompleted(success: success)
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+            current.setTaskCompleted(success: success)
+          } else {
+            // Ledger not acknowledged (write failed): fail the task so the OS
+            // retries it rather than completing as success (fix #6).
+            current.setTaskCompleted(success: false)
+          }
+        }
       }
     }
   }
@@ -363,9 +384,16 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       if gate.finished { current.setTaskCompleted(success: false); return }
       self.runWork(id: id, taskName: meta.taskName) { outcome in
         gate.finish()
-        self.reportOutcome(id, outcome, fireEpoch)
-        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-        current.setTaskCompleted(success: success)
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+            current.setTaskCompleted(success: success)
+          } else {
+            // Ledger not acknowledged (write failed): fail the task so the OS
+            // retries it rather than completing as success (fix #6).
+            current.setTaskCompleted(success: false)
+          }
+        }
       }
     }
   }
@@ -424,8 +452,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         return
       }
       self.runWork(id: id, taskName: taskName) { outcome in
-        self.reportOutcome(id, outcome, fireEpoch)
-        completion(.finished)
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            completion(.finished)
+          } else {
+            self.reportOutcome(id, .failedRetryable, fireEpoch)
+            completion(.deferred)
+          }
+        }
       }
     }
   }
@@ -445,8 +479,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         return
       }
       self.runWork(id: id, taskName: taskName) { outcome in
-        self.reportOutcome(id, outcome, fireEpoch)
-        completion(.finished)
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            completion(.finished)
+          } else {
+            self.reportOutcome(id, .failedRetryable, fireEpoch)
+            completion(.deferred)
+          }
+        }
       }
     }
   }
