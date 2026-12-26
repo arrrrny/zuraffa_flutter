@@ -53,16 +53,20 @@
 # Where the engine comes from, in order:
 #   1. $ZURAFFA_CI_PACKAGE            — an explicit checkout
 #   2. a sibling `../zuraffa_ci`      — the usual development layout
-#   3. the published package          — `dart pub global activate` once, then
-#      `dart pub global run`. Pin it with a caret $ZURAFFA_CI_VERSION
-#      (default ^1.5.1).
+#   3. the published package          — `dart pub global run`, with the pin
+#      activated by `zci_engine_guard` (scripts/zci_engine.sh) when needed.
+#      Pin it with a caret $ZURAFFA_CI_VERSION (default ^1.5.7).
 #
-# The third path is what makes a fresh clone work: no sibling checkout, no
-# dependency in this repository's pubspec, one activation per machine.
+# The third path is what makes a fresh clone work: no sibling checkout, one
+# activation per machine, guaranteed by the guard.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.1}"
+CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.7}"
+
+# The engine guard: ensures a zuraffa_ci satisfying $CI_VERSION is active and
+# fails with the remedy otherwise. POSIX sh; see scripts/zci_engine.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/zci_engine.sh"
 
 # The caller's flags, minus the retired simulator's. See the header: each one
 # is dropped because the engine already behaves the way the flag asked for.
@@ -134,72 +138,17 @@ if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
     exit 2
 fi
 
-# The activation is checked against $CI_VERSION rather than merely for presence.
-# A machine that once activated an older release would otherwise keep running
-# that release forever - `--help` succeeds, so nothing re-activates - and the
-# fleet splits into engines that disagree about what CI means.
-ge() { # $1 >= $2, as major.minor.patch
-    local want_i have_i
-    for i in 1 2 3; do
-        have_i="$(printf '%s' "$1" | cut -d. -f"$i")"
-        want_i="$(printf '%s' "$2" | cut -d. -f"$i")"
-        have_i="${have_i%%[!0-9]*}"; have_i="${have_i:-0}"
-        want_i="${want_i%%[!0-9]*}"; want_i="${want_i:-0}"
-        [ "$have_i" -gt "$want_i" ] && return 0
-        [ "$have_i" -lt "$want_i" ] && return 1
-    done
-    return 0
-}
-satisfies() { # $1 = activated, $2 = the ^X.Y.Z requirement
-    # A prerelease never satisfies a caret pin: pub_semver sorts 0.2.0-dev.1
-    # BELOW 0.2.0, so ^0.2.0 does not allow it, while the numeric comparison
-    # below would read it as 0.2.0 and keep it. Re-activating is always safe.
-    # Build metadata (1.0.0+local-build) is not a prerelease - it sorts equal
-    # to its release - so only a hyphen BEFORE a `+` rejects the version.
-    case "${1%%+*}" in *-*) return 1 ;; esac
-    local want="${2#^}" w_major="${2#^}"
-    w_major="${w_major%%.*}"
-    local w_rest="${2#^}"; w_rest="${w_rest#*.}"
-    local w_minor="${w_rest%%.*}"
-    local w_patch="${w_rest#*.}"
-    local upper
-    ge "$1" "$want" || return 1
-    # The upper bound is exclusive: ^0.2.0 means < 0.3.0, not <= 0.3.0.
-    # For ^0.0.x pub_semver keeps only the patch line (^0.0.3 = >=0.0.3 <0.0.4),
-    # so the minor bump used for ^0.x applies only from ^0.1.0 on.
-    if [ "$w_major" -eq 0 ] && [ "$w_minor" -eq 0 ]; then
-        upper="0.0.$((w_patch + 1))"
-    elif [ "$w_major" -eq 0 ]; then
-        upper="0.$((w_minor + 1)).0"
-    else
-        upper="$((w_major + 1)).0.0"
-    fi
-    ! ge "$1" "$upper"
-}
-
-runnable() { # the activation is present AND actually runs
-    # A right-version activation can still be unusable (a --source path
-    # activation whose checkout was deleted, a damaged cache entry). The
-    # version check alone would keep it and the script would die at the exec.
-    dart pub global run zuraffa_ci:local_ci --help >/dev/null 2>&1
-}
-
-# A damaged activation store can make `dart pub global list` fail under
-# `set -e`: keep its diagnostic, then fall through to the activation below
-# rather than aborting before the recovery can run.
-global_list=""
-if ! global_list="$(dart pub global list 2>&1)"; then
-    echo "local_ci: dart pub global list failed; attempting (re)activation" >&2
-    printf '%s\n' "$global_list" >&2
-    global_list=""
+# The engine guard (sourced above) enforces $CI_VERSION (default ^1.5.7): it
+# activates the pin when the activated engine does not satisfy it and fails
+# with the remedy instead of running a stranger. The pin is validated as a
+# caret pin first (#921): the guard reads the pin's floor, and an
+# upper-bound-only or malformed pin would otherwise abort it.
+CARET_PIN='^\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
+    echo "local_ci: ZURAFFA_CI_VERSION must be a caret pin like ^1.2.0 (got: $CI_VERSION)" >&2
+    exit 2
 fi
-activated="$(printf '%s\n' "$global_list" | awk '$1=="zuraffa_ci"{print $2; exit}')"
-if [ -z "$activated" ] || ! satisfies "$activated" "$CI_VERSION" || ! runnable; then
-    echo "local_ci: activating zuraffa_ci $CI_VERSION (had ${activated:-none})" >&2
-    # Activation chatter goes to stderr so a `--json` report on stdout stays
-    # parseable on a fresh machine.
-    dart pub global activate zuraffa_ci "$CI_VERSION" >&2
-fi
+zci_engine_guard || exit 2
 
 cd "$ROOT_DIR"
 forward dart pub global run zuraffa_ci:local_ci --repo "$ROOT_DIR"

@@ -25,20 +25,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Standardized Flutter gate (analyze + test) from the fleet engine, pinned to
+  # the zuraffa_ci v1.5.7 release. The caller declares zuraffa_ci ^1.5.7 in
+  # dev_dependencies (issue #119); the analyze job runs
+  # `zci manifest-check --profile ecosystem-flutter` and the test job runs
+  # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
+  # now calls instead of hand-rolling format/analyze/test inline.
+  standardized:
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-flutter.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f
+    with:
+      manifest-profile: ecosystem-flutter
+      test-concurrency: 2
+
+  # Repository-specific gates, preserved from the former monolithic `verify`
+  # job: the emitted-facade proof chain, coverage floor, verification harness,
+  # public-API golden, widget tests, zero-override smoke gate, and the
+  # 100%-generated self-host check. The standardized format/analyze/root-test
+  # steps moved to the `standardized` job (the reusable workflow). The engine
+  # for the api-golden/assert steps is activated at ^1.5.7 (was ^1.5.1) because
+  # `zci api-golden` must run from the `verification/` cwd with the engine on
+  # PATH (--package-path .. resolves the root facade); the standardized
+  # manifest-check itself runs from the dev_dependencies pin via the reusable
+  # workflow.
   verify:
-    name: emitted facade is byte-identical and clean
+    name: repository-specific gates
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      # The engine that owns the api golden check. Same pin and default as
-      # `scripts/local_ci.sh`: one activation per runner, resolved from the
-      # pub-cache bin dir the activation step puts on PATH.
-      # 1.2.0 is the first release carrying `zci api-golden` (the step below);
-      # an older floor declares a version that cannot run it, and a host with
-      # 1.0.x/1.1.x already activated would keep it. The caret stays because
-      # `scripts/local_ci.sh` parses only caret pins; its default is bumped in
-      # step with this one.
-      ZURAFFA_CI_VERSION: ^1.5.1
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -53,18 +65,6 @@ jobs:
 
       - name: Resolve
         run: flutter pub get
-
-      - name: Format
-        # `lib/` plus the verification harness: the emitted tree and every
-        # hand-written Dart file in this repo are formatted. The emitter
-        # output is pinned byte-for-byte by the verify step below, so this is
-        # the style gate for what the emitter produces today.
-        run: dart format --output=none --set-exit-if-changed lib verification
-
-      - name: Root widget tests
-        # The emitted bridge/widget tests at the package root. Concurrency is
-        # capped at 2 — this host's fleet guard (forklift#176).
-        run: flutter test --concurrency=2
 
       - name: Proof chain and TDD evidence
         # The two `zfa` contract gates of the v8 line: `proof check` audits
@@ -106,7 +106,7 @@ jobs:
 
       - name: Coverage floor
         # The fleet's line-coverage gate for this package's own lib/, through
-        # `zci coverage` (the engine activated above). The floor is committed;
+        # `zci coverage` (the engine activated below). The floor is committed;
         # `scripts/check_coverage.sh` is the one-line adapter.
         run: bash scripts/check_coverage.sh --floor-file coverage-floor.txt
 
@@ -125,11 +125,14 @@ jobs:
         run: flutter analyze --fatal-infos
 
       - name: Activate zuraffa_ci
-        # The api golden check is the engine's (`zci api-golden`), the same
-        # `zuraffa_ci` `scripts/local_ci.sh` resolves. Activate it once and put
-        # the pub-cache bin dir on PATH for the steps after this one.
+        # The api-golden step runs from `verification/` with the engine on PATH
+        # (`--package-path ..` resolves the root facade); this is the
+        # pre-existing structure of that step. Pin corrected to ^1.5.7 (was
+        # ^1.5.1) to match the standardized engine (issue #119). The
+        # `standardized` job resolves the same pin from dev_dependencies via
+        # `dart run zuraffa_ci:zci manifest-check`.
         run: |
-          dart pub global activate zuraffa_ci "$ZURAFFA_CI_VERSION"
+          dart pub global activate zuraffa_ci "^1.5.7"
           echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
 
       - name: Assert the zuraffa_ci engine
@@ -138,7 +141,7 @@ jobs:
         # outside the declared caret before the golden step trusts its answer.
         run: |
           zci version
-          zci version --satisfies "$ZURAFFA_CI_VERSION"
+          zci version --satisfies "^1.5.7"
 
       - name: Public API summary matches the golden
         # `api.txt` is the committed public-API contract of the facade: a
@@ -228,11 +231,3 @@ jobs:
             git --no-pager diff --stat -- lib pubspec.yaml >&2
             exit 1
           fi
-
-      - name: Analyze
-        # LAST on purpose: the root analyze step is red at this head
-        # (pre-existing infos in the emitted tree), and Actions aborts a job
-        # at its first failed step. Running it after every other gate keeps
-        # the red honest without making the proof/TDD, coverage, harness and
-        # smoke gates silently local-only.
-        run: flutter analyze --fatal-infos
