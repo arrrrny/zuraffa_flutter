@@ -92,9 +92,16 @@ final class _FakeVmService {
         final id = decoded['id'];
         final method = decoded['method'] as String?;
         final rawParams = decoded['params'];
-        final params = rawParams is Map
+        // The dev.66 driver wraps each service-extension call as
+        // {'request': jsonEncode(args)}; the extension decodes that wrapper
+        // before handling, so mirror it here. Flat params still pass through.
+        final base = rawParams is Map
             ? rawParams.cast<String, Object?>()
             : const <String, Object?>{};
+        final params = base.containsKey('request') && base['request'] is String
+            ? (jsonDecode(base['request'] as String) as Map)
+                  .cast<String, Object?>()
+            : base;
         socket.add(jsonEncode(_response(id, method, params)));
       },
       onDone: () {
@@ -164,7 +171,11 @@ final class _FakeVmService {
           'type': 'Response',
           'route': '/',
           'method': method,
-          'params': params,
+          // The dev.66 driver passes the target isolate as a named
+          // `isolateId` argument rather than inside the request params, so
+          // echo the described isolate (the fake's main isolate) to mirror
+          // the real service's describe response, which carries it.
+          'params': {...params, 'isolateId': 'isolates/1'},
         },
       };
     }

@@ -5,8 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'zfa_e2e_driver.dart';
+import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
 
 /// Answers one app-side request in process.
 ///
@@ -221,8 +220,24 @@ final class ZfaWidgetE2eUi implements ZfaE2eUi {
   Future<void> select(String contractId, String option) async {
     await tap(contractId);
     await _tester.pumpAndSettle();
-    final optionFinder = find.text(option).last;
-    await _tester.tap(optionFinder);
+    // Issue 1445 finding 7: resolve the option inside the opened control and
+    // REJECT an ambiguous match instead of tapping the last matching text in
+    // the whole tree — that could hit a different hittable widget and leave
+    // the requested field unchanged.
+    final scoped = find.descendant(
+      of: _finder(contractId),
+      matching: find.text(option),
+    );
+    final candidates = scoped.evaluate().isNotEmpty
+        ? scoped
+        : find.text(option);
+    if (candidates.evaluate().length > 1) {
+      throw StateError(
+        'select("$contractId", "$option"): the option matches '
+        '${candidates.evaluate().length} elements; refusing to guess',
+      );
+    }
+    await _tester.tap(candidates.first);
     await _tester.pumpAndSettle();
   }
 
@@ -268,8 +283,13 @@ final class ZfaWidgetE2eUi implements ZfaE2eUi {
     String? route;
     var pending = const <String>[];
     var visible = const <String>[];
+    // Finding 3: a short diagnostic deadline per request, so explaining a
+    // timeout can never block the expired wait itself. On expiry the partial
+    // fallbacks collected so far are kept and the caller's ZfaE2eTimeout still
+    // reaches the caller.
+    final deadline = const Duration(milliseconds: 250);
     try {
-      final described = await _driver.describe();
+      final described = await _driver.describe().timeout(deadline);
       final value = described['route'];
       if (value is String) route = value;
       final tasks = described['pendingTasks'];
@@ -280,15 +300,17 @@ final class ZfaWidgetE2eUi implements ZfaE2eUi {
         ];
       }
     } on Object {
-      // Diagnostics are best effort.
+      // Diagnostics are best effort; a diagnostic deadline expiry keeps the
+      // fallbacks collected so far.
     }
     try {
       visible = <String>[
-        for (final node in (await tree()).flattened)
+        for (final node in (await tree().timeout(deadline)).flattened)
           if (node.visible) node.contractId,
       ];
     } on Object {
-      // Same.
+      // Same; a diagnostic deadline expiry keeps the fallbacks collected so
+      // far.
     }
     return ZfaE2eTimeout(
       operation: operation,

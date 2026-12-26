@@ -42,6 +42,13 @@ abstract interface class ZfaXrayUiRegistrar {
 /// calls it when it mounts and tears it down when it disposes, only
 /// outside a release build (`!kReleaseMode`, so debug and profile
 /// attach and a release build folds the calls away).
+///
+/// [xrayLifecycleEnabled] is the test seam: when non-null it replaces
+/// the `!kReleaseMode` default, so a debug test can drive the release
+/// path (or a forced debug path) without a release build. Each lifecycle
+/// call is caught and reported independently, and the runner tracks the
+/// registrar it actually attached so a failed detach cannot wedge the
+/// replacement or leave `dispose()` detaching the wrong registrar.
 final class ZuraffaAppRunner extends StatefulWidget {
   const ZuraffaAppRunner({
     super.key,
@@ -51,6 +58,7 @@ final class ZuraffaAppRunner extends StatefulWidget {
     this.error,
     this.router,
     this.xrayRegistrar,
+    this.xrayLifecycleEnabled,
   }) : assert(builder != null || router != null);
 
   final Future<Result<ZuraffaBootstrap, AppFailure>> Function() bootstrap;
@@ -64,6 +72,8 @@ final class ZuraffaAppRunner extends StatefulWidget {
   final Widget Function(BuildContext, ZuraffaBootstrap)? router;
 
   final ZfaXrayUiRegistrar? xrayRegistrar;
+
+  final bool Function()? xrayLifecycleEnabled;
 
   /// The container mounted by the nearest [ZuraffaAppRunner].
   static ZfaContainer containerOf(BuildContext context) {
@@ -94,11 +104,13 @@ final class _ZuraffaAppRunnerState extends State<ZuraffaAppRunner> {
 
   bool _retrying = false;
 
+  ZfaXrayUiRegistrar? _attachedRegistrar;
+
   @override
   void initState() {
     super.initState();
-    if (!kReleaseMode) {
-      widget.xrayRegistrar?.attach();
+    if (_xrayActive()) {
+      _attachXray(widget.xrayRegistrar);
     }
     unawaited(_run());
   }
@@ -106,13 +118,23 @@ final class _ZuraffaAppRunnerState extends State<ZuraffaAppRunner> {
   @override
   void didUpdateWidget(ZuraffaAppRunner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.xrayRegistrar, widget.xrayRegistrar)) {
+    if (!_xrayActive()) {
       return;
     }
-    if (!kReleaseMode) {
-      oldWidget.xrayRegistrar?.detach();
-      widget.xrayRegistrar?.attach();
+    final previous = oldWidget.xrayRegistrar;
+    final next = widget.xrayRegistrar;
+    if (identical(previous, next) && identical(_attachedRegistrar, next)) {
+      return;
     }
+    if (identical(previous, next)) {
+      // The registrar is unchanged but a previous detach failed and the
+      // replacement attach never ran: re-attach to recover instead of
+      // early-returning and leaving the attachment missing.
+      _attachXray(next);
+      return;
+    }
+    _detachXray(previous);
+    _attachXray(next);
   }
 
   Future<void> _run() async {
@@ -169,19 +191,9 @@ final class _ZuraffaAppRunnerState extends State<ZuraffaAppRunner> {
 
   @override
   void dispose() {
-    if (!kReleaseMode) {
-      try {
-        widget.xrayRegistrar?.detach();
-      } on Object catch (error, stack) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stack,
-            library: 'zuraffa_flutter',
-            context: ErrorDescription('while detaching the X-Ray UI driver'),
-          ),
-        );
-      }
+    if (_xrayActive()) {
+      _detachXray(_attachedRegistrar);
+      _attachedRegistrar = null;
     }
     _generation++;
     final bootstrap = _bootstrap;
@@ -190,6 +202,58 @@ final class _ZuraffaAppRunnerState extends State<ZuraffaAppRunner> {
       _pendingDispose = _disposeBootstrap(bootstrap);
     }
     super.dispose();
+  }
+
+  /// Whether the X-Ray lifecycle calls run: the test seam when one is
+  /// supplied, otherwise the release build default `!kReleaseMode`.
+  bool _xrayActive() {
+    return widget.xrayLifecycleEnabled?.call() ?? !kReleaseMode;
+  }
+
+  /// Attaches [registrar] and tracks it as the attached registrar.
+  /// A throwing attach is reported and treated as not attached; it
+  /// never propagates into the widget lifecycle.
+  void _attachXray(ZfaXrayUiRegistrar? registrar) {
+    if (registrar == null) {
+      _attachedRegistrar = null;
+      return;
+    }
+    try {
+      registrar.attach();
+      _attachedRegistrar = registrar;
+    } on Object catch (error, stack) {
+      // A throwing attach leaves the runner with nothing tracked as attached;
+      // the registrar must be idempotent so a later re-attach is safe.
+      _attachedRegistrar = null;
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'zuraffa_flutter',
+          context: ErrorDescription('while attaching the X-Ray UI driver'),
+        ),
+      );
+    }
+  }
+
+  /// Detaches [registrar], reporting a failure instead of propagating
+  /// it, so a throwing detach never blocks a replacement attach.
+  void _detachXray(ZfaXrayUiRegistrar? registrar) {
+    if (registrar == null) {
+      return;
+    }
+    try {
+      registrar.detach();
+    } on Object catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'zuraffa_flutter',
+          context: ErrorDescription('while detaching the X-Ray UI driver'),
+        ),
+      );
+    }
   }
 
   Future<void> _retry() async {

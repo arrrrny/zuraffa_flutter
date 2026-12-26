@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
 
+import '../src/testing/zfa_widget_e2e_driver.dart';
+
 /// The emitted entrypoint's own suite.
 ///
 /// The load-bearing test is the first one: ONE test function, run
@@ -204,8 +206,10 @@ final class _FakeApp {
   final Map<String, List<Map<String, Object?>>> stores =
       <String, List<Map<String, Object?>>>{};
 
+  /// The route the harness reports.
   String route = '/';
 
+  /// The pending tasks the harness reports.
   int pendingTasks = 0;
 
   Future<Map<String, Object?>> call(

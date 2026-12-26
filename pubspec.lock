@@ -457,7 +457,7 @@ packages:
     source: hosted
     version: "1.5.7"
   zuraffa_core:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: zuraffa_core
       sha256: "58ef41000a64d6bb0219d55054c5d6c9e93502b2a951296acc99e34cab9a6a27"
