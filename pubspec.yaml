@@ -17,6 +17,10 @@ dependencies:
   vm_service: ^15.4.0
 dev_dependencies:
   flutter_lints: ^6.0.0
+  # Fleet engine: the standardized CI (`scripts/zci_engine.sh` +
+  # `reusable-flutter.yml`) runs `dart run zuraffa_ci:zci manifest-check`,
+  # which requires this package in the caller's dev_dependencies (issue #119).
+  zuraffa_ci: ^1.5.7
   # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
   # fleet's reusable workflow, whose steps run both from THIS package's own
   # resolution, so they must be declared here. They are dev-only and stripped
