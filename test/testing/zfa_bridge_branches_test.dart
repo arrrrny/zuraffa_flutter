@@ -73,17 +73,36 @@ void main() {
     testWidgets(
       'updateShouldNotify fires and rebuilds when the value changes',
       (tester) async {
+        // The dependent is created once and reused across both pumps so the
+        // test proves the EXISTING element is notified and rebuilt in place
+        // (same BuildContext), not replaced by a fresh subtree.
+        BuildContext? firstContext;
+        BuildContext? secondContext;
+        final child = Builder(
+          builder: (c) {
+            if (firstContext == null) {
+              firstContext = c;
+            } else {
+              secondContext = c;
+            }
+            return Text('${ZfaScope.of<int>(c)}');
+          },
+        );
         Widget build(int v) => Directionality(
           textDirection: TextDirection.ltr,
-          child: ZfaScope<int>(
-            value: v,
-            child: Builder(builder: (c) => Text('${ZfaScope.of<int>(c)}')),
-          ),
+          child: ZfaScope<int>(value: v, child: child),
         );
         await tester.pumpWidget(build(7));
         expect(find.text('7'), findsOneWidget);
         await tester.pumpWidget(build(8));
         expect(find.text('8'), findsOneWidget);
+        expect(
+          identical(firstContext, secondContext),
+          isTrue,
+          reason:
+              'the dependent must persist and rebuild in place via '
+              'updateShouldNotify, not be recreated',
+        );
       },
     );
   });
@@ -143,19 +162,36 @@ void main() {
     testWidgets(
       'updateShouldNotify fires and rebuilds when the market changes',
       (tester) async {
+        // The dependent is created once and reused across both pumps so the
+        // test proves the EXISTING element is notified and rebuilt in place
+        // (same BuildContext), not replaced by a fresh subtree.
+        BuildContext? firstContext;
+        BuildContext? secondContext;
+        final child = Builder(
+          builder: (c) {
+            if (firstContext == null) {
+              firstContext = c;
+            } else {
+              secondContext = c;
+            }
+            return Text(ZfaMarketScope.of(c).countryCode);
+          },
+        );
         Widget build(String code) => Directionality(
           textDirection: TextDirection.ltr,
-          child: ZfaMarketScope(
-            market: _market(code),
-            child: Builder(
-              builder: (c) => Text(ZfaMarketScope.of(c).countryCode),
-            ),
-          ),
+          child: ZfaMarketScope(market: _market(code), child: child),
         );
         await tester.pumpWidget(build('US'));
         expect(find.text('US'), findsOneWidget);
         await tester.pumpWidget(build('CA'));
         expect(find.text('CA'), findsOneWidget);
+        expect(
+          identical(firstContext, secondContext),
+          isTrue,
+          reason:
+              'the dependent must persist and rebuild in place via '
+              'updateShouldNotify, not be recreated',
+        );
       },
     );
   });
@@ -185,18 +221,40 @@ void main() {
       expect(find.text('ok'), findsOneWidget);
     });
 
+    testWidgets('does not match a sibling name that contains the field as a '
+        'prefix (/emailAddress)', (tester) async {
+      await _pumpViolation(tester, '/emailAddress', 'email');
+      expect(find.text('ok'), findsOneWidget);
+    });
+
+    testWidgets('does not match a sibling name that contains the field as a '
+        'suffix (/myemail)', (tester) async {
+      await _pumpViolation(tester, '/myemail', 'email');
+      expect(find.text('ok'), findsOneWidget);
+    });
+
     testWidgets('updateShouldNotify fires when the violations list changes', (
       tester,
     ) async {
+      // The dependent (ZfaFormField) is created once and reused across both
+      // pumps so the test proves the EXISTING element is notified and rebuilt
+      // in place (same BuildContext), not replaced by a fresh subtree.
+      BuildContext? firstContext;
+      BuildContext? secondContext;
+      final field = ZfaFormField(
+        field: 'email',
+        builder: (context, v) {
+          if (firstContext == null) {
+            firstContext = context;
+          } else {
+            secondContext = context;
+          }
+          return Text(v?.path ?? 'ok');
+        },
+      );
       Widget build(List<FieldViolation> violations) => Directionality(
         textDirection: TextDirection.ltr,
-        child: ZfaViolationScope(
-          violations: violations,
-          child: ZfaFormField(
-            field: 'email',
-            builder: (context, v) => Text(v?.path ?? 'ok'),
-          ),
-        ),
+        child: ZfaViolationScope(violations: violations, child: field),
       );
       await tester.pumpWidget(
         build([
@@ -210,6 +268,13 @@ void main() {
         ]),
       );
       expect(find.text('/email/sub'), findsOneWidget);
+      expect(
+        identical(firstContext, secondContext),
+        isTrue,
+        reason:
+            'the dependent must persist and rebuild in place via '
+            'updateShouldNotify, not be recreated',
+      );
     });
   });
 }
