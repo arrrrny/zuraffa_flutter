@@ -95,7 +95,7 @@ final class LiveVmServiceClient implements ZfaVmServiceClient {
     final response = await _service.callServiceExtension(
       method,
       isolateId: isolateId,
-      args: <String, String>{'request': jsonEncode(args)},
+      args: <String, String>{'request': args['request'] as String},
     );
     final json = response.json;
     if (json == null) return const <String, Object?>{};
@@ -221,7 +221,7 @@ final class ZfaVmServiceE2eDriver extends ZfaE2eChannelDriver {
       return await _client.callExtension(
         isolateId,
         'ext.zuraffa.$extension',
-        request,
+        <String, String>{'request': jsonEncode(request)},
       );
     } on vm.RPCError {
       // Issue 1445 finding 5: clearing the cached isolate and replaying onto
@@ -244,7 +244,7 @@ final class ZfaVmServiceE2eDriver extends ZfaE2eChannelDriver {
       return _client.callExtension(
         await _isolate(),
         'ext.zuraffa.$extension',
-        request,
+        <String, String>{'request': jsonEncode(request)},
       );
     }
   }

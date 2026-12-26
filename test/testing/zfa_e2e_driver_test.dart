@@ -3,6 +3,8 @@
 
 // ignore_for_file: deprecated_member_use
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
@@ -290,13 +292,25 @@ final class _FakeVmClient implements ZfaVmServiceClient {
     String method,
     Map<String, Object?> args,
   ) async {
+    // The withClient driver envelopes the request as {'request': <json>} (issue
+    // 134); unwrap it here so the fake app sees the inner request, exactly as a
+    // strict seam would decode it before handling.
+    final inner = _decodeEnvelope(args);
     final extension = method.startsWith('ext.zuraffa.')
         ? method.substring('ext.zuraffa.'.length)
         : method;
     if (extension == 'tree' || extension.startsWith('ui.')) {
-      return _callUi(extension, args);
+      return _callUi(extension, inner);
     }
-    return _app.call(extension, args);
+    return _app.call(extension, inner);
+  }
+
+  Map<String, Object?> _decodeEnvelope(Map<String, Object?> args) {
+    final wrapped = args['request'];
+    if (wrapped is String) {
+      return jsonDecode(wrapped) as Map<String, Object?>;
+    }
+    return args;
   }
 
   Future<Map<String, Object?>> _callUi(
