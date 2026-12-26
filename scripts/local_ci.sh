@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run this repository's CI locally, through the `zuraffa_ci` package.
 #
-# This repository's workflow is `.github/workflows/ci.yaml`; the engine reads it
+# This repository's workflow is `.github/workflows/ci.yml`; the engine reads it
 # at run time, so the local run and the workflow cannot drift.
 #
 # The model — workflow parsing, expression expansion, the job graph, verdicts,

@@ -25,6 +25,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  federated-gate:
+    name: federated manifest + workspace gate
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-federated-plugin.yml@87cb3550371cf4a9d024547ab0758878c99d04cd
+    with:
+      test-concurrency: 2
+
   verify:
     name: emitted facade is byte-identical and clean
     runs-on: ubuntu-latest

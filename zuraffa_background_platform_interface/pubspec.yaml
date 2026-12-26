@@ -1,0 +1,25 @@
+name: zuraffa_background_platform_interface
+resolution: workspace
+description: >-
+  Dart-side contract and adapter for the zuraffa_background OS background
+  scheduler port. Implements the ZfaBackgroundSchedulerPort and
+  ZfaBackgroundCheckpointLedger semantics over an abstract OS platform and a
+  durable storage, depending on zuraffa_core only (the kernel-facing contract,
+  no Flutter, no third-party platform SDK).
+version: 8.0.0-dev.66
+homepage: https://zuraffa.com
+repository: https://github.com/arrrrny/zuraffa_flutter
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  zuraffa_core: 8.0.0-dev.66
+
+dev_dependencies:
+  lints: ^6.1.0
+  # Pinned to the test/test_api line the Flutter SDK's flutter_test
+  # resolves (test_api 0.7.14) so the zuraffa_background* workspace
+  # has a single resolution — issue #130. test 1.34.0 pulls test_api
+  # 0.7.16, which conflicts with the SDK-pinned 0.7.14.
+  test: 1.32.0

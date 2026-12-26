@@ -1,0 +1,24 @@
+name: zuraffa_background_darwin
+resolution: workspace
+description: iOS (BGTaskScheduler) and macOS (NSBackgroundActivityScheduler) implementation of the zuraffa_background OS background scheduler port.
+version: 8.0.0-dev.66
+publish_to: none
+homepage: https://zuraffa.com
+repository: https://github.com/arrrrny/zuraffa_flutter
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: ZuraffaBackgroundPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: ZuraffaBackgroundPlugin
+        sharedDarwinSource: true
+
+dev_dependencies:
+  flutter_lints: ^6.0.0

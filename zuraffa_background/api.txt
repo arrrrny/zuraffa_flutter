@@ -1,0 +1,22 @@
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+package:zuraffa_background/zuraffa_background.dart:
+  ZfaBackground (class)
+  ZfaBackground.create (method: Future<ZfaBackgroundSchedulerSubject> Function({required String appDataDirectory, MethodChannel? channel}))
+  MethodChannelZfaBackgroundPlatform (class: implements ZfaBackgroundPlatform)
+  MethodChannelZfaBackgroundPlatform.MethodChannelZfaBackgroundPlatform (constructor: {MethodChannel? channel})
+  MethodChannelZfaBackgroundPlatform.channelName (static const getter: String = 'zuraffa_background')
+  MethodChannelZfaBackgroundPlatform.onRunOutcome (field: void Function(String, ZfaBackgroundRunOutcome)?)
+  MethodChannelZfaBackgroundPlatform.initialize (method: Future<void> Function())
+  MethodChannelZfaBackgroundPlatform.registerPeriodic (method: Future<void> Function(BackgroundScheduleDesc))
+  MethodChannelZfaBackgroundPlatform.registerOneOff (method: Future<void> Function(BackgroundScheduleDesc))
+  MethodChannelZfaBackgroundPlatform.cancel (method: Future<void> Function(String))
+  MethodChannelZfaBackgroundPlatform.cancelAll (method: Future<void> Function())
+  JsonFileBackgroundStorage (class: implements BackgroundStorage)
+  JsonFileBackgroundStorage.JsonFileBackgroundStorage (constructor: (String appDataDirectory))
+  JsonFileBackgroundStorage.read (method: Map<String, Object?> Function())
+  JsonFileBackgroundStorage.write (method: void Function(Map<String, Object?>))
+  ZfaBackgroundSchedule (re-exported from zuraffa_core)
+  ZfaBackgroundSchedulerSubject (re-exported from zuraffa_core)
+  ZfaBackgroundRunOutcome (re-exported from zuraffa_core)

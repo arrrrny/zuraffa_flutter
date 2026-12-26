@@ -6,10 +6,10 @@
 # deliberately NOT a dependency of the ROOT package: the root is the emitted
 # facade, and the emitter is release tooling, not runtime code. This package
 # depends on codegen only, so `dart run zuraffa_codegen:zfa self-host …`
-# resolves from here and `.github/workflows/ci.yaml` reads the exact pin out of
+# resolves from here and `.github/workflows/ci.yml` reads the exact pin out of
 # this file instead of carrying a literal.
 #
-# A literal is what broke the gate: `ci.yaml` pinned dev.33 while the committed
+# A literal is what broke the gate: `ci.yml` pinned dev.33 while the committed
 # facade had been re-emitted by dev.37, so `self-host verify --strict` reported
 # `DRIFT in 1 file(s): lib/src/bridges/zfa_scope.dart` on a tree whose only
 # defect was the pin — and the release it blocked was already published. A

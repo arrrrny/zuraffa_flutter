@@ -1,0 +1,42 @@
+name: zuraffa_background
+resolution: workspace
+description: >-
+  The app-facing federated plugin for OS background wakeups (Android
+  WorkManager, iOS BGTaskScheduler, macOS NSBackgroundActivityScheduler)
+  implementing the zuraffa_core ZfaBackgroundSchedulerPort and
+  ZfaBackgroundCheckpointLedger. Opt-in: apps that do not schedule background
+  work add no manifest entries.
+version: 8.0.0-dev.66
+publish_to: none
+homepage: https://zuraffa.com
+repository: https://github.com/arrrrny/zuraffa_flutter
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  zuraffa_core: 8.0.0-dev.66
+  zuraffa_background_platform_interface:
+    path: ../zuraffa_background_platform_interface
+  zuraffa_background_android:
+    path: ../zuraffa_background_android
+  zuraffa_background_darwin:
+    path: ../zuraffa_background_darwin
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        default_package: zuraffa_background_android
+      ios:
+        default_package: zuraffa_background_darwin
+      macos:
+        default_package: zuraffa_background_darwin
