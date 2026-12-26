@@ -54,13 +54,17 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
 
   @override
   Future<void> registerPeriodic(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerPeriodic',
-          <String, Object?>{...schedule.toMap(), 'epoch': _bumpEpoch(schedule.id)});
+      _channel.invokeMethod<void>('registerPeriodic', <String, Object?>{
+        ...schedule.toMap(),
+        'epoch': _bumpEpoch(schedule.id),
+      });
 
   @override
   Future<void> registerOneOff(BackgroundScheduleDesc schedule) =>
-      _channel.invokeMethod<void>('registerOneOff',
-          <String, Object?>{...schedule.toMap(), 'epoch': _bumpEpoch(schedule.id)});
+      _channel.invokeMethod<void>('registerOneOff', <String, Object?>{
+        ...schedule.toMap(),
+        'epoch': _bumpEpoch(schedule.id),
+      });
 
   @override
   Future<void> cancel(String id) async {
