@@ -21,7 +21,22 @@ dev_dependencies:
   # `reusable-flutter.yml`) runs `dart run zuraffa_ci:zci manifest-check`,
   # which requires this package in the caller's dev_dependencies (issue #119).
   zuraffa_ci: ^1.5.7
+  # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
+  # fleet's reusable workflow, whose steps run both from THIS package's own
+  # resolution, so they must be declared here. They are dev-only and stripped
+  # from the publish set.
+  zuraffa_mutation_gate: ^0.18.7
+  zuraffa_mutation_test: ^2.0.6
 
 # Fleet dev policy: xml pinned to the latest release; sibling fleet
 # checkouts resolve not-yet-published constraints locally.
 # dependency_overrides are stripped on publish.
+
+# Workspace: the zuraffa_background* federated-plugin family resolves as
+# workspace members so the root `dart pub get` (and the analyze that
+# descends into them) resolves every package in one pass — issue #130.
+workspace:
+  - zuraffa_background
+  - zuraffa_background_platform_interface
+  - zuraffa_background_android
+  - zuraffa_background_darwin

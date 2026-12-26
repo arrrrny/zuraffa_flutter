@@ -1,0 +1,29 @@
+plugins {
+    id("com.android.library")
+    id("kotlin-android")
+}
+
+group = "dev.arrrrny.zuraffa_background"
+version = "0.1.0"
+
+base { archivesName = "zuraffa_background_android" }
+
+android {
+    namespace = "dev.arrrrny.zuraffa_background"
+    compileSdk = 34
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("androidx.work:work-testing:2.9.1")
+}

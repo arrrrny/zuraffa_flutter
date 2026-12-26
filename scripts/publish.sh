@@ -117,6 +117,15 @@ trap cleanup EXIT
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
 sed -i.bak -E "s|^(  zuraffa: )\^.*|\1^$VERSION|" pubspec.yaml && rm -f pubspec.yaml.bak
+# Also bump the federated background packages and their zuraffa_core pins so a
+# root release moves every package together (fix: the version sync covered only
+# the root package; the fleet mono-version policy requires all packages).
+for pkg in zuraffa_background zuraffa_background_android zuraffa_background_darwin zuraffa_background_platform_interface; do
+    f="$pkg/pubspec.yaml"
+    [ -f "$f" ] || continue
+    sed -i.bak -E "s/^version: .*/version: $VERSION/" "$f" && rm -f "$f.bak"
+    sed -i.bak -E "s|^(  zuraffa_core: )[0-9A-Za-z.-]+|\1$VERSION|" "$f" && rm -f "$f.bak"
+done
 sed -i.bak -E "s|(zuraffa_flutter: \^)[0-9A-Za-z.-]+|\1$VERSION|" README.md && rm -f README.md.bak
 if ! grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md; then
     DATE="$(date +%Y-%m-%d)"

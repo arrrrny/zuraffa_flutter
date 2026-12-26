@@ -1,0 +1,514 @@
+#if os(macOS)
+import FlutterMacOS
+#else
+import Flutter
+#endif
+import Foundation
+
+#if os(iOS)
+import UIKit
+#endif
+
+/// The Darwin method-channel entry point: iOS BGTaskScheduler and macOS
+/// NSBackgroundActivityScheduler behind one channel (`zuraffa_background`).
+///
+/// The Dart side (`MethodChannelZfaBackgroundPlatform` in `zuraffa_background`)
+/// places/removes wakeups through this channel; finished wakeups are reported
+/// back to Dart (`reportOutcome`) so the adapter's checkpoint ledger records
+/// them, and a wakeup asks Dart to run the app's work through the `runWork`
+/// entrypoint when no native hook is installed. The work hook (`workHandler`)
+/// is an optional native fast path; when unset the Dart entrypoint runs the
+/// app's work, and a wakeup with neither parks for the foreground tier
+/// (`checkpointedForForeground`) without burning the retry budget.
+///
+/// Schedules are keyed by the task id (never the task name). iOS maps periodic
+/// wakeups to `BGAppRefreshTaskRequest` (short fetches) or `BGProcessingTaskRequest`
+/// (network/power constraints needing a longer budget) and re-schedules the next
+/// periodic occurrence on start/completion; macOS maps to
+/// `NSBackgroundActivityScheduler` (`repeats`, `scheduleInterval`,
+/// `qualityOfService`, `shouldDefer`). The Dart adapter is authoritative for
+/// the registry/ledger; this target places/removes the OS registration and
+/// reports outcomes.
+public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
+  private var channel: FlutterMethodChannel?
+  private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
+  // id -> the live OS request/handle (observed by the Darwin test suite).
+  internal var periodicTasks: [String: Any] = [:]
+  // id -> the runtime schedule the handlers resolve (never the first
+  // registration's capture, so a replacement is honored on the next fire).
+  internal var taskMeta: [String: (taskName: String, intervalMs: Int, isPeriodic: Bool)] = [:]
+  // Identifiers whose handler is registered; a second registration for the same
+  // identifier terminates the app, so it happens once per id.
+  private var registeredHandlers: Set<String> = []
+  // id -> the registration epoch the live work reports with (mcp:88); a stale
+  // report from a superseded/cancelled registration is rejected by Dart.
+  private var taskEpoch: [String: Int] = [:]
+
+  /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
+  private enum Outcome: Int32 {
+    case completed = 0
+    case checkpointedForForeground = 1
+    case requiresUserAuth = 2
+    case failedRetryable = 3
+  }
+
+  /// Gates the single run/report/completion path for a wakeup: expiration and
+  /// the begin-completion must not both run work or complete the task twice.
+  private final class CompletionGate {
+    private let lock = NSLock()
+    private var _finished = false
+    var finished: Bool {
+      lock.lock(); defer { lock.unlock() }
+      return _finished
+    }
+    func finish() {
+      lock.lock(); defer { lock.unlock() }
+      _finished = true
+    }
+  }
+
+  /// The earliest begin date: `now` plus the initial delay. Shared by the iOS
+  /// recurrence and the macOS first-fire so both compute it the same way
+  /// (fix: `Date.timeIntervalSince1970` is an instance property, not static).
+  /// Internal so the Darwin test suite exercises the real computation.
+  static func earliestBeginDate(initialDelayMs: Int, now: Date = Date()) -> Date {
+    now.addingTimeInterval(TimeInterval(initialDelayMs) / 1000.0)
+  }
+
+  /// Registry bookkeeping shared by the OS placement paths and the Darwin test
+  /// suite (fix: tests drive the plugin's real registry, not a test-local
+  /// dictionary).
+  internal func setScheduled(id: String, request: Any, taskName: String, intervalMs: Int, isPeriodic: Bool) {
+    periodicTasks[id] = request
+    taskMeta[id] = (taskName, intervalMs, isPeriodic)
+  }
+
+  internal func clearScheduled(id: String) {
+    periodicTasks[id] = nil
+    taskMeta[id] = nil
+  }
+
+  public static func register(with registrar: FlutterPluginRegistrar) {
+    let plugin = ZuraffaBackgroundPlugin()
+    // Construct the channel from the registrar's binary messenger and register a
+    // forwarding closure (fix: FlutterMethodCallHandler is a callback type, not
+    // a protocol, so it cannot be a conformance; setMethodCallHandler takes a
+    // callback, not a plugin instance).
+    #if os(macOS)
+    let messenger = registrar.messenger
+#else
+    let messenger = registrar.messenger()
+#endif
+    let channel = FlutterMethodChannel(name: "zuraffa_background", binaryMessenger: messenger)
+    plugin.channel = channel
+    channel.setMethodCallHandler { call, result in plugin.handle(call, result: result) }
+  }
+
+  // MARK: - Method channel (Dart -> native)
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any]
+    switch call.method {
+    case "initialize":
+      result(nil)
+    case "registerPeriodic":
+      guard let args else { return result(FlutterError(code: "BAD_ARGS", message: "registerPeriodic needs a map", details: nil)) }
+      do {
+        let id = try requiredString(args, "id")
+        let taskName = try requiredString(args, "taskName")
+        let intervalMs = (args["intervalMs"] as? NSNumber)?.intValue ?? 0
+        let initialDelayMs = (args["initialDelayMs"] as? NSNumber)?.intValue ?? 0
+        let requiresNetwork = args["requiresNetwork"] as? Bool ?? false
+        let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
+        let requiresCharging = args["requiresCharging"] as? Bool ?? false
+        let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
+        let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
+        taskEpoch[id] = epoch
+        #if os(iOS)
+        try schedulePeriodic(id: id, taskName: taskName, intervalMs: intervalMs,
+          initialDelayMs: initialDelayMs, requiresNetwork: requiresNetwork,
+          requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging,
+          backoff: backoff)
+        #elseif os(macOS)
+        try schedulePeriodicDarwin(id: id, taskName: taskName, intervalMs: intervalMs,
+          initialDelayMs: initialDelayMs, requiresCharging: requiresCharging, backoff: backoff)
+        #endif
+        result(nil)
+      } catch {
+        result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
+      }
+    case "registerOneOff":
+      guard let args else { return result(FlutterError(code: "BAD_ARGS", message: "registerOneOff needs a map", details: nil)) }
+      do {
+        let id = try requiredString(args, "id")
+        let taskName = try requiredString(args, "taskName")
+        let initialDelayMs = (args["initialDelayMs"] as? NSNumber)?.intValue ?? 0
+        let requiresNetwork = args["requiresNetwork"] as? Bool ?? false
+        let requiresCharging = args["requiresCharging"] as? Bool ?? false
+        let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
+        let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
+        taskEpoch[id] = epoch
+        #if os(iOS)
+        try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
+          requiresNetwork: requiresNetwork, requiresCharging: requiresCharging, backoff: backoff)
+        #elseif os(macOS)
+        try scheduleOneOffDarwin(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
+          requiresCharging: requiresCharging, backoff: backoff)
+        #endif
+        result(nil)
+      } catch {
+        result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
+      }
+    case "cancel":
+      guard let id = args?["id"] as? String else { return result(FlutterError(code: "BAD_ARGS", message: "cancel needs an id", details: nil)) }
+      cancel(id: id)
+      result(nil)
+    case "cancelAll":
+      cancelAll()
+      result(nil)
+    default:
+      result(FlutterMethodCodeNotImplemented)
+    }
+  }
+
+  // MARK: - Outcome reporting and work (native -> Dart, and the work entrypoint)
+
+  private func reportOutcome(_ taskId: String, _ code: Outcome, _ epoch: Int) {
+    // Main-queue dispatch: Flutter's platform-channel threading contract.
+    DispatchQueue.main.async {
+      self.channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch])
+    }
+  }
+
+  /// Ack-aware outcome reporting (fix #6): invokes the channel with a result
+  /// callback and reports whether the Dart ledger acknowledged the write, so
+  /// the caller completes the wakeup only after the ledger recorded it and can
+  /// retry when it did not. The Dart side acks (success) after recording and
+  /// errors (non-ack) if the ledger write threw; a stale report is acked but
+  /// not recorded. Non-ack => the caller retries/defers rather than completing
+  /// as success.
+  private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
+    guard let channel else { completion(false); return }
+    channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
+      completion(!(result is NSError))
+    }
+  }
+
+  /// Runs a wakeup's work: the native hook when installed, else the Dart
+  /// `runWork` entrypoint (fix: a reachable work hook — the app-facing Dart
+  /// layer implements `onRunWork`). No engine/channel or a Dart side that did
+  /// not implement it parks for the foreground tier (genuinely unconfigured).
+  private func runWork(id: String, taskName: String, completion: @escaping (Outcome) -> Void) {
+    if let handler = workHandler {
+      completion(Outcome(rawValue: Int32(handler(id, taskName))) ?? .checkpointedForForeground)
+      return
+    }
+    guard let channel else {
+      completion(.checkpointedForForeground)
+      return
+    }
+    // The channel invocation runs on the main queue (Flutter's platform-channel
+    // threading contract); the synchronous native workHandler above stays off it.
+    DispatchQueue.main.async {
+      channel.invokeMethod("runWork", arguments: ["id": id, "taskName": taskName]) { result in
+        if let code = result as? Int, let outcome = Outcome(rawValue: Int32(code)) {
+          completion(outcome)
+        } else {
+          completion(.checkpointedForForeground)
+        }
+      }
+    }
+  }
+
+  // MARK: - iOS (BGTaskScheduler)
+
+  #if os(iOS)
+  /// Builds the OS request. One-off or constrained work uses a processing
+  /// request (which carries the network/power constraints); an unconstrained
+  /// periodic uses an app-refresh request. (fix: the old code set non-existent
+  /// request properties and always used app-refresh.)
+  private func makeRequest(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, oneOff: Bool, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) -> BGTaskRequest {
+    let constrained = requiresNetwork || requiresUnmetered || requiresCharging
+    let request: BGTaskRequest
+    if oneOff || constrained {
+      let processing = BGProcessingTaskRequest(identifier: id)
+      processing.requiresNetworkConnectivity = requiresNetwork || requiresUnmetered
+      processing.requiresExternalPower = requiresCharging
+      request = processing
+    } else {
+      request = BGAppRefreshTaskRequest(identifier: id)
+    }
+    request.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: initialDelayMs)
+    // backoff/taskName are declarations the adapter owns; the next occurrence
+    // carries the interval.
+    _ = backoff
+    _ = taskName
+    return request
+  }
+
+  /// Registers the id's handler ONCE (a second registration for the same
+  /// identifier terminates the app) with a type-erased handler that dispatches
+  /// on the scheduled task type, so a one-off never depends on a prior
+  /// periodic registration (fix: missing one-off handler / re-register).
+  private func ensureHandlerRegistered(for id: String) throws {
+    guard registeredHandlers.insert(id).inserted else { return }
+    try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
+      guard let self else { return }
+      if let processing = task as? BGProcessingTask {
+        self.handleProcessing(task: processing, id: id)
+      } else if let refresh = task as? BGAppRefreshTask {
+        self.handlePeriodic(task: refresh, id: id)
+      }
+    }
+  }
+
+  private func schedulePeriodic(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
+    try ensureHandlerRegistered(for: id)
+    let request = makeRequest(id: id, taskName: taskName, intervalMs: intervalMs, initialDelayMs: initialDelayMs, oneOff: false, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
+    // Submit under the same id; BGTaskScheduler.submit replaces an existing
+    // request with the same identifier, so a rejected submit leaves the prior
+    // registration intact (fix #8: preserve the accepted request on
+    // replacement failure) — no cancel-then-submit window. The handler stays
+    // registered once (re-registering terminates the app).
+    try BGTaskScheduler.shared.submit(request)
+    setScheduled(id: id, request: request, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
+  }
+
+  private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresCharging: Bool, backoff: Int) throws {
+    try ensureHandlerRegistered(for: id)
+    let request = makeRequest(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, oneOff: true, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
+    // Submit under the same id; BGTaskScheduler.submit replaces an existing
+    // request with the same identifier, so a rejected submit leaves the prior
+    // registration intact (fix #8: preserve the accepted request on
+    // replacement failure) — no cancel-then-submit window. The handler stays
+    // registered once (re-registering terminates the app).
+    try BGTaskScheduler.shared.submit(request)
+    setScheduled(id: id, request: request, taskName: taskName, intervalMs: 0, isPeriodic: false)
+  }
+
+  private func handlePeriodic(task: BGAppRefreshTask, id: String) {
+    guard let meta = taskMeta[id], meta.isPeriodic else {
+      task.setTaskCompleted(success: false)
+      return
+    }
+    let fireEpoch = taskEpoch[id] ?? 0
+    // Re-schedule the next occurrence FIRST so a crash mid-work does not lose
+    // the cadence; the interval is read fresh from the runtime meta (fix: do
+    // not retain the first registration's interval).
+    let next = BGAppRefreshTaskRequest(identifier: id)
+    next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+    do {
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
+    } catch {
+      // Submission rejected: do not record a request the OS did not accept
+      // (it would show as scheduled with no accepted request). Report
+      // failedRetryable so the Dart adapter re-places the wakeup (recovery);
+      // the current occurrence is retried rather than silently dropped.
+      periodicTasks[id] = nil
+      taskMeta[id] = nil
+      self.reportOutcome(id, .failedRetryable, fireEpoch)
+      task.setTaskCompleted(success: false)
+      return
+    }
+
+    // Run and report ONCE in the task.begin completion; expiration is handled
+    // by an expirationHandler installed BEFORE beginning work (fix: the old
+    // code ran the work twice and never invoked expiration).
+    let gate = CompletionGate()
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task, !gate.finished else { return }
+      gate.finish()
+      self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
+      task.setTaskCompleted(success: true)
+    }
+    task.begin { [weak self] current in
+      guard let self else { return }
+      if gate.finished { current.setTaskCompleted(success: false); return }
+      self.runWork(id: id, taskName: meta.taskName) { outcome in
+        gate.finish()
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+            current.setTaskCompleted(success: success)
+          } else {
+            // Ledger not acknowledged (write failed): fail the task so the OS
+            // retries it rather than completing as success (fix #6).
+            current.setTaskCompleted(success: false)
+          }
+        }
+      }
+    }
+  }
+
+  private func handleProcessing(task: BGProcessingTask, id: String) {
+    guard let meta = taskMeta[id] else {
+      task.setTaskCompleted(success: false)
+      return
+    }
+    let fireEpoch = taskEpoch[id] ?? 0
+    // A periodic processing task (network/charging constrained) must reschedule
+    // its next occurrence with the preserved constraints and the current
+    // interval before running work, so the cadence survives (fix: the old guard
+    // rejected every periodic processing task and it completed unfinished).
+    if meta.isPeriodic, let stored = periodicTasks[id] as? BGProcessingTaskRequest {
+      let next = BGProcessingTaskRequest(identifier: id)
+      next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
+      next.requiresExternalPower = stored.requiresExternalPower
+      next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+      do {
+        try BGTaskScheduler.shared.submit(next)
+        periodicTasks[id] = next
+      } catch {
+        // Submission rejected: do not record an unscheduled registration.
+        // Report failedRetryable so the Dart adapter re-places the wakeup
+        // (recovery); the current occurrence is retried, not silently dropped.
+        periodicTasks[id] = nil
+        taskMeta[id] = nil
+        self.reportOutcome(id, .failedRetryable, fireEpoch)
+        task.setTaskCompleted(success: false)
+        return
+      }
+    }
+    let gate = CompletionGate()
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task, !gate.finished else { return }
+      gate.finish()
+      self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+      task.setTaskCompleted(success: true)
+    }
+    task.begin { [weak self] current in
+      guard let self else { return }
+      if gate.finished { current.setTaskCompleted(success: false); return }
+      self.runWork(id: id, taskName: meta.taskName) { outcome in
+        gate.finish()
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+            current.setTaskCompleted(success: success)
+          } else {
+            // Ledger not acknowledged (write failed): fail the task so the OS
+            // retries it rather than completing as success (fix #6).
+            current.setTaskCompleted(success: false)
+          }
+        }
+      }
+    }
+  }
+
+  private func cancel(id: String) {
+    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+    clearScheduled(id: id)
+    taskEpoch[id] = nil
+  }
+
+  private func cancelAll() {
+    BGTaskScheduler.shared.cancelAllTaskRequests()
+    periodicTasks.removeAll()
+    taskMeta.removeAll()
+    taskEpoch.removeAll()
+  }
+  #endif
+
+  // MARK: - macOS (NSBackgroundActivityScheduler)
+
+  #if os(macOS)
+  private func activityScheduler(id: String, intervalMs: Int, repeats: Bool, initialDelayMs: Int) -> NSBackgroundActivityScheduler {
+    let scheduler = NSBackgroundActivityScheduler(identifier: id)
+    scheduler.repeats = repeats
+    scheduler.qualityOfService = .background
+    let interval = TimeInterval(max(intervalMs, 60_000)) / 1000.0 // seconds; >= 1 min practical
+    if repeats {
+      scheduler.scheduleInterval = interval
+    }
+    // NSBackgroundActivityScheduler exposes no earliest-begin or constraint
+    // API, so macOS cannot enforce initialDelay or the network/charging
+    // constraints (disclosed limitation, not silently dropped): the cadence is
+    // the closest equivalent the OS offers.
+    _ = initialDelayMs
+    return scheduler
+  }
+
+  private func schedulePeriodicDarwin(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: true, initialDelayMs: initialDelayMs)
+    setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
+    let fireEpoch = taskEpoch[id] ?? 0
+    // NSBackgroundActivityScheduler's execution/completion protocol (fix: the
+    // old code used a non-existent completionHandler and a Bool schedule
+    // block): work runs inside the schedule block, which answers shouldDefer
+    // with completion(.deferred)/completion(.finished) or repeating activity is
+    // not rescheduled.
+    scheduler.schedule { [weak self, weak scheduler] completion in
+      guard let self, let scheduler else {
+        completion(.deferred)
+        return
+      }
+      if scheduler.shouldDefer {
+        // Defer cleanly: keep the checkpoint, retry on the next opportunity.
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        completion(.deferred)
+        return
+      }
+      self.runWork(id: id, taskName: taskName) { outcome in
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            completion(.finished)
+          } else {
+            self.reportOutcome(id, .failedRetryable, fireEpoch)
+            completion(.deferred)
+          }
+        }
+      }
+    }
+  }
+
+  private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    let scheduler = activityScheduler(id: id, intervalMs: 0, repeats: false, initialDelayMs: initialDelayMs)
+    setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: 0, isPeriodic: false)
+    let fireEpoch = taskEpoch[id] ?? 0
+    scheduler.schedule { [weak self, weak scheduler] completion in
+      guard let self, let scheduler else {
+        completion(.deferred)
+        return
+      }
+      if scheduler.shouldDefer {
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        completion(.deferred)
+        return
+      }
+      self.runWork(id: id, taskName: taskName) { outcome in
+        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+          if acked {
+            completion(.finished)
+          } else {
+            self.reportOutcome(id, .failedRetryable, fireEpoch)
+            completion(.deferred)
+          }
+        }
+      }
+    }
+  }
+
+  private func cancel(id: String) {
+    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
+    clearScheduled(id: id)
+    taskEpoch[id] = nil
+  }
+
+  private func cancelAll() {
+    periodicTasks.values.forEach { ($0 as? NSBackgroundActivityScheduler)?.invalidate() }
+    periodicTasks.removeAll()
+    taskMeta.removeAll()
+    taskEpoch.removeAll()
+  }
+  #endif
+
+  // MARK: - Helpers
+
+  private func requiredString(_ args: [String: Any], _ key: String) throws -> String {
+    guard let value = args[key] as? String else { throw NSError(domain: "zuraffa_background", code: 1, userInfo: [NSLocalizedDescriptionKey: "missing \(key)"]) }
+    return value
+  }
+}

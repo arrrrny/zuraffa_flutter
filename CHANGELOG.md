@@ -1,7 +1,7 @@
 ## 8.0.0-dev.66 - 2026-12-25
 
 ### Change
-- Release 8.0.0-dev.66.
+- Release 8.0.0-dev.66: bump the zuraffa_background_* workspace packages to 8.0.0-dev.66 (lockstepping zuraffa_core), and re-emit the facade with zuraffa_codegen 8.0.0-dev.66 against zuraffa_core 8.0.0-dev.66.
 
 ## 8.0.0-dev.65 - 2026-12-25
 

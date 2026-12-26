@@ -43,7 +43,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
+    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@c9d9be6e4d9343e20771ba0e8ca1487eea02c68f
     with:
       mode: diff
       auto-scope: false
@@ -62,7 +62,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@master
+    uses: arrrrny/zuraffa_mutation_gate/.github/workflows/reusable-mutation.yml@c9d9be6e4d9343e20771ba0e8ca1487eea02c68f
     with:
       mode: sharded
       auto-scope: false
