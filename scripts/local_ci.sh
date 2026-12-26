@@ -124,20 +124,6 @@ fi
 # 3. the published package. Activate once (the same remedy the fleet applies to
 # the `zorphy` CLI), then run it; nothing is added to this repository.
 #
-# `dart pub global activate` accepts the whole pub constraint grammar, but the
-# satisfies() check below parses only ^X.Y.Z. Any other shape (>=0.2.0, 0.2.x,
-# any) would make its arithmetic abort the enclosing `if` and silently keep a
-# stale activation, so reject the pin here, loudly (#921). The check lives on
-# this path only: a checkout-based run never reads the pin. The regex is
-# anchored - it matches the WHOLE value, so a multiline pin (^1.0.0\nany) is
-# rejected - and refuses leading zeros, which the decimal arithmetic below
-# would read as octal (08).
-CARET_PIN='^\^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
-    echo "local_ci: ZURAFFA_CI_VERSION must be a caret pin like ^1.2.0 (got: $CI_VERSION)" >&2
-    exit 2
-fi
-
 # The engine guard (sourced above) enforces $CI_VERSION (default ^1.5.7): it
 # activates the pin when the activated engine does not satisfy it and fails
 # with the remedy instead of running a stranger. The pin is validated as a
@@ -148,6 +134,10 @@ if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
     echo "local_ci: ZURAFFA_CI_VERSION must be a caret pin like ^1.2.0 (got: $CI_VERSION)" >&2
     exit 2
 fi
+
+# The guard reads $ZURAFFA_CI_VERSION, not $CI_VERSION: export the effective
+# pin so the guard enforces ^1.5.7 instead of falling back to ^1.0.0.
+export ZURAFFA_CI_VERSION="$CI_VERSION"
 zci_engine_guard || exit 2
 
 cd "$ROOT_DIR"

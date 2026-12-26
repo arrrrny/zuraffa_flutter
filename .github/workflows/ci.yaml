@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   # Standardized Flutter gate (analyze + test) from the fleet engine, pinned to
-  # the zuraffa_ci v1.5.7 release. The caller declares zuraffa_ci ^1.5.7 in
+  # the zuraffa_ci ^1.5.7 caret (resolves 1.5.8 in the lock). The caller declares zuraffa_ci ^1.5.7 in
   # dev_dependencies (issue #119); the analyze job runs
   # `zci manifest-check --profile ecosystem-flutter` and the test job runs
   # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
