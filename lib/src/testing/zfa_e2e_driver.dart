@@ -3,7 +3,7 @@
 
 import 'dart:async';
 
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 
 /// One rectangle in logical pixels, as the UI tree reports it.
 final class ZfaE2eRect {

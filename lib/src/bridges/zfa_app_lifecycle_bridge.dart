@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/widgets.dart';
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 
 /// `ZfaAppLifecycleBridge` bridge widget (Layer 3).
 ///

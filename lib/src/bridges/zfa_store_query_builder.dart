@@ -4,7 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 
 /// `ZfaStoreQueryBuilder` bridge widget (Layer 3).
 ///

@@ -6,8 +6,8 @@ import 'package:flutter/widgets.dart';
 /// `ZfaScope` bridge widget (Layer 3).
 ///
 /// A minimal typed [InheritedWidget]: it exposes one [value] to the
-/// subtree through [of] and [maybeOf], with no state-management or
-/// service-locator package dependency.
+/// subtree through [of] and [maybeOf], with no `package:provider` or
+/// `package:get_it` dependency.
 final class ZfaScope<T extends Object> extends InheritedWidget {
   const ZfaScope({super.key, required this.value, required super.child});
 

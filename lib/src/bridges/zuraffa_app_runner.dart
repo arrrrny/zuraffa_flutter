@@ -5,7 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/widgets.dart';
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 
 /// The neutral X-Ray UI attach point [ZuraffaAppRunner] drives.
 ///

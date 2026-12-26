@@ -8,9 +8,24 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa_core: 8.0.0-dev.67
+  zuraffa: 8.0.0-dev.66
   vm_service: ^15.4.0
 dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
+  # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
+  # fleet's reusable workflow, whose steps run both from THIS package's own
+  # resolution, so they must be declared here. They are dev-only and stripped
+  # from the publish set.
+  zuraffa_mutation_gate: ^0.18.7
+  zuraffa_mutation_test: ^2.0.6
+
+# Workspace: the zuraffa_background* federated-plugin family resolves as
+# workspace members so the root `dart pub get` (and the analyze that descends
+# into them) resolves every package in one pass — issue #130.
+workspace:
+  - zuraffa_background
+  - zuraffa_background_platform_interface
+  - zuraffa_background_android
+  - zuraffa_background_darwin

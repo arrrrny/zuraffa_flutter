@@ -18,9 +18,6 @@ final class ZfaFlutterXrayDriver {
   /// Monotonic pointer id, so down/up pairs stay distinct.
   static int _nextPointer = 100;
 
-  /// Per-pointer hit-test path, cached on down and reused on move/up (zuraffa_ui#282).
-  static final Map<int, HitTestResult> _hitTests = <int, HitTestResult>{};
-
   /// The live tree, depth first, or empty in `kReleaseMode`.
   Future<List<ZfaE2eNode>> tree() async {
     if (kReleaseMode) return const <ZfaE2eNode>[];
@@ -247,59 +244,12 @@ final class ZfaFlutterXrayDriver {
             buttons: kPrimaryButton,
           )
         : PointerUpEvent(pointer: pointer, position: position, buttons: 0);
-    _dispatch(event);
-  }
-
-  static void _dispatch(PointerEvent event) {
-    final binding = GestureBinding.instance;
-    final hitTestResult = _hitTestFor(event, binding);
-    if (hitTestResult == null) return;
-    WidgetsBinding.instance.mouseTracker.updateWithEvent(
-      event,
-      event is PointerMoveEvent ? null : hitTestResult,
-    );
-    for (final entry in hitTestResult.path) {
-      try {
-        entry.target.handleEvent(event.transformed(entry.transform), entry);
-      } on Object catch (exception, stack) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: exception,
-            stack: stack,
-            library: 'zuraffa xray',
-            context: ErrorDescription(
-              'while dispatching an X-Ray pointer event',
-            ),
-          ),
-        );
-      }
-    }
-  }
-
-  static HitTestResult? _hitTestFor(
-    PointerEvent event,
-    GestureBinding binding,
-  ) {
-    if (event is PointerDownEvent ||
-        event is PointerSignalEvent ||
-        event is PointerHoverEvent ||
-        event is PointerPanZoomStartEvent) {
-      final result = HitTestResult();
-      binding.hitTestInView(result, event.position, event.viewId);
-      if (event is PointerDownEvent || event is PointerPanZoomStartEvent) {
-        _hitTests[event.pointer] = result;
-      }
-      return result;
-    }
-    if (event is PointerUpEvent ||
-        event is PointerCancelEvent ||
-        event is PointerPanZoomEndEvent) {
-      return _hitTests.remove(event.pointer);
-    }
-    if (event.down || event is PointerPanZoomUpdateEvent) {
-      return _hitTests[event.pointer];
-    }
-    return null;
+    // Inject through the binding pipeline so a framework cancellation
+    // (cancelPointer during pointer-down) reaches the recognizers, and the
+    // binding's hit-test cache supplies the path (coderabbit F9/F5): the
+    // manual hit-test cache and mouseTracker path are gone, so a missed up
+    // cannot leak driver state and hover is tracked by the binding.
+    WidgetsBinding.instance.handlePointerEvent(event);
   }
 
   Map<String, Element> _index() {

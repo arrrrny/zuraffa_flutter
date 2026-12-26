@@ -116,7 +116,12 @@ trap cleanup EXIT
 # ---------------------------------------------------------------
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
-sed -i.bak -E "s|^(  zuraffa: )\^.*|\1^$VERSION|" pubspec.yaml && rm -f pubspec.yaml.bak
+# The facade rides the published zuraffa umbrella at its own pinned version
+# (currently 8.0.0-dev.66): zuraffa 8.0.0-dev.67 is unpublished, so the
+# facade's umbrella dependency must NOT be bumped to the facade release. The
+# background family and its zuraffa_core pins are bumped to $VERSION below.
+# (fix: rewriting `zuraffa: ^...` here pinned the facade to an unpublished
+# umbrella and the check below then rejected the release.)
 # Also bump the federated background packages and their zuraffa_core pins so a
 # root release moves every package together (fix: the version sync covered only
 # the root package; the fleet mono-version policy requires all packages).
@@ -171,13 +176,24 @@ echo "== clean-checkout gate ($(git rev-parse --short HEAD) in $CLONE) =="
 CLONE_VERSION="$(awk '/^version:/{print $2}' pubspec.yaml)"
 [ "$CLONE_VERSION" = "$VERSION" ] \
     || { echo "publish: version-sync failed: pubspec.yaml reads $CLONE_VERSION, expected $VERSION" >&2; exit 1; }
-grep -qE "^  zuraffa: \^$VERSION$" pubspec.yaml \
-    || { echo "publish: version-sync failed: the zuraffa pin is not ^$VERSION" >&2; exit 1; }
+grep -qE "^  zuraffa: [0-9]+\.[0-9]+\.[0-9]+" pubspec.yaml \
+    || { echo "publish: version-sync failed: the zuraffa umbrella pin is missing or a caret" >&2; exit 1; }
+# The federated background family moves lockstep with the release; the two
+# packages that depend on zuraffa_core directly pin it to $VERSION (android/
+# darwin reach core through zuraffa_background, so they carry no core pin).
+for pkg in zuraffa_background zuraffa_background_android zuraffa_background_darwin zuraffa_background_platform_interface; do
+    [ "$(awk '/^version:/{print $2}' "$pkg/pubspec.yaml")" = "$VERSION" ] \
+        || { echo "publish: version-sync failed: $pkg is not $VERSION" >&2; exit 1; }
+done
+for pkg in zuraffa_background zuraffa_background_platform_interface; do
+    grep -qE "^  zuraffa_core: $VERSION$" "$pkg/pubspec.yaml" \
+        || { echo "publish: version-sync failed: $pkg zuraffa_core pin is not $VERSION" >&2; exit 1; }
+done
 grep -qE "zuraffa_flutter: \^$VERSION" README.md \
     || { echo "publish: version-sync failed: README's install snippet is not ^$VERSION" >&2; exit 1; }
 grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md \
     || { echo "publish: version-sync failed: CHANGELOG has no $VERSION entry" >&2; exit 1; }
-echo "version-sync: OK (pubspec, zuraffa pin, README, CHANGELOG all read $VERSION)"
+echo "version-sync: OK (facade + background family + umbrella pin + README + CHANGELOG)"
 
 # Step 3b: format gate FIRST, with no package resolution in the clone.
 echo "== format (unresolved, as CI sees it) =="

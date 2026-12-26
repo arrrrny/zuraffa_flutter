@@ -4,7 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 
 /// A snapshot of the durable sync queue.
 final class ZfaSyncStatus {
