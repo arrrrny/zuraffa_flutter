@@ -1,4 +1,5 @@
 name: zuraffa_background
+resolution: workspace
 description: >-
   The app-facing federated plugin for OS background wakeups (Android
   WorkManager, iOS BGTaskScheduler, macOS NSBackgroundActivityScheduler)

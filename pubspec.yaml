@@ -21,3 +21,12 @@ dev_dependencies:
 # Fleet dev policy: xml pinned to the latest release; sibling fleet
 # checkouts resolve not-yet-published constraints locally.
 # dependency_overrides are stripped on publish.
+
+# Workspace: the zuraffa_background* federated-plugin family resolves as
+# workspace members so the root `dart pub get` (and the analyze that
+# descends into them) resolves every package in one pass — issue #130.
+workspace:
+  - zuraffa_background
+  - zuraffa_background_platform_interface
+  - zuraffa_background_android
+  - zuraffa_background_darwin
