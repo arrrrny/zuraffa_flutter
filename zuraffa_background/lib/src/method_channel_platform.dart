@@ -13,8 +13,10 @@ import 'package:zuraffa_core/durable.dart';
 /// report finished wakeups back to [onRunOutcome], which the app-facing factory
 /// wires to the adapter's checkpoint ledger.
 class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
-  MethodChannelZfaBackgroundPlatform({MethodChannel? channel, this.appDataDirectory})
-    : _channel = channel ?? const MethodChannel(_channelName);
+  MethodChannelZfaBackgroundPlatform({
+    MethodChannel? channel,
+    this.appDataDirectory,
+  }) : _channel = channel ?? const MethodChannel(_channelName);
 
   /// The method channel every implementation shares.
   static const String channelName = _channelName;

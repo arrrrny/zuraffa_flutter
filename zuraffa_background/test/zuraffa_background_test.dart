@@ -232,62 +232,66 @@ void main() {
       expect(second.checkpointOf('persist'), {'step': 'before-kill'});
     });
 
-    test(
-      'epochs restore across a restart so a late report with the live epoch '
-      'is accepted and a stale epoch is still rejected',
-      () async {
-        final channel1 = _MockMethodChannel(
-          MethodChannelZfaBackgroundPlatform.channelName,
-        );
-        final first = await ZfaBackground.create(
-          appDataDirectory: tempDir.path,
-          channel: channel1,
-        );
-        await first.schedulePeriodic(
-          ZfaBackgroundSchedule(
-            id: 't1',
-            taskName: 'sync-outbox',
-            interval: const Duration(minutes: 15),
-          ),
-          ZfaContext.root(),
-        );
-        first.saveCheckpoint('t1', {'step': 'work'});
-        final liveEpoch = (channel1.calls
-                .firstWhere((c) => c.method == 'registerPeriodic')
-                .arguments! as Map<String, Object?>)['epoch'] as int;
+    test('epochs restore across a restart so a late report with the live epoch '
+        'is accepted and a stale epoch is still rejected', () async {
+      final channel1 = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final first = await ZfaBackground.create(
+        appDataDirectory: tempDir.path,
+        channel: channel1,
+      );
+      await first.schedulePeriodic(
+        ZfaBackgroundSchedule(
+          id: 't1',
+          taskName: 'sync-outbox',
+          interval: const Duration(minutes: 15),
+        ),
+        ZfaContext.root(),
+      );
+      first.saveCheckpoint('t1', {'step': 'work'});
+      final liveEpoch =
+          (channel1.calls
+                      .firstWhere((c) => c.method == 'registerPeriodic')
+                      .arguments!
+                  as Map<String, Object?>)['epoch']
+              as int;
 
-        // "Process restart": a fresh platform over the same app data directory
-        // restores the durable epoch for t1 before handling reports.
-        final channel2 = _MockMethodChannel(
-          MethodChannelZfaBackgroundPlatform.channelName,
-        );
-        final second = await ZfaBackground.create(
-          appDataDirectory: tempDir.path,
-          channel: channel2,
-        );
+      // "Process restart": a fresh platform over the same app data directory
+      // restores the durable epoch for t1 before handling reports.
+      final channel2 = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final second = await ZfaBackground.create(
+        appDataDirectory: tempDir.path,
+        channel: channel2,
+      );
 
-        // A late report from the still-live native registration, carrying the
-        // restored epoch, is accepted (it parks — not dropped as stale).
-        second.saveCheckpoint('t1', {'step': 'live'});
-        await channel2.incomingHandler!(
-          MethodCall('reportOutcome', {'id': 't1', 'outcome': 1, 'epoch': liveEpoch}),
-        );
-        expect(second.isParkedForForeground('t1'), true);
+      // A late report from the still-live native registration, carrying the
+      // restored epoch, is accepted (it parks — not dropped as stale).
+      second.saveCheckpoint('t1', {'step': 'live'});
+      await channel2.incomingHandler!(
+        MethodCall('reportOutcome', {
+          'id': 't1',
+          'outcome': 1,
+          'epoch': liveEpoch,
+        }),
+      );
+      expect(second.isParkedForForeground('t1'), true);
 
-        // A report with a wrong epoch is still rejected as stale (dropped: the
-        // checkpoint and the attempt count are untouched).
-        second.saveCheckpoint('t1', {'step': 'wrong'});
-        await channel2.incomingHandler!(
-          MethodCall('reportOutcome', {
-            'id': 't1',
-            'outcome': 3, // failedRetryable
-            'epoch': liveEpoch + 999,
-          }),
-        );
-        expect(second.checkpointOf('t1'), {'step': 'wrong'});
-        expect(second.attemptCountOf('t1'), 0);
-      },
-    );
+      // A report with a wrong epoch is still rejected as stale (dropped: the
+      // checkpoint and the attempt count are untouched).
+      second.saveCheckpoint('t1', {'step': 'wrong'});
+      await channel2.incomingHandler!(
+        MethodCall('reportOutcome', {
+          'id': 't1',
+          'outcome': 3, // failedRetryable
+          'epoch': liveEpoch + 999,
+        }),
+      );
+      expect(second.checkpointOf('t1'), {'step': 'wrong'});
+      expect(second.attemptCountOf('t1'), 0);
+    });
   });
 
   group('JsonFileBackgroundStorage', () {
