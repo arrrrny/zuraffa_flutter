@@ -164,6 +164,13 @@ final class _FakeVmService {
       };
     }
     if (method == 'ext.zuraffa.describe') {
+      // The real contract wraps the extension args in a `request` JSON
+      // string and the answer echoes them alongside the isolate id, so
+      // unwrap both instead of echoing the raw envelope.
+      final requestRaw = params['request'];
+      final request = requestRaw is String
+          ? (jsonDecode(requestRaw) as Map<String, Object?>)
+          : const <String, Object?>{};
       return <String, Object?>{
         'jsonrpc': '2.0',
         'id': id,
@@ -171,11 +178,10 @@ final class _FakeVmService {
           'type': 'Response',
           'route': '/',
           'method': method,
-          // The dev.66 driver passes the target isolate as a named
-          // `isolateId` argument rather than inside the request params, so
-          // echo the described isolate (the fake's main isolate) to mirror
-          // the real service's describe response, which carries it.
-          'params': {...params, 'isolateId': 'isolates/1'},
+          'params': <String, Object?>{
+            ...request,
+            if (params['isolateId'] != null) 'isolateId': params['isolateId'],
+          },
         },
       };
     }
