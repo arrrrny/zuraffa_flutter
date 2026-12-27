@@ -116,7 +116,7 @@ trap cleanup EXIT
 # ---------------------------------------------------------------
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
-sed -i.bak -E "s|^(  zuraffa: )\^.*|\1^$VERSION|" pubspec.yaml && rm -f pubspec.yaml.bak
+sed -i.bak -E "s|^(  zuraffa_core: )'>=[^<]+ <9\.0\.0'|\1'>=$VERSION <9.0.0'|" pubspec.yaml && rm -f pubspec.yaml.bak
 # Also bump the federated background packages and their zuraffa_core pins so a
 # root release moves every package together (fix: the version sync covered only
 # the root package; the fleet mono-version policy requires all packages).
@@ -171,8 +171,8 @@ echo "== clean-checkout gate ($(git rev-parse --short HEAD) in $CLONE) =="
 CLONE_VERSION="$(awk '/^version:/{print $2}' pubspec.yaml)"
 [ "$CLONE_VERSION" = "$VERSION" ] \
     || { echo "publish: version-sync failed: pubspec.yaml reads $CLONE_VERSION, expected $VERSION" >&2; exit 1; }
-grep -qE "^  zuraffa: \^$VERSION$" pubspec.yaml \
-    || { echo "publish: version-sync failed: the zuraffa pin is not ^$VERSION" >&2; exit 1; }
+grep -qF "  zuraffa_core: '>=$VERSION <9.0.0'" pubspec.yaml \
+    || { echo "publish: version-sync failed: the zuraffa_core floor is not $VERSION" >&2; exit 1; }
 grep -qE "zuraffa_flutter: \^$VERSION" README.md \
     || { echo "publish: version-sync failed: README's install snippet is not ^$VERSION" >&2; exit 1; }
 grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md \

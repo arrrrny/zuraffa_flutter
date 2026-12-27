@@ -125,7 +125,8 @@ final class ZfaFlutterXrayDriver {
         return value.substring('contract:'.length);
       }
       if (value.startsWith('zfa:')) {
-        return 'zfa.${value.substring('zfa:'.length)}';
+        final stripped = value.substring('zfa:'.length);
+        return stripped.startsWith('zfa.') ? stripped : 'zfa.$stripped';
       }
       if (value.startsWith('zfa.')) {
         return value;

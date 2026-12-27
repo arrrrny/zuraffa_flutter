@@ -246,9 +246,12 @@ final class ZfaVmServiceE2eDriver extends ZfaE2eChannelDriver {
       // Issue 1925: discover FRESH — _isolate() returns the cached id, which
       // would make the changed-isolate guard dead code and the replay land on
       // a different app isolate after a hot restart.
+      // Clear the cached isolate BEFORE a fresh discovery so a failed
+      // discovery cannot leave it stale; re-cache the confirmed id only
+      // after the identity check passes.
+      _isolateId = null;
       final discovered = await _discoverIsolate();
       if (discovered != isolateId) {
-        _isolateId = null;
         throw ZfaE2eUnavailable(
           'call',
           'the app isolate changed under $extension ($isolateId -> '
@@ -256,6 +259,7 @@ final class ZfaVmServiceE2eDriver extends ZfaE2eChannelDriver {
               'and must be revalidated before retrying',
         );
       }
+      _isolateId = discovered;
       return _client.callExtension(
         discovered,
         'ext.zuraffa.$extension',
