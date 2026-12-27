@@ -92,10 +92,55 @@ void main() {
       'cancel',
       'cancelAll',
     ]) {
-      expect(swift, contains('case "$method"'), reason: method);
+      expect(swift, contains('case "$method":'), reason: method);
     }
+    String swiftBranch(String startMarker, String endMarker) {
+      final start = swift.indexOf(startMarker);
+      final end = swift.indexOf(endMarker, start + startMarker.length);
+      expect(start, isNonNegative, reason: 'missing branch $startMarker');
+      expect(end, greaterThan(start), reason: 'missing terminator $endMarker');
+      return swift.substring(start, end);
+    }
+
+    final periodicBranch = swiftBranch(
+      'case "registerPeriodic":',
+      'case "registerOneOff":',
+    );
     for (final key in periodicArgs.keys) {
-      expect(swift, contains('"$key"'), reason: 'payload key $key');
+      expect(
+        periodicBranch,
+        contains('"$key"'),
+        reason: 'registerPeriodic must read payload key $key',
+      );
+    }
+
+    final oneOffArgs = (recorded[1].arguments! as Map<Object?, Object?>)
+        .cast<String, Object?>();
+    final oneOffBranch = swiftBranch(
+      'case "registerOneOff":',
+      'case "cancel":',
+    );
+    // intervalMs is intentionally ignored for one-off scheduling;
+    // requiresUnmetered is currently omitted in registerOneOff (tracked in #144).
+    for (final key in oneOffArgs.keys.where(
+      (k) => k != 'intervalMs' && k != 'requiresUnmetered',
+    )) {
+      expect(
+        oneOffBranch,
+        contains('"$key"'),
+        reason: 'registerOneOff must read payload key $key',
+      );
+    }
+
+    final cancelArgs = (recorded[2].arguments! as Map<Object?, Object?>)
+        .cast<String, Object?>();
+    final cancelBranch = swiftBranch('case "cancel":', 'case "cancelAll":');
+    for (final key in cancelArgs.keys) {
+      expect(
+        cancelBranch,
+        contains('"$key"'),
+        reason: 'cancel must read payload key $key',
+      );
     }
     expect(swift, contains('case completed = 0'));
     expect(swift, contains('case checkpointedForForeground = 1'));

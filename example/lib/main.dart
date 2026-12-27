@@ -335,22 +335,23 @@ final class _OverviewTab extends StatelessWidget {
           ),
           ControlledWidget<CounterController>.create(
             create: (_) => CounterController(0),
-            builder: (context, controller) =>
-                ZfaIntentShortcuts<CounterController>(
-                  bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
-                    const SingleActivator(LogicalKeyboardKey.keyI):
-                        IncrementIntent.new,
-                  },
-                  child: GestureDetector(
-                    onTap: () => unawaited(
-                      ControlledWidget.dispatch<CounterController>(
-                        context,
-                        const IncrementIntent(),
-                      ),
+            builder: (_, controller) => Builder(
+              builder: (innerContext) => ZfaIntentShortcuts<CounterController>(
+                bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
+                  const SingleActivator(LogicalKeyboardKey.keyI):
+                      IncrementIntent.new,
+                },
+                child: GestureDetector(
+                  onTap: () => unawaited(
+                    ControlledWidget.dispatch<CounterController>(
+                      innerContext,
+                      const IncrementIntent(),
                     ),
-                    child: Text('Controller count: ${controller.count}'),
                   ),
+                  child: Text('Controller count: ${controller.count}'),
                 ),
+              ),
+            ),
           ),
           GestureDetector(onTap: onOpenItem, child: const Text('Open Item 42')),
         ],

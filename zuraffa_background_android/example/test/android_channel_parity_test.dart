@@ -98,10 +98,48 @@ void main() {
       'cancel',
       'cancelAll',
     ]) {
-      expect(plugin, contains('"$method"'), reason: method);
+      expect(plugin, contains('"$method" ->'), reason: method);
     }
+    String kotlinBranch(String startMarker, String endMarker) {
+      final start = plugin.indexOf(startMarker);
+      final end = plugin.indexOf(endMarker, start + startMarker.length);
+      expect(start, isNonNegative, reason: 'missing branch $startMarker');
+      expect(end, greaterThan(start), reason: 'missing terminator $endMarker');
+      return plugin.substring(start, end);
+    }
+
+    final periodicBranch = kotlinBranch(
+      '"registerPeriodic" ->',
+      '"registerOneOff" ->',
+    );
     for (final key in periodicArgs.keys) {
-      expect(plugin, contains('"$key"'), reason: 'payload key $key');
+      expect(
+        periodicBranch,
+        contains('"$key"'),
+        reason: 'registerPeriodic must read payload key $key',
+      );
+    }
+
+    final oneOffArgs = (recorded[1].arguments! as Map<Object?, Object?>)
+        .cast<String, Object?>();
+    final oneOffBranch = kotlinBranch('"registerOneOff" ->', '"cancel" ->');
+    for (final key in oneOffArgs.keys.where((k) => k != 'intervalMs')) {
+      expect(
+        oneOffBranch,
+        contains('"$key"'),
+        reason: 'registerOneOff must read payload key $key',
+      );
+    }
+
+    final cancelArgs = (recorded[2].arguments! as Map<Object?, Object?>)
+        .cast<String, Object?>();
+    final cancelBranch = kotlinBranch('"cancel" ->', '"cancelAll" ->');
+    for (final key in cancelArgs.keys) {
+      expect(
+        cancelBranch,
+        contains('"$key"'),
+        reason: 'cancel must read payload key $key',
+      );
     }
     expect(scheduler, contains('WORK_TAG = "zuraffa_background"'));
     expect(scheduler, contains(r'"$WORK_TAG:$id"'));

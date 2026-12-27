@@ -25,7 +25,7 @@ The same linked-handler pattern exists in `lib/src/bridges/zfa_flight_recorder_t
 
 Update the `zuraffa_codegen` emitters for `FlutterUncaughtErrorBridge` and `ZfaFlightRecorderTrigger` to manage installed handlers via a stack/chain list rather than per-`State` `_previous` snapshots:
 - On `initState()`: push this bridge entry onto the chain; install a single dispatcher over the captured base handler when the chain transitions from empty to non-empty.
-- On `dispose()`: remove this specific entry from the chain immediately; when the chain becomes empty, restore the base handler verbatim.
+- On `dispose()`: remove this specific entry from the chain immediately; when the chain becomes empty, restore the base handler verbatim **only if the bridge's dispatcher is still installed**, preserving any handler another component installed after the bridge mounted.
 - Re-emit `zuraffa_flutter` and pass `zfa self-host verify --strict`.
 
 ## Exit Criteria

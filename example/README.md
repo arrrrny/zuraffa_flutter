@@ -9,7 +9,15 @@ cd example
 flutter pub get
 flutter analyze
 flutter test --concurrency=2
-flutter run   # interactive showcase (lib/main.dart)
+```
+
+To launch the interactive showcase app (`lib/main.dart`), generate a platform
+runner first (none is committed so the example stays lightweight):
+
+```bash
+cd example
+flutter create --platforms=macos .
+flutter run -d macos
 ```
 
 Output ends with `[PASS] REQ-XX` lines (`ALL CHECKS PASSED` for the plugin examples).

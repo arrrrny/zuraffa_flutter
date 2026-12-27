@@ -423,6 +423,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(find.text('zuraffa_flutter Showcase'), findsOneWidget);
+      expect(find.text('Controller count: 0'), findsOneWidget);
+      await tester.tap(find.text('Controller count: 0'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Controller count: 1'), findsOneWidget);
       if (tester.binding.hasScheduledFrame) {
         // ignore: avoid_print
         print(
@@ -1111,10 +1116,12 @@ void main() {
   );
 
   test('REQ-06: HydrateFacet testing helpers', () async {
+    var okCalls = 0;
     Future<Result<HydrateFacetSummary, AppFailure>> okRefresher(
       HydrateFacetRequest request,
       ZfaPhaseRuntime runtime,
     ) async {
+      okCalls++;
       return Ok<HydrateFacetSummary, AppFailure>(
         HydrateFacetSummary(
           facetId: request.facetId,
@@ -1147,28 +1154,52 @@ void main() {
     expect(decodedRequest.configVersion, 2);
     expect(decodedRequest.refreshKey, 'manual-1');
 
-    const summary = HydrateFacetSummary(
-      facetId: 'price',
-      refreshedCount: 12,
-      elapsedMillis: 4,
-      ok: true,
+    // Execute the refresh phase with a test runtime and verify callback + result.
+    final runtime = _FakePhaseRuntime(
+      taskId: task.taskId,
+      phaseName: phase.name,
     );
-    final decodedSummary =
-        phase.decodeOutput(phase.encodeOutput(summary)) as HydrateFacetSummary;
+    final okResult = await phase.execute(decodedRequest, runtime);
+    expect(okCalls, 1);
+    expect(okResult.isOk, isTrue);
+    final okSummary = okResult.valueOrNull! as HydrateFacetSummary;
+    expect(okSummary.facetId, 'price');
+    expect(okSummary.refreshedCount, 12);
+    expect(okSummary.elapsedMillis, 4);
+    expect(okSummary.ok, isTrue);
+
+    final decodedSummary = phase.decodeOutput(
+      phase.encodeOutput(okSummary),
+    ) as HydrateFacetSummary;
     expect(decodedSummary.refreshedCount, 12);
     expect(decodedSummary.elapsedMillis, 4);
     expect(decodedSummary.ok, isTrue);
 
-    // Run refresher directly to verify deterministic failure return as well
+    // Execute a failing refresh phase and verify the injected failure propagates.
+    var failCalls = 0;
     final failingFacet = HydrateFacet(
-      refresher: (req, _) async => Result<HydrateFacetSummary, AppFailure>.err(
-        AppFailure.notFound(message: 'facet ${req.facetId} missing'),
-      ),
+      refresher: (req, _) async {
+        failCalls++;
+        return Result<HydrateFacetSummary, AppFailure>.err(
+          AppFailure.notFound(message: 'facet ${req.facetId} missing'),
+        );
+      },
     );
-    final failTask = failingFacet.build(
-      const HydrateFacetRequest(facetId: 'inventory', configVersion: 1),
+    const failRequest = HydrateFacetRequest(
+      facetId: 'inventory',
+      configVersion: 1,
     );
+    final failTask = failingFacet.build(failRequest);
     expect(failTask.name, 'HydrateFacet');
+    final failPhase = failTask.phases.first;
+    final failResult = await failPhase.execute(
+      failRequest,
+      _FakePhaseRuntime(taskId: failTask.taskId, phaseName: failPhase.name),
+    );
+    expect(failCalls, 1);
+    expect(failResult.isErr, isTrue);
+    expect(failResult.errorOrNull, isA<NotFoundFailure>());
+    expect(failResult.errorOrNull?.message, 'facet inventory missing');
 
     // ignore: avoid_print
     print('[PASS] REQ-06: Hydrate Facet Testing Helpers');
@@ -1490,4 +1521,47 @@ Future<void> _settle(WidgetTester tester) async {
 
 final class _SimpleListenable extends ChangeNotifier {
   void fire() => notifyListeners();
+}
+
+final class _FakePhaseRuntime implements ZfaPhaseRuntime {
+  _FakePhaseRuntime({required this.taskId, required this.phaseName})
+    : context = ZfaContext.root();
+
+  @override
+  final ZfaContext context;
+
+  @override
+  final String taskId;
+
+  @override
+  final String phaseName;
+
+  @override
+  String idempotencyKey([String? suffix]) =>
+      suffix == null ? '$taskId:$phaseName' : '$taskId:$phaseName:$suffix';
+
+  @override
+  Future<bool> renewLease() async => true;
+
+  @override
+  Future<T> memoize<T>({
+    required String key,
+    required Map<String, Object?> Function(T value) toWire,
+    required T Function(Map<String, Object?> wire) fromWire,
+    required Future<T> Function() compute,
+  }) => compute();
+
+  @override
+  Future<Result<O, AppFailure>> childTask<I, O>({
+    required String childKey,
+    required ZfaTask<I, O> Function(String parentId, String childKey) build,
+  }) async => Result<O, AppFailure>.err(
+    AppFailure.unexpected(message: 'childTask unused in REQ-06'),
+  );
+
+  @override
+  Future<Result<R, AppFailure>> withLeaseRenewal<R>(
+    Future<Result<R, AppFailure>> Function() work, {
+    Duration? interval,
+  }) => work();
 }
