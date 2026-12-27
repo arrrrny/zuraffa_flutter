@@ -9,6 +9,8 @@ name: Darwin Swift typecheck
 on:
   pull_request:
     branches: [master]
+  push:
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
