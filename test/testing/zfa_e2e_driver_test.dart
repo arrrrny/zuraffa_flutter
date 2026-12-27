@@ -3,6 +3,8 @@
 
 // ignore_for_file: deprecated_member_use
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
@@ -293,10 +295,16 @@ final class _FakeVmClient implements ZfaVmServiceClient {
     final extension = method.startsWith('ext.zuraffa.')
         ? method.substring('ext.zuraffa.'.length)
         : method;
+    // The driver sends every extension as the envelope
+    // {'request': jsonEncode(request)} that LiveVmServiceClient reads;
+    // unwrap it so the fake sees the raw request map.
+    final request = args['request'] is String
+        ? jsonDecode(args['request'] as String) as Map<String, Object?>
+        : args;
     if (extension == 'tree' || extension.startsWith('ui.')) {
-      return _callUi(extension, args);
+      return _callUi(extension, request);
     }
-    return _app.call(extension, args);
+    return _app.call(extension, request);
   }
 
   Future<Map<String, Object?>> _callUi(
