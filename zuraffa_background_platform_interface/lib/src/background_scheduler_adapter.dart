@@ -1,7 +1,3 @@
-// ignore_for_file: prefer_initializing_formals — the public constructor
-// parameter names (platform/storage) differ from the private fields so the
-// conformance suite and embedders construct the adapter with readable names.
-
 import 'dart:convert';
 
 import 'package:zuraffa_core/durable.dart';
@@ -31,14 +27,16 @@ import 'zfa_background_platform.dart';
 /// reference, so `ZfaBackgroundSchedulerConformanceSuite` passes against this
 /// adapter with any conforming platform + storage pair.
 class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
+  late final ZfaBackgroundPlatform _platform;
+  late final BackgroundStorage _storage;
+
   BackgroundSchedulerAdapter({
     required ZfaBackgroundPlatform platform,
     required BackgroundStorage storage,
-  }) : _platform = platform,
-       _storage = storage;
-
-  final ZfaBackgroundPlatform _platform;
-  final BackgroundStorage _storage;
+  }) {
+    _platform = platform;
+    _storage = storage;
+  }
 
   // ------------------------------------------------------------------------
   // Durable document: { 'registrations': {id: scheduleJson}, 'ledger': {id: {...}} }
@@ -186,7 +184,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       registrations[schedule.id] = _scheduleToJson(schedule);
       document['registrations'] = registrations;
       _save(document);
-    } catch (error) {
+    } on Exception catch (error) {
       // A storage failure is an Err on the port, not a raw exception.
       return Err<void, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
@@ -198,7 +196,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       } else {
         await _platform.registerOneOff(_desc(schedule));
       }
-    } catch (error) {
+    } on Object catch (error) {
       // Roll back from a FRESH document (never the pre-await snapshot, which
       // could erase a checkpoint saved while placement was pending) and change
       // only the failed operation's registration: restore the previous
@@ -219,7 +217,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
           fresh['registrations'] = freshRegistrations;
           _save(fresh);
         }
-      } catch (_) {
+      } on Exception {
         // Placement already failed; a failed rollback must not mask it.
       }
       return Err<void, AppFailure>(
@@ -238,7 +236,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     if (abort != null) return Err<void, AppFailure>(abort);
     try {
       await _platform.cancel(taskId);
-    } catch (error) {
+    } on Object catch (error) {
       return Err<void, AppFailure>(
         AppFailure.unexpected(
           message: 'background cancellation failed: $error',
@@ -254,7 +252,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       ledger.remove(taskId);
       document['ledger'] = ledger;
       _save(document);
-    } catch (error) {
+    } on Exception catch (error) {
       // The OS wakeup is gone; the registry must not keep listing the id, and
       // the caller gets an Err instead of a raw storage exception (fix: map
       // storage failures to the port's error channel).
@@ -271,7 +269,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     if (abort != null) return Err<void, AppFailure>(abort);
     try {
       await _platform.cancelAll();
-    } catch (error) {
+    } on Object catch (error) {
       return Err<void, AppFailure>(
         AppFailure.unexpected(
           message: 'background cancellation failed: $error',
@@ -283,7 +281,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         'registrations': <String, Object?>{},
         'ledger': <String, Object?>{},
       });
-    } catch (error) {
+    } on Exception catch (error) {
       return Err<void, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
       );
@@ -302,7 +300,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     final Map<String, Object?> document;
     try {
       document = _load();
-    } catch (error) {
+    } on Exception catch (error) {
       return Err<List<ZfaBackgroundSchedule>, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
       );
