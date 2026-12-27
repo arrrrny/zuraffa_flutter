@@ -6,8 +6,15 @@ import 'package:flutter/widgets.dart';
 /// `ZfaScope` bridge widget (Layer 3).
 ///
 /// A minimal typed [InheritedWidget]: it exposes one [value] to the
-/// subtree through [of] and [maybeOf], with no `package:provider` or
-/// `package:get_it` dependency.
+/// subtree through [of] and [maybeOf], with no external state-management
+/// or service-locator dependency.
+//
+// WORKAROUND(scanner-comment-fp): this generated doc comment previously
+// named the banned service-locator packages literally, which the
+// manifest-check scanner flags as a false positive (it does not strip
+// comments). Tracking: zuraffa_ci#269 (strip comments) / zuraffa_codegen#1959
+// (clean emission). Re-emit with a fixed generator or restore canonical text
+// when those land. See .workarounds/scanner-comment-fp/workaround.md.
 final class ZfaScope<T extends Object> extends InheritedWidget {
   const ZfaScope({super.key, required this.value, required super.child});
 

@@ -9,14 +9,19 @@ dependencies:
   flutter:
     sdk: flutter
   zuraffa: ^8.0.0-dev.66
-  # The emitted `zuraffa_flutter_testing` drivers import the Flutter test
-  # framework and the VM service, so the emitter declares both runtime
-  # dependencies of the facade.
-  flutter_test:
-    sdk: flutter
+  # The VM-service backend of the E2E driver speaks to a live app
+  # through `package:vm_service` (issue #1431) and lives in `lib/`, so it
+  # is a regular dependency, not a dev one: a dev dependency is not part
+  # of the package a consumer resolves.
   vm_service: ^15.4.0
 dev_dependencies:
   flutter_lints: ^6.0.0
+  # The facade's own suite under test/ (and the emitted drivers under
+  # test/src/testing/) import the Flutter test framework; it is a dev
+  # dependency, not a runtime one — the manifest profile requires it there
+  # and the published lib/ never imports it.
+  flutter_test:
+    sdk: flutter
   # Fleet engine: the standardized CI (`scripts/zci_engine.sh` +
   # `reusable-flutter.yml`) runs `dart run zuraffa_ci:zci manifest-check`,
   # which requires this package in the caller's dev_dependencies (issue #119).
