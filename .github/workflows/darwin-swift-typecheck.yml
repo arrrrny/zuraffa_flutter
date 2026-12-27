@@ -37,18 +37,52 @@ jobs:
           set -euo pipefail
           ROOT="${FLUTTER_ROOT:-$(cd "$(dirname "$(command -v flutter)")/.." && pwd)}"
           echo "FLUTTER_ROOT=$ROOT"
+          # Deterministic slice selection: the old `find … | head -1` let
+          # filesystem order pick the framework, so a runner holding several
+          # engine slices (e.g. an iOS device + simulator, or two archs) could
+          # resolve to a different one on every run. Now prefer the runner's
+          # architecture, prefer the non-simulator slice for the iphoneos
+          # typecheck, and break any remaining tie by sorted path — the choice
+          # never depends on directory order. A miss prints empty (the caller
+          # hydrates, then errors if still absent) instead of aborting here.
           find_framework() {
-            find "$ROOT/bin/cache/artifacts/engine" -name "$1" -type d 2>/dev/null | head -1
+            local name="$1" platform="$2" arch matches chosen count
+            arch="$(uname -m)"
+            case "$arch" in
+              arm64) arch=arm64 ;;
+              x86_64|amd64) arch=x64 ;;
+              *) arch="" ;;
+            esac
+            matches="$(find "$ROOT/bin/cache/artifacts/engine" -name "$name" -type d 2>/dev/null | sort || true)"
+            if [ -z "$matches" ]; then
+              echo "::warning::$name not found under the engine artifacts" >&2
+              printf '\n'
+              return 0
+            fi
+            if [ -n "$arch" ]; then
+              chosen="$(printf '%s\n' "$matches" | grep -E -- "-${arch}/" | head -1 || true)"
+              [ -n "$chosen" ] && matches="$chosen"
+            fi
+            if [ "$platform" = "iOS" ]; then
+              chosen="$(printf '%s\n' "$matches" | grep -v 'simulator' | head -1 || true)"
+              [ -n "$chosen" ] && matches="$chosen"
+            fi
+            count="$(printf '%s\n' "$matches" | grep -c . || true)"
+            if [ "${count:-0}" -gt 1 ]; then
+              echo "::warning::$name has ${count} candidate slices; using the deterministic first: $matches" >&2
+              matches="$(printf '%s\n' "$matches" | head -1)"
+            fi
+            printf '%s\n' "$matches"
           }
-          MACOS_XC="$(find_framework FlutterMacOS.xcframework)"
-          IOS_FW="$(find_framework Flutter.framework)"
+          MACOS_XC="$(find_framework FlutterMacOS.xcframework macOS)"
+          IOS_FW="$(find_framework Flutter.framework iOS)"
           if [ -z "$MACOS_XC" ] || [ -z "$IOS_FW" ]; then
             echo "::notice::frameworks not all present; hydrating with a minimal build"
             HY="$RUNNER_TEMP/hydrop"
             flutter create --platforms=macos,ios --project-name hydrop "$HY" >/dev/null
             ( cd "$HY" && flutter build macos >/dev/null && flutter build ios --no-codesign >/dev/null )
-            MACOS_XC="$(find_framework FlutterMacOS.xcframework)"
-            IOS_FW="$(find_framework Flutter.framework)"
+            MACOS_XC="$(find_framework FlutterMacOS.xcframework macOS)"
+            IOS_FW="$(find_framework Flutter.framework iOS)"
           fi
           echo "MACOS_XC=$MACOS_XC"
           echo "IOS_FW=$IOS_FW"
