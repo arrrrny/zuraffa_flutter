@@ -2,7 +2,7 @@
 // proof.v2 | package:zuraffa_flutter | layer:3 | source:zuraffa_core@8.0.0-dev.67
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa/zuraffa.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
 
 void main() {
