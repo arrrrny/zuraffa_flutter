@@ -2,6 +2,11 @@ name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
 version: 8.0.0-dev.66
 publish_to: none
+# Part of the root workspace (issue #141): the harness takes zuraffa_flutter
+# by path and zuraffa_ui from hosted, and a workspace lets the hosted
+# zuraffa_ui constraint resolve against the local facade version instead of
+# mixing path-vs-hosted for the same package.
+resolution: workspace
 
 environment:
   # Aligned with the root facade's declared floors, which are emitter-owned:
