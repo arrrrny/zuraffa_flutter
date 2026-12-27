@@ -129,7 +129,7 @@ extension _ZfaRouterDelegateActions on ZfaRouterDelegate {
         return Result<ZfaRouteState, AppFailure>.err(
           AppFailure.unexpected(
             message:
-                'redirect hop limit of ${ZfaRouterDelegate._maxRedirectHops} exceeded'
+                'redirect hop limit of $ZfaRouterDelegate._maxRedirectHops exceeded'
                 ' at ${current.location}',
           ),
         );

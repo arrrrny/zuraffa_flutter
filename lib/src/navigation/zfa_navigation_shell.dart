@@ -77,33 +77,59 @@ final class ZfaTabShellNavigator extends StatelessWidget {
 /// The engine owns the provider (a `RouterConfig` asserts the
 /// provider and the parser are present together), and an OS intent
 /// pushes a location in through [setRouteInformation].
+///
+/// [routerReportsNewRouteInformation] is how the router echoes its own
+/// current configuration back. Echoing the same route with no delegate
+/// change used to notify on every re-report, which made the router
+/// reprocess and re-report forever and never idle the frame queue
+/// (issue #1969: `pumpAndSettle` timed out). Sustained repeats of the
+/// same route with no intervening delegate notify are applied silently,
+/// while the first few bootstrap reports and every report after a
+/// delegate change still notify, so real navigation and tab shells are
+/// unaffected.
 final class ZfaRouteInformationProvider extends RouteInformationProvider {
   /// Creates the provider, booting on [initialLocation].
-  ZfaRouteInformationProvider({required String initialLocation})
-    : _value = ValueNotifier<RouteInformation>(
-        RouteInformation(uri: Uri.tryParse(initialLocation) ?? Uri()),
-      );
+  ZfaRouteInformationProvider({
+    required String initialLocation,
+    int Function()? epochSource,
+  }) : _current = RouteInformation(uri: Uri.tryParse(initialLocation) ?? Uri()),
+       _notifier = ValueNotifier<int>(0),
+       _epochSource = epochSource;
 
-  final ValueNotifier<RouteInformation> _value;
+  RouteInformation _current;
+
+  final ValueNotifier<int> _notifier;
+
+  final int Function()? _epochSource;
+
+  int? _lastEpoch;
+
+  RouteInformation? _lastReported;
+
+  int _sameRun = 0;
 
   @override
   RouteInformation get value {
-    return _value.value;
+    return _current;
   }
 
   @override
   void addListener(VoidCallback listener) {
-    _value.addListener(listener);
+    _notifier.addListener(listener);
   }
 
   @override
   void removeListener(VoidCallback listener) {
-    _value.removeListener(listener);
+    _notifier.removeListener(listener);
   }
 
   /// Pushes an OS location into the router.
   void setRouteInformation(RouteInformation routeInformation) {
-    _value.value = routeInformation;
+    _current = routeInformation;
+    _notifier.value++;
+    _lastReported = routeInformation;
+    _lastEpoch = _epochSource?.call();
+    _sameRun = 0;
   }
 
   @override
@@ -111,12 +137,36 @@ final class ZfaRouteInformationProvider extends RouteInformationProvider {
     RouteInformation routeInformation, {
     RouteInformationReportingType type = RouteInformationReportingType.navigate,
   }) {
-    _value.value = routeInformation;
+    final last = _lastReported;
+    final redundant =
+        last != null &&
+        last.uri == routeInformation.uri &&
+        last.uri.query == routeInformation.uri.query &&
+        last.state == routeInformation.state &&
+        _epochSource != null &&
+        _epochSource() == _lastEpoch;
+    if (redundant) {
+      _sameRun++;
+      if (_sameRun > 3) {
+        // Sustained re-report of the same route with no delegate change: the #1969 loop.
+        // Apply the value silently (no notify/reprocess) to break the
+        // never-idle frame queue; real navigation and tab shells notify
+        // on their bootstrap and post-commit reports.
+        _current = routeInformation;
+        return;
+      }
+    } else {
+      _sameRun = 1;
+    }
+    _current = routeInformation;
+    _notifier.value++;
+    _lastReported = routeInformation;
+    _lastEpoch = _epochSource?.call();
   }
 
   /// Releases the wrapped value notifier.
   void dispose() {
-    _value.dispose();
+    _notifier.dispose();
   }
 }
 
@@ -131,6 +181,7 @@ final class ZfaAppRouter {
   }) : routerConfig = RouterConfig<ZfaRouteState>(
          routeInformationProvider: ZfaRouteInformationProvider(
            initialLocation: routerDelegate.currentState.location,
+           epochSource: () => routerDelegate.reportEpoch,
          ),
          routeInformationParser: routeInformationParser,
          routerDelegate: routerDelegate,

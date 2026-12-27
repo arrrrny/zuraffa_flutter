@@ -98,6 +98,11 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
 
   bool _disposed = false;
 
+  /// Bumped on every notify, so [ZfaRouteInformationProvider] can
+  /// tell a fresh state transition from a redundant re-report of the
+  /// same route (issue #1969).
+  int _reportEpoch = 0;
+
   @override
   GlobalKey<NavigatorState>? get navigatorKey {
     return _navigatorKey;
@@ -106,6 +111,12 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
   @override
   ZfaRouteState get currentConfiguration {
     return currentState;
+  }
+
+  /// Bumped on every notify so the route-information provider can
+  /// tell a transition from a redundant re-report (issue #1969).
+  int get reportEpoch {
+    return _reportEpoch;
   }
 
   @override
@@ -476,6 +487,7 @@ final class ZfaRouterDelegate extends RouterDelegate<ZfaRouteState>
     if (_disposed) {
       return;
     }
+    _reportEpoch++;
     notifyListeners();
     if (!_states.isClosed) {
       _states.add(currentState);

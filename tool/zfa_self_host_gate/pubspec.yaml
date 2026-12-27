@@ -24,4 +24,12 @@ environment:
   sdk: ^3.13.0
 
 dependencies:
-  zuraffa_codegen: ^8.0.0-dev.66
+  # Pinned to the commit carrying #1980+#1992 — the Field-import fix and the
+  # redundant-import gate — for zuraffa#2628 (see also zuaraffa_flutter#148).
+  # No pub.dev release carries the fix yet (dev.68 is unpublished and #1992
+  # is still an open PR), so the gate pins the git sha and ci.yml activates
+  # that exact commit instead of a pub.dev version.
+  zuraffa_codegen:
+    git:
+      url: https://github.com/arrrrny/zuraffa_codegen.git
+      ref: 4550115c9305e673e4e1c5569aa5e3a31c4347bc
