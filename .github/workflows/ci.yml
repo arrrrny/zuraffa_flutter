@@ -58,7 +58,10 @@ jobs:
           channel: stable
 
       - name: Resolve
-        run: flutter pub get
+        # Enforce the committed shared lockfile, so CI rejects an
+        # uncommitted dependency graph before the harness enforcement step
+        # (review of PR #142).
+        run: flutter pub get --enforce-lockfile
 
       - name: Format
         # `lib/` plus the verification harness: the emitted tree and every
