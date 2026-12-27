@@ -90,21 +90,47 @@ jobs:
             echo "::error::Could not locate FlutterMacOS.xcframework or iOS Flutter.framework in the engine cache."
             exit 1
           fi
+          # swiftc -F wants the directory CONTAINING the framework bundle, not
+          # the bundle path — passing the .framework/.xcframework itself leaves
+          # the module unimportable and the gate red. macOS ships an xcframework,
+          # so pass the runner-arch slice dir that holds FlutterMacOS.framework;
+          # iOS passes the parent dir of Flutter.framework (the finding: "pass
+          # the parent directory of the selected Flutter.framework").
+          _arch="$(uname -m)"
+          case "$_arch" in arm64) _arch=arm64 ;; x86_64|amd64) _arch=x86_64 ;; *) _arch="" ;; esac
+          _matches="$(find "$MACOS_XC" -maxdepth 3 -name 'FlutterMacOS.framework' -type d 2>/dev/null | sort || true)"
+          if [ -n "$_arch" ]; then
+            _chosen="$(printf '%s\n' "$_matches" | grep -E "/macos-${_arch}/" | head -1 || true)"
+            [ -n "$_chosen" ] && _matches="$_chosen"
+          fi
+          MACOS_FW_DIR="$(printf '%s\n' "$_matches" | head -1)"
+          IOS_FW_DIR="$(dirname "$IOS_FW")"
+          if [ -z "$MACOS_FW_DIR" ] || [ -z "$IOS_FW_DIR" ]; then
+            echo "::error::Could not resolve a -F directory containing the framework."
+            exit 1
+          fi
           {
-            echo "macos_xc=$MACOS_XC"
-            echo "ios_fw=$IOS_FW"
+            echo "macos_fw_dir=$MACOS_FW_DIR"
+            echo "ios_fw_dir=$IOS_FW_DIR"
           } >> "$GITHUB_OUTPUT"
 
       - name: Typecheck macOS
         run: |
           set -euo pipefail
           xcrun --sdk macosx swiftc -typecheck \
-            -F "${{ steps.fw.outputs.macos_xc }}" \
+            -F "${{ steps.fw.outputs.macos_fw_dir }}" \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
 
       - name: Typecheck iOS
         run: |
           set -euo pipefail
+          # -F takes the directory CONTAINING Flutter.framework, and an explicit
+          # device -target so the #if os(iOS) implementation (BGTaskScheduler,
+          # requiresUnmetered) is actually compiled — `xcrun --sdk iphoneos`
+          # alone keeps Swift's host macOS target. arm64 matches the selected
+          # non-simulator device slice on the Apple-Silicon runner; 13.0 is the
+          # podspec's iOS deployment minimum.
           xcrun --sdk iphoneos swiftc -typecheck \
-            -F "${{ steps.fw.outputs.ios_fw }}" \
+            -F "${{ steps.fw.outputs.ios_fw_dir }}" \
+            -target arm64-apple-ios13.0 \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
