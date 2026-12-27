@@ -20,6 +20,11 @@ flutter create --platforms=macos .
 flutter run -d macos
 ```
 
+`flutter create` also generates a default `test/widget_test.dart` whose
+template references `MyApp`, but this example defines `ZuraffaShowcaseApp`
+instead — delete the generated `test/widget_test.dart` after creating the
+runner so `flutter analyze` and `flutter test --concurrency=2` stay green.
+
 Output ends with `[PASS] REQ-XX` lines (`ALL CHECKS PASSED` for the plugin examples).
 
 ## Coverage

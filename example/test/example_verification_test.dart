@@ -451,32 +451,37 @@ void main() {
       final previousFlutter = forwarded.add;
       bool previousPlatform(Object error, StackTrace stack) => true;
 
-      FlutterError.onError = previousFlutter;
-      PlatformDispatcher.instance.onError = previousPlatform;
+      try {
+        FlutterError.onError = previousFlutter;
+        PlatformDispatcher.instance.onError = previousPlatform;
 
-      AppFailure? capturedFailure;
-      await _pump(
-        tester,
-        FlutterUncaughtErrorBridge(
-          onFailure: (failure) => capturedFailure = failure,
-          child: const Text('guarded'),
-        ),
-      );
-      expect(FlutterError.onError, isNot(same(previousFlutter)));
-      expect(
-        PlatformDispatcher.instance.onError,
-        isNot(same(previousPlatform)),
-      );
+        AppFailure? capturedFailure;
+        await _pump(
+          tester,
+          FlutterUncaughtErrorBridge(
+            onFailure: (failure) => capturedFailure = failure,
+            child: const Text('guarded'),
+          ),
+        );
+        expect(FlutterError.onError, isNot(same(previousFlutter)));
+        expect(
+          PlatformDispatcher.instance.onError,
+          isNot(same(previousPlatform)),
+        );
 
-      FlutterError.reportError(
-        FlutterErrorDetails(exception: StateError('synthetic-ui-error')),
-      );
-      expect(capturedFailure, isNotNull);
-      expect(forwarded, hasLength(1));
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: StateError('synthetic-ui-error')),
+        );
+        expect(capturedFailure, isNotNull);
+        expect(forwarded, hasLength(1));
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      expect(FlutterError.onError, same(previousFlutter));
-      expect(PlatformDispatcher.instance.onError, same(previousPlatform));
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(FlutterError.onError, same(previousFlutter));
+        expect(PlatformDispatcher.instance.onError, same(previousPlatform));
+      } finally {
+        FlutterError.onError = originalFlutterOnError;
+        PlatformDispatcher.instance.onError = originalPlatformOnError;
+      }
 
       // Out-of-order dispose probe on nested FlutterUncaughtErrorBridge
       final outerKey = GlobalKey();
@@ -618,32 +623,35 @@ void main() {
       final savedBeforeRecorder = FlutterError.onError;
       final recorderForwarded = <FlutterErrorDetails>[];
       final recorderPrev = recorderForwarded.add;
-      FlutterError.onError = recorderPrev;
-      final recorder = ZfaFlightRecorder(
-        clock: const ZfaSystemClock(),
-        maxEntries: 8,
-        maxBytes: 4096,
-      );
-      await _pump(
-        tester,
-        ZfaFlightRecorderTrigger(
-          recorder: recorder,
-          traceId: 'trace-req02',
-          spanId: 'span-req02',
-          child: const Text('recorded'),
-        ),
-      );
-      FlutterError.reportError(
-        FlutterErrorDetails(
-          exception: StateError('flight-recorder-error'),
-          stack: StackTrace.current,
-        ),
-      );
-      expect(recorder.entryCount, 1);
-      expect(recorderForwarded, hasLength(1));
-      await tester.pumpWidget(const SizedBox.shrink());
-      expect(FlutterError.onError, same(recorderPrev));
-      FlutterError.onError = savedBeforeRecorder;
+      try {
+        FlutterError.onError = recorderPrev;
+        final recorder = ZfaFlightRecorder(
+          clock: const ZfaSystemClock(),
+          maxEntries: 8,
+          maxBytes: 4096,
+        );
+        await _pump(
+          tester,
+          ZfaFlightRecorderTrigger(
+            recorder: recorder,
+            traceId: 'trace-req02',
+            spanId: 'span-req02',
+            child: const Text('recorded'),
+          ),
+        );
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: StateError('flight-recorder-error'),
+            stack: StackTrace.current,
+          ),
+        );
+        expect(recorder.entryCount, 1);
+        expect(recorderForwarded, hasLength(1));
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(FlutterError.onError, same(recorderPrev));
+      } finally {
+        FlutterError.onError = savedBeforeRecorder;
+      }
 
       // ignore: avoid_print
       print(
