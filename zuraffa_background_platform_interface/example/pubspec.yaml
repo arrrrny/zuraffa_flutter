@@ -1,0 +1,14 @@
+name: zuraffa_background_platform_interface_example
+description: Pure-Dart runnable example and contract verifier for zuraffa_background_platform_interface.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  zuraffa_background_platform_interface:
+    path: ../
+  zuraffa_core: 8.0.0-dev.66
+
+dev_dependencies:
+  lints: ^6.1.0
