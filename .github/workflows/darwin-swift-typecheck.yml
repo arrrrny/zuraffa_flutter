@@ -1,0 +1,74 @@
+name: Darwin Swift typecheck
+
+# Typechecks the shared iOS/macOS Swift plugin (zuraffa_background_darwin)
+# against the real Flutter frameworks for both SDKs (issue #144). This is the
+# red/green gate: the unfixed plugin fails with the reported compiler errors;
+# the fixed one passes. The host running this job is macOS, so the Apple SDKs
+# and the Flutter frameworks are available here (the fleet Linux host has no
+# Swift toolchain, which is why the check lives in CI).
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: swift typecheck (iOS + macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Resolve packages
+        run: flutter pub get
+
+      - name: Locate Flutter frameworks (hydrate if absent)
+        id: fw
+        run: |
+          set -euo pipefail
+          ROOT="${FLUTTER_ROOT:-$(cd "$(dirname "$(command -v flutter)")/.." && pwd)}"
+          echo "FLUTTER_ROOT=$ROOT"
+          find_framework() {
+            find "$ROOT/bin/cache/artifacts/engine" -name "$1" -type d 2>/dev/null | head -1
+          }
+          MACOS_XC="$(find_framework FlutterMacOS.xcframework)"
+          IOS_FW="$(find_framework Flutter.framework)"
+          if [ -z "$MACOS_XC" ] || [ -z "$IOS_FW" ]; then
+            echo "::notice::frameworks not all present; hydrating with a minimal build"
+            HY="$RUNNER_TEMP/hydrop"
+            flutter create --platforms=macos,ios --project-name hydrop "$HY" >/dev/null
+            ( cd "$HY" && flutter build macos >/dev/null && flutter build ios --no-codesign >/dev/null )
+            MACOS_XC="$(find_framework FlutterMacOS.xcframework)"
+            IOS_FW="$(find_framework Flutter.framework)"
+          fi
+          echo "MACOS_XC=$MACOS_XC"
+          echo "IOS_FW=$IOS_FW"
+          if [ -z "$MACOS_XC" ] || [ -z "$IOS_FW" ]; then
+            echo "::error::Could not locate FlutterMacOS.xcframework or iOS Flutter.framework in the engine cache."
+            exit 1
+          fi
+          {
+            echo "macos_xc=$MACOS_XC"
+            echo "ios_fw=$IOS_FW"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Typecheck macOS
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx swiftc -typecheck \
+            -F "${{ steps.fw.outputs.macos_xc }}" \
+            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
+
+      - name: Typecheck iOS
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphoneos swiftc -typecheck \
+            -F "${{ steps.fw.outputs.ios_fw }}" \
+            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
