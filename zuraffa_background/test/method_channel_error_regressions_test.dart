@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_background/zuraffa_background.dart';
@@ -51,6 +53,30 @@ class _ScriptedChannel extends MethodChannel {
       incomingHandler = handler;
 }
 
+/// A channel that serves the first placement (epoch 1), holds the second
+/// (epoch 2, call A) open until the third (epoch 3, call B) has landed, then
+/// fails A — the overlapping-registration window of coderabbit e598398a, where
+/// A's catch must not clobber B's epoch.
+class _GatedOverlapChannel extends MethodChannel {
+  _GatedOverlapChannel(super.name);
+  Future<Object?> Function(MethodCall)? incomingHandler;
+  final Completer<void> releaseA = Completer<void>();
+
+  @override
+  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
+    final epoch = (arguments as Map)['epoch'] as int;
+    if (epoch == 2) {
+      await releaseA.future;
+      throw Error();
+    }
+    return null; // epoch 1 and 3 succeed
+  }
+
+  @override
+  void setMethodCallHandler(Future<Object?> Function(MethodCall)? handler) =>
+      incomingHandler = handler;
+}
+
 void main() {
   test(
     'dispose detaches the handler when cancelAll throws an Error (F3)',
@@ -89,6 +115,33 @@ void main() {
         MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 1}),
       );
       expect(accepted, contains('X'));
+    },
+  );
+
+  test(
+    'a failed overlapping register does not clobber the newer epoch (e598398a)',
+    () async {
+      final channel = _GatedOverlapChannel('zuraffa_background_e598398a');
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      final accepted = <String>[];
+      platform.onRunOutcome = (id, outcome) => accepted.add(id);
+      await platform.initialize();
+
+      await platform.registerOneOff(_desc('X')); // epoch 1 lands
+      final a = platform.registerOneOff(_desc('X')); // epoch 2, held pending
+      await platform.registerOneOff(_desc('X')); // epoch 3 lands (B)
+      channel.releaseA.complete(); // A now fails with an Error
+      await expectLater(a, throwsA(isA<Error>()));
+
+      // B's epoch 3 must still be current: its report is accepted and A's
+      // stale epoch 2 is dropped — the old catch restored 1 and dropped both.
+      await channel.incomingHandler!(
+        MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 3}),
+      );
+      await channel.incomingHandler!(
+        MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 2}),
+      );
+      expect(accepted, ['X']);
     },
   );
 }

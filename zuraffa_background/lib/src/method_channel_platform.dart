@@ -127,8 +127,10 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     } on Object {
       // Placement failed without changing the native registration: restore
       // the active epoch so a late report from the old registration is still
-      // accepted (fix: do not leave the attempted epoch in place).
-      _restoreEpoch(id, previous);
+      // accepted — but only when this call still owns the current epoch, so a
+      // newer overlapping registration is not clobbered (coderabbit review on
+      // #140: e598398a).
+      if (_epochs[id] == epoch) _restoreEpoch(id, previous);
       rethrow;
     }
     _saveEpochs();

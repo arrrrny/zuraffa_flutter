@@ -271,13 +271,29 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       ledger.remove(taskId);
       document['ledger'] = ledger;
       _save(document);
-    } on Object catch (error) {
-      // The OS wakeup is gone; the registry must not keep listing the id, and
-      // the caller gets an Err instead of a raw storage exception (fix: map
-      // storage failures to the port's error channel).
-      return Err<void, AppFailure>(
-        AppFailure.unexpected(message: 'background storage failed: $error'),
-      );
+    } on Object catch (_) {
+      // The OS wakeup is gone; the registry must not keep listing the id.
+      // Retry the durable removal once so a transient storage failure does not
+      // surface Err while the durable registration still shows the id
+      // (coderabbit review on #140: e3d565c4). Cancel stays idempotent —
+      // cancelling an unknown id is clean — so a persistent failure keeps the
+      // Err contract and self-heals on the caller's retry.
+      try {
+        final retryDocument = _load();
+        final retryRegistrations = _registrations(retryDocument);
+        retryRegistrations.remove(taskId);
+        retryDocument['registrations'] = retryRegistrations;
+        final retryLedger = _ledger(retryDocument);
+        retryLedger.remove(taskId);
+        retryDocument['ledger'] = retryLedger;
+        _save(retryDocument);
+      } on Object catch (retryError) {
+        return Err<void, AppFailure>(
+          AppFailure.unexpected(
+            message: 'background storage failed: $retryError',
+          ),
+        );
+      }
     }
     return const Ok<void, AppFailure>(null);
   }
