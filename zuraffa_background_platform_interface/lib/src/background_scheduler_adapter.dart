@@ -88,7 +88,9 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     }
     return <String, Object?>{
       for (final entry in raw.entries)
-        entry.key: _copyMap(_requireMapEntry(entry.value, '$key[${entry.key}]')),
+        entry.key: _copyMap(
+          _requireMapEntry(entry.value, '$key[${entry.key}]'),
+        ),
     };
   }
 
