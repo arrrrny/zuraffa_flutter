@@ -70,17 +70,34 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       const JsonEncoder().convert(a) == const JsonEncoder().convert(b);
 
   Map<String, Object?> _registrations(Map<String, Object?> document) =>
-      (document['registrations'] as Map<String, Object?>? ??
-              <String, Object?>{})
-          .map(
-            (key, value) =>
-                MapEntry(key, _copyMap(value as Map<String, Object?>)),
-          );
+      _copyIdMap(document, 'registrations');
 
   Map<String, Object?> _ledger(Map<String, Object?> document) =>
-      (document['ledger'] as Map<String, Object?>? ?? <String, Object?>{}).map(
-        (key, value) => MapEntry(key, _copyMap(value as Map<String, Object?>)),
-      );
+      _copyIdMap(document, 'ledger');
+
+  /// Reads the durable `[key]` sub-map, deep-copying it. A present-but-wrongly
+  /// typed document (valid JSON, wrong shape — e.g.
+  /// `{"registrations":{"t1":7}}`) throws [FormatException] here so the port's
+  /// typed handlers turn it into an [Err] instead of letting a Dart `Error`
+  /// escape (coderabbit review on #140).
+  Map<String, Object?> _copyIdMap(Map<String, Object?> document, String key) {
+    final raw = document[key];
+    if (raw == null) return <String, Object?>{};
+    if (raw is! Map<String, Object?>) {
+      throw FormatException('"$key" must be a map, got ${raw.runtimeType}');
+    }
+    return <String, Object?>{
+      for (final entry in raw.entries)
+        entry.key: _copyMap(_requireMapEntry(entry.value, '$key[${entry.key}]')),
+    };
+  }
+
+  Map<String, Object?> _requireMapEntry(Object? value, String where) {
+    if (value is! Map<String, Object?>) {
+      throw FormatException('"$where" must be a map, got ${value.runtimeType}');
+    }
+    return value;
+  }
 
   // -- schedule (de)serialization -------------------------------------------
 
@@ -184,7 +201,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       registrations[schedule.id] = _scheduleToJson(schedule);
       document['registrations'] = registrations;
       _save(document);
-    } on Exception catch (error) {
+    } on Object catch (error) {
       // A storage failure is an Err on the port, not a raw exception.
       return Err<void, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
@@ -217,7 +234,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
           fresh['registrations'] = freshRegistrations;
           _save(fresh);
         }
-      } on Exception {
+      } on Object {
         // Placement already failed; a failed rollback must not mask it.
       }
       return Err<void, AppFailure>(
@@ -252,7 +269,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       ledger.remove(taskId);
       document['ledger'] = ledger;
       _save(document);
-    } on Exception catch (error) {
+    } on Object catch (error) {
       // The OS wakeup is gone; the registry must not keep listing the id, and
       // the caller gets an Err instead of a raw storage exception (fix: map
       // storage failures to the port's error channel).
@@ -281,7 +298,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         'registrations': <String, Object?>{},
         'ledger': <String, Object?>{},
       });
-    } on Exception catch (error) {
+    } on Object catch (error) {
       return Err<void, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
       );
@@ -297,23 +314,24 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     if (abort != null) {
       return Err<List<ZfaBackgroundSchedule>, AppFailure>(abort);
     }
-    final Map<String, Object?> document;
     try {
-      document = _load();
-    } on Exception catch (error) {
+      final document = _load();
+      final registrations = _registrations(document);
+      final schedules =
+          registrations.values
+              .map((json) => _scheduleFromJson(json as Map<String, Object?>))
+              .toList()
+            ..sort((left, right) => left.id.compareTo(right.id));
+      return Ok<List<ZfaBackgroundSchedule>, AppFailure>(
+        List<ZfaBackgroundSchedule>.unmodifiable(schedules),
+      );
+    } on Object catch (error) {
+      // A storage failure or a malformed document is an Err on the port, never
+      // a raw exception (fix: contain the storage path and its parse).
       return Err<List<ZfaBackgroundSchedule>, AppFailure>(
         AppFailure.unexpected(message: 'background storage failed: $error'),
       );
     }
-    final registrations = _registrations(document);
-    final schedules =
-        registrations.values
-            .map((json) => _scheduleFromJson(json as Map<String, Object?>))
-            .toList()
-          ..sort((left, right) => left.id.compareTo(right.id));
-    return Ok<List<ZfaBackgroundSchedule>, AppFailure>(
-      List<ZfaBackgroundSchedule>.unmodifiable(schedules),
-    );
   }
 
   // -- the checkpoint ledger --------------------------------------------------

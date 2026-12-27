@@ -124,7 +124,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         ...schedule.toMap(),
         'epoch': epoch,
       });
-    } on Exception {
+    } on Object {
       // Placement failed without changing the native registration: restore
       // the active epoch so a late report from the old registration is still
       // accepted (fix: do not leave the attempted epoch in place).
@@ -140,7 +140,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone: invalidate late reports
     try {
       await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
-    } on Exception {
+    } on Object {
       // Cancellation failed without changing the native registration: restore
       // the active epoch so its legitimate outcomes are still accepted.
       _restoreEpoch(id, previous);
@@ -158,7 +158,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     }
     try {
       await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
-    } on Exception {
+    } on Object {
       // Restore every active epoch so still-live registrations keep accepting
       // their outcomes (fix).
       previous.forEach((id, epoch) => _restoreEpoch(id, epoch));
@@ -180,15 +180,17 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     // Cancel OS registrations before detaching the handler so no late wakeup
     // fires after release; the interface promises dispose cancels OS
     // registrations. Best-effort: Exceptions are contained so a failed cancel
-    // does not break disposal (Errors propagate); idempotent (a second call is
-    // a no-op).
+    // does not break disposal, Errors propagate, and the handler is detached
+    // in a `finally` so a thrown Error cannot leak it (fix: detach in finally);
+    // idempotent (a second call is a no-op).
     try {
       await _channel.invokeMethod<void>('cancelAll');
     } on Exception {
       // Best effort: an Exception during disposal must not break it; Errors
       // propagate. Idempotent (a second call is a no-op).
+    } finally {
+      _channel.setMethodCallHandler(null);
     }
-    _channel.setMethodCallHandler(null);
   }
 
   Future<Object?> _handleCall(MethodCall call) async {
