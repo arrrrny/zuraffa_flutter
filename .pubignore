@@ -23,3 +23,5 @@ verification/
 # Unreferenced store badges (kept for future use, never shipped)
 /assets/app-store-badge.png
 /assets/google-play-badge.png
+example/pubspec.lock
+*/example/pubspec.lock
