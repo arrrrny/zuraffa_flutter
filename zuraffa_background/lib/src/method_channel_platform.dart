@@ -87,8 +87,11 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
           if (value is int) _epochs[entry.key as String] = value;
         }
       }
-    } catch (_) {
-      // Corrupt epoch file: start clean; the OS registrations remain
+    } on FileSystemException {
+      // Corrupt or unreadable epoch file: start clean; the OS registrations
+      // remain authoritative for wakeups and the next schedule re-persists.
+    } on FormatException {
+      // Corrupt epoch JSON: start clean; the OS registrations remain
       // authoritative for wakeups and the next schedule re-persists.
     }
   }
@@ -99,7 +102,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     try {
       file.parent.createSync(recursive: true);
       file.writeAsStringSync(const JsonEncoder().convert(_epochs));
-    } catch (_) {
+    } on FileSystemException {
       // Best-effort: a failed epoch persist must not break scheduling.
     }
   }
@@ -121,11 +124,13 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         ...schedule.toMap(),
         'epoch': epoch,
       });
-    } catch (_) {
+    } on Object {
       // Placement failed without changing the native registration: restore
       // the active epoch so a late report from the old registration is still
-      // accepted (fix: do not leave the attempted epoch in place).
-      _restoreEpoch(id, previous);
+      // accepted — but only when this call still owns the current epoch, so a
+      // newer overlapping registration is not clobbered (coderabbit review on
+      // #140: e598398a).
+      if (_epochs[id] == epoch) _restoreEpoch(id, previous);
       rethrow;
     }
     _saveEpochs();
@@ -137,7 +142,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     _epochs[id] = (_epochs[id] ?? 0) + 1; // tombstone: invalidate late reports
     try {
       await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
-    } catch (_) {
+    } on Object {
       // Cancellation failed without changing the native registration: restore
       // the active epoch so its legitimate outcomes are still accepted.
       _restoreEpoch(id, previous);
@@ -155,7 +160,7 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     }
     try {
       await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
-    } catch (_) {
+    } on Object {
       // Restore every active epoch so still-live registrations keep accepting
       // their outcomes (fix).
       previous.forEach((id, epoch) => _restoreEpoch(id, epoch));
@@ -176,14 +181,18 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   Future<void> dispose() async {
     // Cancel OS registrations before detaching the handler so no late wakeup
     // fires after release; the interface promises dispose cancels OS
-    // registrations. Best-effort and nonthrowing (a failed cancel must not
-    // break disposal); idempotent (a second call is a no-op).
+    // registrations. Best-effort: Exceptions are contained so a failed cancel
+    // does not break disposal, Errors propagate, and the handler is detached
+    // in a `finally` so a thrown Error cannot leak it (fix: detach in finally);
+    // idempotent (a second call is a no-op).
     try {
       await _channel.invokeMethod<void>('cancelAll');
-    } catch (_) {
-      // Best effort: disposal must not throw.
+    } on Exception {
+      // Best effort: an Exception during disposal must not break it; Errors
+      // propagate. Idempotent (a second call is a no-op).
+    } finally {
+      _channel.setMethodCallHandler(null);
     }
-    _channel.setMethodCallHandler(null);
   }
 
   Future<Object?> _handleCall(MethodCall call) async {

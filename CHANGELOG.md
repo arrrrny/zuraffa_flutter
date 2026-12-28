@@ -1,3 +1,12 @@
+## 8.0.0-dev.70 - 2026-12-28
+
+### Change
+- Release 8.0.0-dev.70: re-emit the facade with zuraffa_codegen 8.0.0-dev.70
+  against zuraffa_core 8.0.0-dev.70. The facade now compiles against
+  `zuraffa_core` directly (issue #1959), carries the emitted zorphy archetype
+  DTOs and their generated `*.zorphy.dart` parts (issue #1998), and bumps the
+  `zuraffa_background_*` workspace family to 8.0.0-dev.70.
+
 ## 8.0.0-dev.66 - 2026-12-25
 
 ### Change
