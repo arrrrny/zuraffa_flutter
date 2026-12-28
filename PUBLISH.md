@@ -43,7 +43,10 @@ Preferred (what `publish.sh` does for this repo automatically):
    branch this repo is currently on, so a feature branch would be published.
 3. From `~/Developer/zuraffa`: `./scripts/publish.sh <version>`. For this repo it
    sets `version:` across the root and the four `zuraffa_background*` packages,
-   rewrites those packages' `zuraffa_core` pins to the exact `<version>`, bumps
+   rewrites the `zuraffa_core` pins to the exact `<version>` on the two packages
+   that declare it (`zuraffa_background`, `zuraffa_background_platform_interface`;
+   `zuraffa_background_android` and `_darwin` declare no `zuraffa_core`
+   dependency, so they carry no pin to rewrite), bumps
    README's `zuraffa_flutter: ^<version>` install snippet, adds the CHANGELOG
    entry, runs `flutter pub get`, commits `chore: release <version>`, tags
    `v<version>`, then in a pristine clone of that commit re-checks the version
@@ -58,8 +61,11 @@ Preferred (what `publish.sh` does for this repo automatically):
 Manual variant, if the driver cannot be used:
 
 1. Bump `version:` in `pubspec.yaml` (and the four `zuraffa_background*`
-   packages), set those packages' `zuraffa_core` pins to the exact freshly
-   published `<version>`, bump README's `zuraffa_flutter: ^<version>` snippet,
+   packages), set the `zuraffa_core` pins to the exact freshly published
+   `<version>` on the two packages that declare it (`zuraffa_background`,
+   `zuraffa_background_platform_interface`; `zuraffa_background_android` and
+   `_darwin` declare no `zuraffa_core` dependency), bump README's
+   `zuraffa_flutter: ^<version>` snippet,
    and add the `## [<version>]` section at the top of `CHANGELOG.md`; the root
    facade's `zuraffa_core` kernel-range line is emitter-owned — re-emit rather
    than hand-edit.
@@ -125,14 +131,18 @@ release".
   `analyzer 14.5.0` without a pin. `publish.sh` strips the block and aborts if one
   survives.
 - **The facade depends on `zuraffa_core` directly (issue #1959), never the
-  umbrella `zuraffa`.** The release pins the four `zuraffa_background*`
-  packages' `zuraffa_core` to the exact `<version>` and leaves the root
-  facade's emitter-owned kernel range (`>=<version> <9.0.0`); the umbrella is
-  not a dependency at all, so no caret constraint on it is ever published.
+  umbrella `zuraffa`.** The release pins the `zuraffa_core` to the exact
+  `<version>` on the two background packages that declare it (`zuraffa_background`,
+  `zuraffa_background_platform_interface`; `zuraffa_background_android` and
+  `_darwin` declare no `zuraffa_core` dependency) and leaves the root facade's
+  emitter-owned kernel range (`>=<version> <9.0.0`); the umbrella is not a
+  dependency at all, so no caret constraint on it is ever published.
 
 ---
 
 **Mono version policy:** every package in the zuraffa fleet shares one version number. Bump the whole fleet with `../zuraffa/scripts/update_fleet.sh <version>`. Whenever a version is updated, the install guide in this repo's README.md MUST be updated to that release version in the same change — no old version constraints may linger in README install snippets. Dependency constraints on `zuraffa_core` must move to `<version>` in the same
-bump: exact pins on the `zuraffa_background*` packages, and the root facade's
-emitter-owned kernel range kept in sync. The umbrella `zuraffa` is not a
-dependency.
+bump: exact pins on the `zuraffa_background` packages that declare it
+(`zuraffa_background`, `zuraffa_background_platform_interface` — the android
+and darwin background packages declare no `zuraffa_core` dependency), and the
+root facade's emitter-owned kernel range kept in sync. The umbrella `zuraffa`
+is not a dependency.
