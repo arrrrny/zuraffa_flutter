@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vm_service/vm_service.dart' as vm;
-import 'package:zorphy_annotation/zorphy_annotation.dart' show ZorphyField;
+import 'package:zorphy_annotation/zorphy_annotation.dart' show ZorphyField, BoundaryOk, BoundaryErr;
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
 import 'package:zuraffa_flutter_example/main.dart' as showcase;
@@ -1228,9 +1228,13 @@ void main() {
           ZfaE2eNode(contractId: 'label.old', text: 'Old'),
         ],
       );
-      final parsedRect = ZfaE2eRect.fromJson(
+      final parsedRect = switch (ZfaE2eRect.fromJson(
         before.children.first.bounds!.toJson(),
-      );
+      )) {
+        BoundaryOk<ZfaE2eRect>(:final value) => value,
+        BoundaryErr<ZfaE2eRect>(:final violations) =>
+          fail('bounds parse failed: $violations'),
+      };
       expect(parsedRect.width, 100);
       expect(parsedRect.height, 40);
 
@@ -1245,7 +1249,7 @@ void main() {
           ZfaE2eNode(contractId: 'label.new', text: 'New'),
         ],
       );
-      final diff = ZfaE2eTreeDiff.between(before, after);
+      final diff = ZfaE2eWireCodec.treeDiffBetween(before, after);
       expect(diff.added, <String>['label.new']);
       expect(diff.removed, <String>['label.old']);
       expect(diff.changed, containsAll(<String>['btn.save']));
