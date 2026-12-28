@@ -56,7 +56,18 @@ jobs:
   verify:
     name: repository-specific gates
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    env:
+      # The engine that owns the api golden check. Same pin and default as
+      # `scripts/local_ci.sh`: one activation per runner, resolved from the
+      # pub-cache bin dir the activation step puts on PATH.
+      # 1.2.0 is the first release carrying `zci api-golden` (the step below);
+      # an older floor declares a version that cannot run it, and a host with
+      # 1.0.x/1.1.x already activated would keep it. The caret stays because
+      # `scripts/local_ci.sh` parses only caret pins; its default is bumped in
+      # step with this one.
+      ZURAFFA_CI_VERSION: ^1.5.12
+
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -70,7 +81,10 @@ jobs:
           channel: stable
 
       - name: Resolve
-        run: flutter pub get
+        # Enforce the committed shared lockfile, so CI rejects an
+        # uncommitted dependency graph before the harness enforcement step
+        # (review of PR #142).
+        run: flutter pub get --enforce-lockfile
 
       - name: Proof chain and TDD evidence
         # The two `zfa` contract gates of the v8 line: `proof check` audits

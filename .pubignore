@@ -23,3 +23,6 @@ verification/
 # Unreferenced store badges (kept for future use, never shipped)
 /assets/app-store-badge.png
 /assets/google-play-badge.png
+
+# Machine-local resolution aid — never package content (issue #151)
+pubspec_overrides.yaml

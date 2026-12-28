@@ -55,14 +55,14 @@
 #   2. a sibling `../zuraffa_ci`      — the usual development layout
 #   3. the published package          — `dart pub global run`, with the pin
 #      activated by `zci_engine_guard` (scripts/zci_engine.sh) when needed.
-#      Pin it with a caret $ZURAFFA_CI_VERSION (default ^1.5.7).
+#      Pin it with a caret $ZURAFFA_CI_VERSION (default ^1.5.12).
 #
 # The third path is what makes a fresh clone work: no sibling checkout, one
 # activation per machine, guaranteed by the guard.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.7}"
+CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.12}"
 
 # The engine guard: ensures a zuraffa_ci satisfying $CI_VERSION is active and
 # fails with the remedy otherwise. POSIX sh; see scripts/zci_engine.sh.
@@ -124,7 +124,7 @@ fi
 # 3. the published package. Activate once (the same remedy the fleet applies to
 # the `zorphy` CLI), then run it; nothing is added to this repository.
 #
-# The engine guard (sourced above) enforces $CI_VERSION (default ^1.5.7): it
+# The engine guard (sourced above) enforces $CI_VERSION (default ^1.5.12): it
 # activates the pin when the activated engine does not satisfy it and fails
 # with the remedy instead of running a stranger. The pin is validated as a
 # caret pin first (#921): the guard reads the pin's floor, and an
@@ -136,7 +136,7 @@ if ! [[ "$CI_VERSION" =~ $CARET_PIN ]]; then
 fi
 
 # The guard reads $ZURAFFA_CI_VERSION, not $CI_VERSION: export the effective
-# pin so the guard enforces ^1.5.7 instead of falling back to ^1.0.0.
+# pin so the guard enforces ^1.5.12 instead of falling back to ^1.0.0.
 export ZURAFFA_CI_VERSION="$CI_VERSION"
 zci_engine_guard || exit 2
 

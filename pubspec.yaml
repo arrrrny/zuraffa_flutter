@@ -1,6 +1,6 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.66
+version: 8.0.0-dev.70
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
   sdk: ^3.14.0
@@ -8,40 +8,39 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: ^8.0.0-dev.66
-  # The VM-service backend of the E2E driver speaks to a live app
-  # through `package:vm_service` (issue #1431) and lives in `lib/`, so it
-  # is a regular dependency, not a dev one: a dev dependency is not part
-  # of the package a consumer resolves.
+  zuraffa_core: '>=8.0.0-dev.70 <9.0.0'
+  # Emitted archetype-annotation imports (issue #1998); the host pubspec keeps
+  # this runtime constraint in lockstep with the facade parent.
+  zorphy_annotation: ^3.11.7
+  # The emitted `zuraffa_flutter_testing` drivers import the VM service
+  # runtime, so the facade declares it as a runtime dependency.
   vm_service: ^15.4.0
 dev_dependencies:
+  build_runner: ^2.16.1
+  zorphy: ^3.11.7
   flutter_lints: ^6.0.0
-  # The facade's own suite under test/ (and the emitted drivers under
-  # test/src/testing/) import the Flutter test framework; it is a dev
-  # dependency, not a runtime one — the manifest profile requires it there
-  # and the published lib/ never imports it.
   flutter_test:
     sdk: flutter
-  # Fleet engine: the standardized CI (`scripts/zci_engine.sh` +
-  # `reusable-flutter.yml`) runs `dart run zuraffa_ci:zci manifest-check`,
-  # which requires this package in the caller's dev_dependencies (issue #119).
-  zuraffa_ci: ^1.5.7
   # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
   # fleet's reusable workflow, whose steps run both from THIS package's own
   # resolution, so they must be declared here. They are dev-only and stripped
   # from the publish set.
-  zuraffa_mutation_gate: ^0.18.7
-  zuraffa_mutation_test: ^2.0.6
+  zuraffa_mutation_gate: ^0.20.1
+  zuraffa_mutation_test: ^2.0.9
+  # The federated-plugin reusable workflow (`ci.yml` federated-gate) runs
+  # `dart run zuraffa_ci:zci manifest-check` / `workspace all` from this
+  # package's own resolution, so the engine must be declared here.
+  zuraffa_ci: ^1.5.12
 
-# Fleet dev policy: xml pinned to the latest release; sibling fleet
-# checkouts resolve not-yet-published constraints locally.
-# dependency_overrides are stripped on publish.
-
-# Workspace: the zuraffa_background* federated-plugin family resolves as
-# workspace members so the root `dart pub get` (and the analyze that
-# descends into them) resolves every package in one pass — issue #130.
+# Workspace: the zuraffa_background* federated-plugin family and the
+# verification harness resolve as workspace members so the root `dart pub get`
+# (and the analyze that descends into them) resolves every package in one
+# pass — issue #130, and #141: the harness takes zuraffa_flutter by path while
+# its zuraffa_ui dev-dependency is hosted, and a workspace lets the hosted
+# constraint read the local facade version instead of mixing path-vs-hosted.
 workspace:
   - zuraffa_background
   - zuraffa_background_platform_interface
   - zuraffa_background_android
   - zuraffa_background_darwin
+  - verification
