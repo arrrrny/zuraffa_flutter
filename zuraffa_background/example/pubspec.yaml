@@ -1,0 +1,25 @@
+name: zuraffa_background_example
+description: Runnable example and offline verification suite for the federated zuraffa_background plugin.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  zuraffa_background:
+    path: ../
+  zuraffa_background_platform_interface:
+    path: ../../zuraffa_background_platform_interface
+  zuraffa_background_android:
+    path: ../../zuraffa_background_android
+  zuraffa_background_darwin:
+    path: ../../zuraffa_background_darwin
+  zuraffa_core: ^8.0.0-dev.66
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

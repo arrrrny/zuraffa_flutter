@@ -1,6 +1,6 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.66
+version: 8.0.0-dev.70
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
   sdk: ^3.14.0
@@ -8,21 +8,21 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: ^8.0.0-dev.66
-  # The emitted `zuraffa_flutter_testing` drivers import the Flutter test
-  # framework and the VM service, so the emitter declares both runtime
-  # dependencies of the facade.
+  zuraffa_core: '>=8.0.0-dev.70 <9.0.0'
+  zorphy_annotation: ^3.11.7
+  vm_service: ^15.4.0
   flutter_test:
     sdk: flutter
-  vm_service: ^15.4.0
 dev_dependencies:
+  build_runner: ^2.16.1
+  zorphy: ^3.11.6
   flutter_lints: ^6.0.0
   # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
   # fleet's reusable workflow, whose steps run both from THIS package's own
   # resolution, so they must be declared here. They are dev-only and stripped
   # from the publish set.
-  zuraffa_mutation_gate: ^0.18.7
-  zuraffa_mutation_test: ^2.0.6
+  zuraffa_mutation_gate: ^0.20.1
+  zuraffa_mutation_test: ^2.0.9
   # The federated-gate job (`.github/workflows/ci.yml` calls
   # `reusable-federated-plugin.yml`) runs `dart run zuraffa_ci:zci
   # manifest-check --profile federated-plugin` from this checkout; that
@@ -32,15 +32,9 @@ dev_dependencies:
   # and stripped from the publish set, like the mutation toolchain above.
   zuraffa_ci: ^1.5.12
 
-# Fleet dev policy: xml pinned to the latest release; sibling fleet
-# checkouts resolve not-yet-published constraints locally.
-# dependency_overrides are stripped on publish.
-
-# Workspace: the zuraffa_background* federated-plugin family resolves as
-# workspace members so the root `dart pub get` (and the analyze that
-# descends into them) resolves every package in one pass — issue #130.
 workspace:
   - zuraffa_background
   - zuraffa_background_platform_interface
   - zuraffa_background_android
   - zuraffa_background_darwin
+  - verification

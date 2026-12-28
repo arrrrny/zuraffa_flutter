@@ -72,7 +72,7 @@ unprefixed tags here — that convention belongs to `zuraffa_ui`, a different re
 
 Enabled. `scripts/check_coverage.sh` is the one-line adapter over `zuraffa_ci`'s
 `zci coverage`, `coverage-floor.txt` is the committed floor (60.55), and
-`.github/workflows/ci.yaml` runs
+`.github/workflows/ci.yml` runs
 `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`. Measured
 2026-12-21 on the macOS host: 700 / 1156 executable lines = 60.55 %, and
 re-measured the same day on `ubuntu-latest` by CI run 50764183892 (PR #105,
@@ -83,7 +83,7 @@ section "The line-coverage gate".
 
 ## Proof, TDD evidence and mutation
 
-`ci.yaml` also runs `zfa proof check` and `zfa tdd verify --branch` at the
+`ci.yml` also runs `zfa proof check` and `zfa tdd verify --branch` at the
 self-host `zuraffa_codegen` pin. `mutation-scope.xml` (explicit scope),
 `scripts/mutation_gate.sh` and `.github/workflows/mutation.yml` carry the
 mutation gate: the diff slice on a PR, a sharded weekly sweep on master. See
