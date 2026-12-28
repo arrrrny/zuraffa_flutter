@@ -41,6 +41,10 @@ void main() {
     // Future.delayed(kLongPressTimeout) completes and the release fires.
     await tester.pump(const Duration(milliseconds: 700));
     await future;
-    expect(longPressCount, 1, reason: 'longPress should fire once after the hold');
+    expect(
+      longPressCount,
+      1,
+      reason: 'longPress should fire once after the hold',
+    );
   });
 }
