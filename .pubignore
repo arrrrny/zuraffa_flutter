@@ -10,6 +10,9 @@
 coverage/
 *.iml
 build/
+
+# Machine-local resolution aid (untracked; mirrors .gitignore)
+pubspec_overrides.yaml
 .kimi-code/
 verification/
 /.specify/
