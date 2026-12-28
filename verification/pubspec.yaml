@@ -2,6 +2,12 @@ name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
 version: 8.0.0-dev.70
 publish_to: none
+# Part of the root workspace (issue #141): the harness takes zuraffa_flutter
+# by path and zuraffa_ui from hosted, and a workspace lets the hosted
+# zuraffa_ui constraint resolve against the local facade version instead of
+# mixing path-vs-hosted for the same package. The root pubspec.lock is the
+# single lockfile for the whole workspace.
+resolution: workspace
 
 environment:
   # Aligned with the root facade's declared floors, which are emitter-owned:
@@ -41,13 +47,8 @@ dev_dependencies:
   zuraffa_ui: ^8.0.0-dev.61
 
 # The X-Ray acceptance harness drives `zuraffa_ui` (which consumes the facade
-# from pub.dev) against THIS checkout's facade. Pub unifies a package to one
-# source per resolution, so the path source this harness uses for
-# `zuraffa_flutter` must be restated for the whole graph as a dependency
-# override. It cannot live in this committed pubspec: the federated manifest
-# gate refuses a committed override targeting a pub.dev-only package
-# (`zuzu-override-of-pubdev-package`, issue #123). The aid lives in the
-# git-ignored `verification/pubspec_overrides.yaml`, which the CI `verify`
-# job materializes before resolving the harness; the committed lockfile
-# records the resulting graph. Harness-only: the root facade pubspec stays
-# override-free (tools/flutter_smoke_gate.sh).
+# from pub.dev) against THIS checkout's facade. Both resolve through the root
+# pub workspace (issue #141), so the hosted `zuraffa_ui` constraint sees the
+# local facade version and no `dependency_overrides` is needed or allowed.
+# Harness-only: the root facade pubspec stays override-free
+# (tools/flutter_smoke_gate.sh).

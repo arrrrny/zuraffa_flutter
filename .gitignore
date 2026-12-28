@@ -4,8 +4,3 @@ coverage/
 *.iml
 build/
 .kimi-code/
-
-# Machine-local resolution aid (the verification harness restates the facade's
-# path source as an override; the federated manifest gate requires it to stay
-# untracked).
-pubspec_overrides.yaml

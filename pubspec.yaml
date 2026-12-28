@@ -32,11 +32,15 @@ dev_dependencies:
   # package's own resolution, so the engine must be declared here.
   zuraffa_ci: ^1.5.12
 
-# Workspace: the zuraffa_background* federated-plugin family resolves as
-# workspace members so the root `dart pub get` (and the analyze that
-# descends into them) resolves every package in one pass — issue #130.
+# Workspace: the zuraffa_background* federated-plugin family and the
+# verification harness resolve as workspace members so the root `dart pub get`
+# (and the analyze that descends into them) resolves every package in one
+# pass — issue #130, and #141: the harness takes zuraffa_flutter by path while
+# its zuraffa_ui dev-dependency is hosted, and a workspace lets the hosted
+# constraint read the local facade version instead of mixing path-vs-hosted.
 workspace:
   - zuraffa_background
   - zuraffa_background_platform_interface
   - zuraffa_background_android
   - zuraffa_background_darwin
+  - verification

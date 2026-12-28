@@ -58,7 +58,10 @@ jobs:
           channel: stable
 
       - name: Resolve
-        run: flutter pub get
+        # Enforce the committed shared lockfile, so CI rejects an
+        # uncommitted dependency graph before the harness enforcement step
+        # (review of PR #142).
+        run: flutter pub get --enforce-lockfile
 
       - name: Format
         # `lib/` plus the verification harness: the emitted tree and every
@@ -115,24 +118,6 @@ jobs:
         # `zci coverage` (the engine activated above). The floor is committed;
         # `scripts/check_coverage.sh` is the one-line adapter.
         run: bash scripts/check_coverage.sh --floor-file coverage-floor.txt
-
-      - name: Materialize the harness resolution aid
-        # The harness drives `zuraffa_ui` (which consumes the facade from
-        # pub.dev) against THIS checkout's facade, so the path source for
-        # `zuraffa_flutter` must be restated as a dependency override for the
-        # whole graph. It cannot be committed in `verification/pubspec.yaml`:
-        # the federated manifest gate refuses a committed override targeting
-        # a pub.dev-only package (`zuzu-override-of-pubdev-package`, issue
-        # #123). A git-ignored `pubspec_overrides.yaml` is the documented
-        # machine-local aid the manifest gate skips; materialize it here in
-        # the checkout before the harness resolves.
-        working-directory: verification
-        run: |
-          cat > pubspec_overrides.yaml <<'YAML'
-          dependency_overrides:
-            zuraffa_flutter:
-              path: ..
-          YAML
 
       - name: Resolve verification harness
         # The harness is a sibling package: the emitted root pubspec cannot
