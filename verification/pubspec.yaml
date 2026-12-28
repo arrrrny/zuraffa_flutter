@@ -44,7 +44,7 @@ dev_dependencies:
   # them against a real mounted tree from this harness. Never add this to the
   # root pubspec: the facade declares the registrar seam, it does not import
   # the kit.
-  zuraffa_ui: ^8.0.0-dev.61
+  zuraffa_ui: ^8.0.0-dev.68
 
 # The X-Ray acceptance harness drives `zuraffa_ui` (which consumes the facade
 # from pub.dev) against THIS checkout's facade. Both resolve through the root
