@@ -220,7 +220,7 @@ the chore issue for whatever `pub outdated` reports.
 
 `lib/` is emitted, so "it compiles" is not the whole gate. Three commands
 answer three different questions, and all three run in CI
-(`.github/workflows/ci.yaml`) and locally:
+(`.github/workflows/ci.yml`) and locally:
 
 | Command | Question it answers |
 |---|---|
@@ -236,7 +236,7 @@ path, proves composition with a real `GoRouter`, and checks the public-API
 golden; the root `analysis_options.yaml` is hand-maintained.
 
 Run the façade check the way CI does (the "facade is 100% generated" step in
-`.github/workflows/ci.yaml`): emit into a throwaway copy of `git archive HEAD`
+`.github/workflows/ci.yml`): emit into a throwaway copy of `git archive HEAD`
 and pass `--zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target"
 --core-barrel "$core_barrel"`. From the repo root with no targets, the command
 defaults to `./zuraffa` and `./zuraffa_flutter` and refuses the missing target
@@ -272,7 +272,7 @@ shell metacharacters out of generated YAML comments, or quote the heredoc.
 
 The fleet gate is `zuraffa_ci`'s `zci coverage` behind a one-line adapter,
 `scripts/check_coverage.sh`; the committed floor is `coverage-floor.txt`, and
-`.github/workflows/ci.yaml` runs
+`.github/workflows/ci.yml` runs
 `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`.
 
 Measured 2026-12-21 through the gate on the macOS host that added it
@@ -316,7 +316,7 @@ belongs in `zuraffa_codegen`.
 
 ## Proof, TDD evidence and release
 
-`.github/workflows/ci.yaml` also runs `zfa proof check` and
+`.github/workflows/ci.yml` also runs `zfa proof check` and
 `zfa tdd verify --branch`, both at the `zuraffa_codegen` pin the facade is
 verified against (`tool/zfa_self_host_gate/pubspec.yaml`).
 
