@@ -44,7 +44,7 @@ jobs:
       # 1.0.x/1.1.x already activated would keep it. The caret stays because
       # `scripts/local_ci.sh` parses only caret pins; its default is bumped in
       # step with this one.
-      ZURAFFA_CI_VERSION: ^1.5.1
+      ZURAFFA_CI_VERSION: ^1.5.12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -58,7 +58,10 @@ jobs:
           channel: stable
 
       - name: Resolve
-        run: flutter pub get
+        # Enforce the committed shared lockfile, so CI rejects an
+        # uncommitted dependency graph before the harness enforcement step
+        # (review of PR #142).
+        run: flutter pub get --enforce-lockfile
 
       - name: Format
         # `lib/` plus the verification harness: the emitted tree and every
