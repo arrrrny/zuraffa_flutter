@@ -487,6 +487,7 @@ void main() {
       final innerKey = GlobalKey();
       var mountOuter = true;
       late void Function(VoidCallback) update;
+      final nestedBaseline = FlutterError.onError;
       await _pump(
         tester,
         StatefulBuilder(
@@ -516,8 +517,8 @@ void main() {
       PlatformDispatcher.instance.onError = originalPlatformOnError;
       // WORKAROUND(flutter-uncaught-error-bridge-dispose): https://github.com/arrrrny/zuraffa_codegen/issues/1967 — .workarounds/flutter-uncaught-error-bridge-dispose/workaround.md
       // Out-of-order dispose leaves FlutterError.onError pointing at the
-      // disposed outer bridge's closure instead of previousFlutter.
-      expect(identical(restoredAfterOutOfOrder, previousFlutter), isFalse);
+      // disposed outer bridge's closure instead of the pre-mount baseline.
+      expect(identical(restoredAfterOutOfOrder, nestedBaseline), isFalse);
       // ignore: avoid_print
       print(
         '[WORKAROUND arrrrny/zuraffa_codegen#1967] FlutterUncaughtErrorBridge out-of-order dispose leaks disposed handler',
