@@ -116,7 +116,8 @@ trap cleanup EXIT
 # ---------------------------------------------------------------
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
-sed -i.bak -E "s|^(  zuraffa: )\^.*|\1^$VERSION|" pubspec.yaml && rm -f pubspec.yaml.bak
+# The facade now depends on `zuraffa_core` directly (issue #1959), so the
+# emitted pubspec carries the kernel range pin; the emitter owns that line.
 # Also bump the federated background packages and their zuraffa_core pins so a
 # root release moves every package together (fix: the version sync covered only
 # the root package; the fleet mono-version policy requires all packages).
@@ -171,13 +172,13 @@ echo "== clean-checkout gate ($(git rev-parse --short HEAD) in $CLONE) =="
 CLONE_VERSION="$(awk '/^version:/{print $2}' pubspec.yaml)"
 [ "$CLONE_VERSION" = "$VERSION" ] \
     || { echo "publish: version-sync failed: pubspec.yaml reads $CLONE_VERSION, expected $VERSION" >&2; exit 1; }
-grep -qE "^  zuraffa: \^$VERSION$" pubspec.yaml \
-    || { echo "publish: version-sync failed: the zuraffa pin is not ^$VERSION" >&2; exit 1; }
+grep -qE "^  zuraffa_core: .*$VERSION" pubspec.yaml \
+    || { echo "publish: version-sync failed: the zuraffa_core pin does not carry $VERSION" >&2; exit 1; }
 grep -qE "zuraffa_flutter: \^$VERSION" README.md \
     || { echo "publish: version-sync failed: README's install snippet is not ^$VERSION" >&2; exit 1; }
 grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md \
     || { echo "publish: version-sync failed: CHANGELOG has no $VERSION entry" >&2; exit 1; }
-echo "version-sync: OK (pubspec, zuraffa pin, README, CHANGELOG all read $VERSION)"
+echo "version-sync: OK (pubspec, zuraffa_core pin, README, CHANGELOG all read $VERSION)"
 
 # Step 3b: format gate FIRST, with no package resolution in the clone.
 echo "== format (unresolved, as CI sees it) =="
@@ -196,7 +197,11 @@ elif [ ! -f scripts/local_ci.sh ]; then
     exit 1
 else
     echo "== guard suite (scripts/local_ci.sh) =="
-    bash scripts/local_ci.sh
+    # The mutation workflow is hosted-only (its diff/full sweeps are graded by
+    # the reusable mutation workflow, not a local run; zuraffa_ci refuses a
+    # local plan that contains a full-scope mutation job). The release gate is
+    # the CI workflow — the same jobs `.github/workflows/ci.yml` runs.
+    bash scripts/local_ci.sh --workflow ci.yml
 fi
 
 # ---------------------------------------------------------------
