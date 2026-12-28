@@ -26,3 +26,5 @@ verification/
 
 # Machine-local resolution aid — never package content (issue #151)
 pubspec_overrides.yaml
+example/pubspec.lock
+*/example/pubspec.lock

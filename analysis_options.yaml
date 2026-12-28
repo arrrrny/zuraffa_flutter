@@ -16,6 +16,10 @@ analyzer:
     strict-raw-types: true
   exclude:
     - build/**
+    # The runnable examples are their own packages (own pubspec, own
+    # analysis_options.yaml) and are analyzed by their own steps.
+    - example/**
+    - '*/example/**'
     # The verification harness is its own package: it has its own
     # analysis_options.yaml and is analyzed by its own CI step. Without this
     # exclude the root analyze descends into it BEFORE its `flutter pub get`
