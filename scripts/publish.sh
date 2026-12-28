@@ -197,12 +197,11 @@ elif [ ! -f scripts/local_ci.sh ]; then
     exit 1
 else
     echo "== guard suite (scripts/local_ci.sh) =="
-    # `--allow-local-full`: zuraffa_ci 1.5.10+ refuses any local plan that
-    # contains a full-scope mutation job — mutation.yml's scheduled `full`
-    # job is in the plan even though `--include-mutation` is off and the
-    # engine skips the sweeps. This release gate is an explicit operator-run
-    # in a pristine clone; the flag only lets the non-mutation CI jobs run.
-    bash scripts/local_ci.sh --allow-local-full
+    # The mutation workflow is hosted-only (its diff/full sweeps are graded by
+    # the reusable mutation workflow, not a local run; zuraffa_ci refuses a
+    # local plan that contains a full-scope mutation job). The release gate is
+    # the CI workflow — the same jobs `.github/workflows/ci.yml` runs.
+    bash scripts/local_ci.sh --workflow ci.yml
 fi
 
 # ---------------------------------------------------------------

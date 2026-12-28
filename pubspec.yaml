@@ -27,6 +27,10 @@ dev_dependencies:
   # from the publish set.
   zuraffa_mutation_gate: ^0.20.1
   zuraffa_mutation_test: ^2.0.9
+  # The federated-plugin reusable workflow (`ci.yml` federated-gate) runs
+  # `dart run zuraffa_ci:zci manifest-check` / `workspace all` from this
+  # package's own resolution, so the engine must be declared here.
+  zuraffa_ci: ^1.5.12
 
 # Workspace: the zuraffa_background* federated-plugin family resolves as
 # workspace members so the root `dart pub get` (and the analyze that
