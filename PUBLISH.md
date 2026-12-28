@@ -42,16 +42,27 @@ Preferred (what `publish.sh` does for this repo automatically):
 2. **Check `zuraffa_flutter` out on `master`** — `publish.sh` pushes whatever
    branch this repo is currently on, so a feature branch would be published.
 3. From `~/Developer/zuraffa`: `./scripts/publish.sh <version>`. For this repo it
-   sets `version:`, pins `zuraffa: ^<version>`, strips any `dependency_overrides`
-   block (it aborts if one survives), waits for the new core to be resolvable on
-   pub.dev (`wait_for_pubdev zuraffa <version>`, up to 15 min), runs
-   `flutter pub get` + `flutter analyze`, commits `chore: release <version>`,
-   tags `v<version>`, pushes, and runs `flutter pub publish --force`.
+   sets `version:` across the root and the four `zuraffa_background*` packages,
+   rewrites those packages' `zuraffa_core` pins to the exact `<version>`, bumps
+   README's `zuraffa_flutter: ^<version>` install snippet, adds the CHANGELOG
+   entry, runs `flutter pub get`, commits `chore: release <version>`, tags
+   `v<version>`, then in a pristine clone of that commit re-checks the version
+   sync (root `zuraffa_core` kernel range, README, CHANGELOG), runs the format
+   gate and `flutter pub get --enforce-lockfile`, and runs
+   `scripts/local_ci.sh --workflow ci.yml`; only a green gate is pushed and
+   published (`dart pub publish --force`). The root facade's own
+   `zuraffa_core` kernel-range line (`>=<version> <9.0.0`) is emitter-owned —
+   re-emit, never hand-edit. The facade depends on `zuraffa_core` directly
+   (issue #1959), never the umbrella `zuraffa`.
 
 Manual variant, if the driver cannot be used:
 
-1. Bump `version:` in `pubspec.yaml` and add the `## [<version>]` section at the
-   top of `CHANGELOG.md`; pin `zuraffa: ^<version>` to the freshly published core.
+1. Bump `version:` in `pubspec.yaml` (and the four `zuraffa_background*`
+   packages), set those packages' `zuraffa_core` pins to the exact freshly
+   published `<version>`, bump README's `zuraffa_flutter: ^<version>` snippet,
+   and add the `## [<version>]` section at the top of `CHANGELOG.md`; the root
+   facade's `zuraffa_core` kernel-range line is emitter-owned — re-emit rather
+   than hand-edit.
 2. Verify: `dart pub publish --dry-run` must report **0 warnings**.
 3. Verify: `flutter analyze`, `flutter test --concurrency=2` (the emitted root
    suite), and `(cd verification && flutter test --concurrency=2)` (the
@@ -113,10 +124,15 @@ release".
   7.1.0; the old `analyzer`/`meta` dev block was deleted because resolution picks
   `analyzer 14.5.0` without a pin. `publish.sh` strips the block and aborts if one
   survives.
-- **The `zuraffa` dependency is pinned by the release script** to
-  `^<released version>`, so this package always ships against the core released
-  in the same run.
+- **The facade depends on `zuraffa_core` directly (issue #1959), never the
+  umbrella `zuraffa`.** The release pins the four `zuraffa_background*`
+  packages' `zuraffa_core` to the exact `<version>` and leaves the root
+  facade's emitter-owned kernel range (`>=<version> <9.0.0`); the umbrella is
+  not a dependency at all, so no caret constraint on it is ever published.
 
 ---
 
-**Mono version policy:** every package in the zuraffa fleet shares one version number. Bump the whole fleet with `../zuraffa/scripts/update_fleet.sh <version>`. Whenever a version is updated, the install guide in this repo's README.md MUST be updated to that release version in the same change — no old version constraints may linger in README install snippets. Dependency constraints on `zuraffa` itself must move to `^<version>` in the same bump.
+**Mono version policy:** every package in the zuraffa fleet shares one version number. Bump the whole fleet with `../zuraffa/scripts/update_fleet.sh <version>`. Whenever a version is updated, the install guide in this repo's README.md MUST be updated to that release version in the same change — no old version constraints may linger in README install snippets. Dependency constraints on `zuraffa_core` must move to `<version>` in the same
+bump: exact pins on the `zuraffa_background*` packages, and the root facade's
+emitter-owned kernel range kept in sync. The umbrella `zuraffa` is not a
+dependency.
