@@ -1231,8 +1231,9 @@ void main() {
         before.children.first.bounds!.toJson(),
       )) {
         BoundaryOk<ZfaE2eRect>(:final value) => value,
-        BoundaryErr<ZfaE2eRect>(:final violations) =>
-          fail('bounds parse failed: $violations'),
+        BoundaryErr<ZfaE2eRect>(:final violations) => fail(
+          'bounds parse failed: $violations',
+        ),
       };
       expect(parsedRect.width, 100);
       expect(parsedRect.height, 40);
@@ -1253,7 +1254,10 @@ void main() {
       expect(diff.removed, <String>['label.old']);
       expect(diff.changed, containsAll(<String>['btn.save']));
       expect(diff.changed, isNot(contains('label.old')));
-      expect(diff.added.isEmpty && diff.removed.isEmpty && diff.changed.isEmpty, isFalse);
+      expect(
+        diff.added.isEmpty && diff.removed.isEmpty && diff.changed.isEmpty,
+        isFalse,
+      );
 
       // Typed failure types produce distinct diagnostics
       const timeout = ZfaE2eTimeout(
