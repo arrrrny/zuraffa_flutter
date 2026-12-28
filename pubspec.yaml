@@ -9,35 +9,18 @@ dependencies:
   flutter:
     sdk: flutter
   zuraffa_core: '>=8.0.0-dev.70 <9.0.0'
-  # Emitted archetype-annotation imports (issue #1998); the host pubspec keeps
-  # this runtime constraint in lockstep with the facade parent.
   zorphy_annotation: ^3.11.7
-  # The emitted `zuraffa_flutter_testing` drivers import the VM service
-  # runtime, so the facade declares it as a runtime dependency.
   vm_service: ^15.4.0
-dev_dependencies:
-  build_runner: ^2.16.1
-  zorphy: ^3.11.7
-  flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
-  # The mutation gate's toolchain. `.github/workflows/mutation.yml` calls the
-  # fleet's reusable workflow, whose steps run both from THIS package's own
-  # resolution, so they must be declared here. They are dev-only and stripped
-  # from the publish set.
+dev_dependencies:
+  build_runner: ^2.16.1
+  zorphy: ^3.11.6
+  flutter_lints: ^6.0.0
   zuraffa_mutation_gate: ^0.20.1
   zuraffa_mutation_test: ^2.0.9
-  # The federated-plugin reusable workflow (`ci.yml` federated-gate) runs
-  # `dart run zuraffa_ci:zci manifest-check` / `workspace all` from this
-  # package's own resolution, so the engine must be declared here.
   zuraffa_ci: ^1.5.12
 
-# Workspace: the zuraffa_background* federated-plugin family and the
-# verification harness resolve as workspace members so the root `dart pub get`
-# (and the analyze that descends into them) resolves every package in one
-# pass — issue #130, and #141: the harness takes zuraffa_flutter by path while
-# its zuraffa_ui dev-dependency is hosted, and a workspace lets the hosted
-# constraint read the local facade version instead of mixing path-vs-hosted.
 workspace:
   - zuraffa_background
   - zuraffa_background_platform_interface

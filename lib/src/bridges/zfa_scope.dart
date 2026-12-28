@@ -8,7 +8,6 @@ import 'package:flutter/widgets.dart';
 /// A minimal typed [InheritedWidget]: it exposes one [value] to the
 /// subtree through [of] and [maybeOf], with no third-party
 /// state-management or dependency-injection package.
-
 final class ZfaScope<T extends Object> extends InheritedWidget {
   const ZfaScope({super.key, required this.value, required super.child});
 

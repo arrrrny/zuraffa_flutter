@@ -9,8 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
 
-import '../src/testing/zfa_widget_e2e_driver.dart';
-
 /// The emitted entrypoint's own suite.
 ///
 /// The load-bearing test is the first one: ONE test function, run
@@ -318,7 +316,7 @@ final class _FakeVmClient implements ZfaVmServiceClient {
   ) async {
     switch (extension) {
       case 'tree':
-        return <String, Object?>{'tree': (await _widget.ui.tree()).toJson()};
+        return <String, Object?>{'tree': (await _widget.ui.tree()).toWire()};
       case 'ui.query':
         final contractId = args['contractId']! as String;
         final node = (await _widget.ui.tree()).find(contractId);
