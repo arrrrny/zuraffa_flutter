@@ -4,3 +4,5 @@ coverage/
 *.iml
 build/
 .kimi-code/
+example/pubspec.lock
+*/example/pubspec.lock

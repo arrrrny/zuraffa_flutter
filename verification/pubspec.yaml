@@ -2,31 +2,27 @@ name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
 version: 8.0.0-dev.70
 publish_to: none
+# Part of the root workspace (issue #141): the harness takes zuraffa_flutter
+# by path and zuraffa_ui from hosted, and a workspace lets the hosted
+# zuraffa_ui constraint resolve against the local facade version instead of
+# mixing path-vs-hosted for the same package. The root pubspec.lock is the
+# single lockfile for the whole workspace.
+resolution: workspace
 
 environment:
   # Aligned with the root facade's declared floors, which are emitter-owned:
-  # the harness consumes the published facade (see dependencies), so it can
-  # never resolve on a Dart or Flutter older than the facade allows. go_router
-  # (dev-only, for the composition proof) needs Flutter 3.29+, well below
-  # this floor.
+  # the harness takes the facade by path, so it can never resolve on a Dart or
+  # Flutter older than the facade allows. go_router (dev-only, for the
+  # composition proof) needs Flutter 3.29+, well below this floor.
   sdk: ^3.14.0
   flutter: '>=3.50.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  # The facade under test. Resolved from pub.dev: zuraffa_ui >=8.0.0-dev.66
-  # depends on zuraffa_flutter from hosted, so a path facade is forbidden
-  # alongside it (pub refuses two sources for one package). No zuraffa_ui
-  # release allows a path facade at 8.0.0-dev.67+, so the harness consumes the
-  # published facade; the path facade in this checkout is still verified
-  # byte-identical by `zfa self-host verify --strict` and by the root widget
-  # tests, and its API is checked by `api-golden` against this package-path.
-  # WORKAROUND(zuraffa-ui-path-facade): https://github.com/arrrrny/zuraffa_ui/issues/469
-  #   .workarounds/zuraffa-ui-path-facade/workaround.md — zuraffa_ui >=dev.66
-  #   forces hosted zuraffa_flutter; consume the published facade until #469
-  #   allows a path facade at dev.67+.
-  zuraffa_flutter: 8.0.0-dev.70
+  # The facade under test, resolved from this checkout.
+  zuraffa_flutter:
+    path: ..
 
 dev_dependencies:
   flutter_test:
@@ -48,12 +44,11 @@ dev_dependencies:
   # them against a real mounted tree from this harness. Never add this to the
   # root pubspec: the facade declares the registrar seam, it does not import
   # the kit.
-  zuraffa_ui: ^8.0.0-dev.70
+  zuraffa_ui: ^8.0.0-dev.68
 
-# No `dependency_overrides`: the proof check treats this harness as a workspace
-# member and forbids committed overrides on members (an override pins the graph
-# to one machine). The harness consumes the published facade (hosted) and
-# zuraffa_ui (hosted), so the graph is single-source; the path facade in this
-# checkout is verified by `zfa self-host verify --strict` and the root widget
-# tests instead. See the settlement report for the zuraffa_ui >=dev.66 hosted
-# requirement that rules out a path facade at 8.0.0-dev.67+.
+# The X-Ray acceptance harness drives `zuraffa_ui` (which consumes the facade
+# from pub.dev) against THIS checkout's facade. Both resolve through the root
+# pub workspace (issue #141), so the hosted `zuraffa_ui` constraint sees the
+# local facade version and no `dependency_overrides` is needed or allowed.
+# Harness-only: the root facade pubspec stays override-free
+# (tools/flutter_smoke_gate.sh).

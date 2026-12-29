@@ -1,7 +1,11 @@
-## 8.0.0-dev.67 - 2026-12-26
+## 8.0.0-dev.70 - 2026-12-28
 
 ### Change
-- Review fixes for #135: facade re-emitted against the published zuraffa 8.0.0-dev.66 umbrella (zuraffa 8.0.0-dev.67 is unpublished and zuraffa_core 8.0.0-dev.67 does not export the facade DI types), restoring the build; root `workspace:` block restored for the zuraffa_background* family; background family lockstepped to 8.0.0-dev.67 / zuraffa_core 8.0.0-dev.67; mutation-gate dev deps restored; `scripts/publish.sh` no longer forces the facade umbrella pin to the release; xray driver injects pointers through the binding pipeline (fixes cancelled-pointer loss and the hit-test map leak) with a longPress regression test. Verification-lock regeneration is blocked by the zuraffa_ui↔facade version constraint (documented in `verification/pubspec.yaml`).
+- Release 8.0.0-dev.70: re-emit the facade with zuraffa_codegen 8.0.0-dev.70
+  against zuraffa_core 8.0.0-dev.70. The facade now compiles against
+  `zuraffa_core` directly (issue #1959), carries the emitted zorphy archetype
+  DTOs and their generated `*.zorphy.dart` parts (issue #1998), and bumps the
+  `zuraffa_background_*` workspace family to 8.0.0-dev.70.
 
 ## 8.0.0-dev.66 - 2026-12-25
 

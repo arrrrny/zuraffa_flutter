@@ -24,7 +24,4 @@ environment:
   sdk: ^3.13.0
 
 dependencies:
-  # WORKAROUND(dev66-codegen-build-break): https://github.com/arrrrny/zuraffa_codegen/issues/2090
-  #   .workarounds/dev66-codegen-build-break/workaround.md — published dev.66
-  #   does not compile (ambiguous Field import); pin dev.70 (compiles, aligned).
   zuraffa_codegen: ^8.0.0-dev.70

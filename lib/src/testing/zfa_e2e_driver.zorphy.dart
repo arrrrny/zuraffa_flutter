@@ -622,11 +622,11 @@ final class ZfaE2eNode implements ZorphyValueBase, ZorphyBoundedWireEncodable {
 abstract interface class ZfaE2eNodeCopyWith {
   ZfaE2eNode call({
     String? contractId,
-    Object? text = _sentinel,
-    Object? value = _sentinel,
+    String? text,
+    Object? value,
     bool? enabled,
     bool? visible,
-    Object? bounds = _sentinel,
+    ZfaE2eRect? bounds,
     List<ZfaE2eNode>? children,
   });
 }

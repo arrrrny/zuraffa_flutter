@@ -25,20 +25,21 @@ tree byte-for-byte against the generator.
 
 ```yaml
 dependencies:
-  zuraffa_flutter: ^8.0.0-dev.67
+  zuraffa_flutter: ^8.0.0-dev.70
 ```
 
 ```dart
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 ```
 
-You do **not** need to list `zuraffa` separately: this package re-exports it.
+This package re-exports `zuraffa_core`. Applications that need umbrella-only
+APIs must add `zuraffa` as a separate dependency and import it.
 
 ---
 
 ## What the facade provides
 
-The v8 facade is the six Layer 3 bridges below, plus the `zuraffa` core
+The v8 facade is the six Layer 3 bridges below, plus the `zuraffa_core`
 re-export. They are real widgets, not pass-through placeholders: each one
 scopes or observes something for the subtree it mounts.
 
