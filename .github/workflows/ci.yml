@@ -11,6 +11,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     branches: [master]
   workflow_dispatch:
 
@@ -21,7 +22,9 @@ on:
 # rule). `pull_request` cancels, `push` does not: a run on master is the record
 # of what landed and must finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The PR number keys every pull_request action (including `closed`) to the
+  # same group, so merging a PR cancels the queued or running run for it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -32,12 +35,14 @@ jobs:
   # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
   # now calls instead of hand-rolling format/analyze/test inline.
   standardized:
+    if: github.event.action != 'closed'
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-flutter.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f
     with:
       manifest-profile: ecosystem-flutter
       test-concurrency: 2
 
   federated-gate:
+    if: github.event.action != 'closed'
     name: federated manifest + workspace gate
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-federated-plugin.yml@87cb3550371cf4a9d024547ab0758878c99d04cd
     with:
@@ -54,6 +59,7 @@ jobs:
   # manifest-check itself runs from the dev_dependencies pin via the reusable
   # workflow.
   verify:
+    if: github.event.action != 'closed'
     name: repository-specific gates
     runs-on: ubuntu-latest
     timeout-minutes: 15
