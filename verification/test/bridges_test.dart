@@ -20,12 +20,9 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-// The facade barrel re-exports the zorphy predicate surface with a `show`
-// list that omits ZorphyField; a behavioural store-query test needs a real
-// field descriptor to build value predicates, and the harness resolves the
-// annotation package transitively through the facade.
-// ignore: depend_on_referenced_packages
-import 'package:zorphy_annotation/zorphy_annotation.dart' show ZorphyField;
+// The facade barrel re-exports the zorphy predicate surface (including
+// ZorphyField) in dev.70, so the annotation package is reached through the
+// facade and no direct import is needed.
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 /// The bridge classes the facade emits, derived from the bridge files in
