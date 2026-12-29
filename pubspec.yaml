@@ -1,6 +1,6 @@
 name: zuraffa_flutter
 description: Layer 3 Flutter facade generated from zuraffa_core by zuraffa_codegen.
-version: 8.0.0-dev.67
+version: 8.0.0-dev.70
 repository: https://github.com/arrrrny/zuraffa_flutter
 environment:
   sdk: ^3.14.0
@@ -8,8 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa: 8.0.0-dev.66
-  zuraffa_core: 8.0.0-dev.67
+  zuraffa_core: 8.0.0-dev.70
   zorphy_annotation: ^3.11.4
   vm_service: ^15.4.0
 dev_dependencies:
@@ -22,6 +21,13 @@ dev_dependencies:
   # from the publish set.
   zuraffa_mutation_gate: ^0.18.7
   zuraffa_mutation_test: ^2.0.6
+  build_runner: ^2.16.1
+  zorphy: ^3.11.6
+  # The federated-gate reusable workflow (`reusable-federated-plugin.yml`) runs
+  # `dart run zuraffa_ci:zci manifest-check/workspace` from THIS package config,
+  # so the engine must be a dev dependency (its contract: "the caller declares
+  # zuraffa_ci in dev_dependencies"). Dev-only, stripped from the publish set.
+  zuraffa_ci: ^1.5.9
 
 # Workspace: the zuraffa_background* federated-plugin family resolves as
 # workspace members so the root `dart pub get` (and the analyze that descends

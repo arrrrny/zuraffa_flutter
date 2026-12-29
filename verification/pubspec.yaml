@@ -1,6 +1,6 @@
 name: zuraffa_flutter_verification
 description: Behavioural verification harness for the emitted zuraffa_flutter facade.
-version: 8.0.0-dev.67
+version: 8.0.0-dev.70
 publish_to: none
 
 environment:
@@ -38,7 +38,7 @@ dev_dependencies:
   # them against a real mounted tree from this harness. Never add this to the
   # root pubspec: the facade declares the registrar seam, it does not import
   # the kit.
-  zuraffa_ui: ^8.0.0-dev.61
+  zuraffa_ui: ^8.0.0-dev.70
 
 # No `dependency_overrides`: the proof check treats this harness as a workspace
 # member and forbids committed overrides on members (an override pins the graph
