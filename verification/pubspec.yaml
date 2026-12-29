@@ -22,6 +22,10 @@ dependencies:
   # published facade; the path facade in this checkout is still verified
   # byte-identical by `zfa self-host verify --strict` and by the root widget
   # tests, and its API is checked by `api-golden` against this package-path.
+  # WORKAROUND(zuraffa-ui-path-facade): https://github.com/arrrrny/zuraffa_ui/issues/469
+  #   .workarounds/zuraffa-ui-path-facade/workaround.md — zuraffa_ui >=dev.66
+  #   forces hosted zuraffa_flutter; consume the published facade until #469
+  #   allows a path facade at dev.67+.
   zuraffa_flutter: 8.0.0-dev.70
 
 dev_dependencies:
