@@ -5,4 +5,3 @@ export 'src/testing/hydrate_facet.dart';
 export 'src/testing/zfa_e2e_driver.dart';
 export 'src/testing/zfa_flutter_xray_driver.dart';
 export 'src/testing/zfa_vm_service_e2e_driver.dart';
-export 'src/testing/zfa_widget_e2e_driver.dart';
