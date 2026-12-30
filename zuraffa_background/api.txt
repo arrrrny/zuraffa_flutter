@@ -1,22 +1,134 @@
 environment:
+  flutter: >=3.50.0
   sdk: ^3.14.0
-  flutter: '>=3.50.0'
 package:zuraffa_background/zuraffa_background.dart:
-  ZfaBackground (class)
-  ZfaBackground.create (method: Future<ZfaBackgroundSchedulerSubject> Function({required String appDataDirectory, MethodChannel? channel}))
-  MethodChannelZfaBackgroundPlatform (class: implements ZfaBackgroundPlatform)
-  MethodChannelZfaBackgroundPlatform.MethodChannelZfaBackgroundPlatform (constructor: {MethodChannel? channel})
-  MethodChannelZfaBackgroundPlatform.channelName (static const getter: String = 'zuraffa_background')
-  MethodChannelZfaBackgroundPlatform.onRunOutcome (field: void Function(String, ZfaBackgroundRunOutcome)?)
-  MethodChannelZfaBackgroundPlatform.initialize (method: Future<void> Function())
-  MethodChannelZfaBackgroundPlatform.registerPeriodic (method: Future<void> Function(BackgroundScheduleDesc))
-  MethodChannelZfaBackgroundPlatform.registerOneOff (method: Future<void> Function(BackgroundScheduleDesc))
-  MethodChannelZfaBackgroundPlatform.cancel (method: Future<void> Function(String))
-  MethodChannelZfaBackgroundPlatform.cancelAll (method: Future<void> Function())
-  JsonFileBackgroundStorage (class: implements BackgroundStorage)
-  JsonFileBackgroundStorage.JsonFileBackgroundStorage (constructor: (String appDataDirectory))
-  JsonFileBackgroundStorage.read (method: Map<String, Object?> Function())
-  JsonFileBackgroundStorage.write (method: void Function(Map<String, Object?>))
-  ZfaBackgroundSchedule (re-exported from zuraffa_core)
-  ZfaBackgroundSchedulerSubject (re-exported from zuraffa_core)
-  ZfaBackgroundRunOutcome (re-exported from zuraffa_core)
+  JsonFileBackgroundStorage (class extends Object implements BackgroundStorage):
+    new (constructor: JsonFileBackgroundStorage Function(String))
+    read (method: Map<String, Object?> Function())
+    write (method: void Function(Map<String, Object?>))
+  MethodChannelZfaBackgroundPlatform (class extends Object implements ZfaBackgroundPlatform):
+    channelName (static const getter: String = 'zuraffa_background')
+    new (constructor: MethodChannelZfaBackgroundPlatform Function({String? appDataDirectory, MethodChannel? channel}))
+    appDataDirectory (getter: String?)
+    onRunOutcome (getter: void Function(String, ZfaBackgroundRunOutcome)?)
+    onRunOutcome= (setter: void Function(String, ZfaBackgroundRunOutcome)?)
+    onRunWork (getter: FutureOr<int> Function(String, String)?)
+    onRunWork= (setter: FutureOr<int> Function(String, String)?)
+    cancel (method: Future<void> Function(String))
+    cancelAll (method: Future<void> Function())
+    dispose (method: Future<void> Function())
+    initialize (method: Future<void> Function())
+    registerOneOff (method: Future<void> Function(BackgroundScheduleDesc))
+    registerPeriodic (method: Future<void> Function(BackgroundScheduleDesc))
+  ZfaBackground (class extends Object):
+    create (static method: Future<ZfaBackgroundSchedulerSubject> Function({required String appDataDirectory, MethodChannel? channel, FutureOr<int> Function(String, String)? onRunWork}))
+  ZfaBackgroundModule (class extends ZfaModule):
+    new (constructor: ZfaBackgroundModule Function(ZfaBackgroundPlatform))
+    dependsOn (getter: Set<String>)
+    id (getter: String)
+    configure (method: void Function(ZfaBootstrapBuilder))
+    registerDescriptors (method: void Function(ZfaTypeRegistry))
+    start (method: Future<Result<void, AppFailure>> Function(ZfaContext))
+    stop (method: Future<void> Function())
+  ZfaBackgroundRunOutcome (enum):
+    checkpointedForForeground (enum constant: ZfaBackgroundRunOutcome)
+    completed (enum constant: ZfaBackgroundRunOutcome)
+    failedRetryable (enum constant: ZfaBackgroundRunOutcome)
+    requiresUserAuth (enum constant: ZfaBackgroundRunOutcome)
+    values (static const getter: List<ZfaBackgroundRunOutcome>)
+    consumesRetryBudget (getter: bool)
+    parksForForeground (getter: bool)
+    preservesCheckpoint (getter: bool)
+  ZfaBackgroundSchedule (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    backoffPolicyPointer (static const getter: String = '/backoffPolicy')
+    descriptor (static const getter: ZorphyValueDescriptor<ZfaBackgroundSchedule>)
+    idPointer (static const getter: String = '/id')
+    initialDelayPointer (static const getter: String = '/initialDelay')
+    intervalPointer (static const getter: String = '/interval')
+    lenses (static const getter: ZfaBackgroundScheduleLenses = ZfaBackgroundScheduleLenses())
+    requiresChargingPointer (static const getter: String = '/requiresCharging')
+    requiresNetworkPointer (static const getter: String = '/requiresNetwork')
+    requiresUnmeteredPointer (static const getter: String = '/requiresUnmetered')
+    taskNamePointer (static const getter: String = '/taskName')
+    fromJson (static method: ZorphyBoundaryResult<ZfaBackgroundSchedule> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<ZfaBackgroundSchedule> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<ZfaBackgroundSchedule, Object?>? Function(String))
+    new (const constructor: ZfaBackgroundSchedule Function({ZfaBackgroundBackoffPolicy backoffPolicy = ZfaBackgroundBackoffPolicy.none, required String id, Duration initialDelay = Duration(seconds: 0), required Duration interval, bool requiresCharging = false, bool requiresNetwork = false, bool requiresUnmetered = false, required String taskName}))
+    fromTrusted (const constructor: ZfaBackgroundSchedule Function({ZfaBackgroundBackoffPolicy backoffPolicy = ZfaBackgroundBackoffPolicy.none, required String id, Duration initialDelay = Duration(seconds: 0), required Duration interval, bool requiresCharging = false, bool requiresNetwork = false, bool requiresUnmetered = false, required String taskName}))
+    backoffPolicy (getter: ZfaBackgroundBackoffPolicy)
+    copyWith (getter: ZfaBackgroundScheduleCopyWith)
+    hashCode (getter: int)
+    id (getter: String)
+    initialDelay (getter: Duration)
+    interval (getter: Duration)
+    requiresCharging (getter: bool)
+    requiresNetwork (getter: bool)
+    requiresUnmetered (getter: bool)
+    taskName (getter: String)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  ZfaBackgroundSchedulerSubject (class extends Object implements ZfaBackgroundSchedulerPort, ZfaBackgroundCheckpointLedger, abstract, interface):
+    attemptCountOf (method: int Function(String))
+    cancel (method: Future<Result<void, AppFailure>> Function(String, ZfaContext))
+    cancelAll (method: Future<Result<void, AppFailure>> Function(ZfaContext))
+    checkpointOf (method: Map<String, Object?>? Function(String))
+    isParkedForForeground (method: bool Function(String))
+    listScheduled (method: Future<Result<List<ZfaBackgroundSchedule>, AppFailure>> Function(ZfaContext))
+    recordRunOutcome (method: void Function(String, ZfaBackgroundRunOutcome))
+    saveCheckpoint (method: void Function(String, Map<String, Object?>))
+    scheduleOneOff (method: Future<Result<void, AppFailure>> Function(ZfaBackgroundSchedule, ZfaContext))
+    schedulePeriodic (method: Future<Result<void, AppFailure>> Function(ZfaBackgroundSchedule, ZfaContext))
+dart:async:
+  Future (referenced)
+  FutureOr (referenced)
+dart:core:
+  Duration (referenced)
+  List (referenced)
+  Map (referenced)
+  Object (referenced)
+  Set (referenced)
+  String (referenced)
+  bool (referenced)
+  int (referenced)
+package:flutter/src/services/platform_channel.dart ({sdk: flutter}):
+  MethodChannel (referenced)
+package:zorphy_annotation/src/archetype_bases.dart:
+  ZorphyBoundedWireEncodable (referenced)
+  ZorphyValueBase (referenced)
+package:zorphy_annotation/src/boundary.dart:
+  ZorphyBoundaryResult (referenced)
+package:zorphy_annotation/src/lens.dart:
+  ZorphyLens (referenced)
+package:zorphy_annotation/src/zorphy_entity_descriptor.dart:
+  ZorphyValueDescriptor (referenced)
+package:zorphy_annotation/src/zorphy_wire_mode.dart:
+  ZorphyWireMode (referenced)
+package:zuraffa_background_platform_interface/src/background_storage.dart ({path: ../zuraffa_background_platform_interface}):
+  BackgroundStorage (referenced)
+package:zuraffa_background_platform_interface/src/zfa_background_platform.dart ({path: ../zuraffa_background_platform_interface}):
+  BackgroundScheduleDesc (referenced)
+  ZfaBackgroundPlatform (referenced)
+package:zuraffa_core/src/durable/background/zfa_background_run_outcome.dart (^8.0.0-dev.68):
+  ZfaBackgroundRunOutcome (see above)
+package:zuraffa_core/src/durable/background/zfa_background_schedule.dart (^8.0.0-dev.68):
+  ZfaBackgroundBackoffPolicy (referenced)
+  ZfaBackgroundSchedule (see above)
+  ZfaBackgroundScheduleCopyWith (referenced)
+  ZfaBackgroundScheduleLenses (referenced)
+package:zuraffa_core/src/durable/background/zfa_background_scheduler_port.dart (^8.0.0-dev.68):
+  ZfaBackgroundCheckpointLedger (referenced)
+  ZfaBackgroundSchedulerPort (referenced)
+  ZfaBackgroundSchedulerSubject (see above)
+package:zuraffa_core/src/durable/module/zfa_module.dart (^8.0.0-dev.68):
+  ZfaBootstrapBuilder (referenced)
+  ZfaModule (referenced)
+package:zuraffa_core/src/durable/store/zfa_type_registry.dart (^8.0.0-dev.68):
+  ZfaTypeRegistry (referenced)
+package:zuraffa_core/src/runtime/context/zfa_context.dart (^8.0.0-dev.68):
+  ZfaContext (referenced)
+package:zuraffa_core/src/runtime/failure/app_failure.dart (^8.0.0-dev.68):
+  AppFailure (referenced)
+package:zuraffa_core/src/runtime/failure/result.dart (^8.0.0-dev.68):
+  Result (referenced)
