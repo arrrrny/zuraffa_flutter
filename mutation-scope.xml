@@ -60,7 +60,15 @@
     <file>lib/src/bridges/zfa_window_scope.dart</file>
     <file>lib/src/bridges/zuraffa_app_runner.dart</file>
     <file>lib/src/navigation/zfa_navigation.dart</file>
+    <file>lib/src/navigation/zfa_navigation_engine.dart</file>
+    <file>lib/src/navigation/zfa_navigation_router.dart</file>
+    <file>lib/src/navigation/zfa_navigation_router_two.dart</file>
+    <file>lib/src/navigation/zfa_navigation_shell.dart</file>
     <file>lib/src/testing/zfa_e2e_driver.dart</file>
+    <file>lib/src/testing/zfa_e2e_driver_channel.dart</file>
+    <file>lib/src/testing/zfa_e2e_driver_errors.dart</file>
+    <file>lib/src/testing/zfa_e2e_driver_model.dart</file>
+    <file>lib/src/testing/zfa_e2e_driver_store.dart</file>
     <file>lib/src/testing/zfa_vm_service_e2e_driver.dart</file>
     <file>lib/src/testing/zfa_widget_e2e_driver.dart</file>
     <file>lib/src/testing/hydrate_facet.dart</file>
