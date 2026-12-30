@@ -11,6 +11,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     branches: [master]
   workflow_dispatch:
 
@@ -21,7 +22,9 @@ on:
 # rule). `pull_request` cancels, `push` does not: a run on master is the record
 # of what landed and must finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The PR number keys every pull_request action (including `closed`) to the
+  # same group, so merging a PR cancels the queued or running run for it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -32,12 +35,14 @@ jobs:
   # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
   # now calls instead of hand-rolling format/analyze/test inline.
   standardized:
+    if: github.event.action != 'closed'
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-flutter.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f
     with:
       manifest-profile: ecosystem-flutter
       test-concurrency: 2
 
   federated-gate:
+    if: github.event.action != 'closed'
     name: federated manifest + workspace gate
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-federated-plugin.yml@87cb3550371cf4a9d024547ab0758878c99d04cd
     with:
@@ -54,6 +59,7 @@ jobs:
   # manifest-check itself runs from the dev_dependencies pin via the reusable
   # workflow.
   verify:
+    if: github.event.action != 'closed'
     name: repository-specific gates
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,21 +87,19 @@ jobs:
           channel: stable
 
       - name: Resolve
-        # The workspace resolve also pulls the deliberately-untracked example
-        # lockfiles (d51e71c, "do not track example lockfiles"). Generate
-        # those example locks plainly, per example directory but never the
-        # root, so the --enforce-lockfile below can enforce the committed
-        # locks (root + verification) without demanding a committed lock for
-        # an example that is never tracked — and without a plain root resolve
-        # rewriting a committed lock and masking its drift (review of
-        # PR #142).
+        # Enforce the committed shared lockfile, so CI rejects an
+        # uncommitted dependency graph before the harness enforcement step
+        # (review of PR #142).
+        #
+        # flutter 3.50's root `--enforce-lockfile` cascades into the
+        # gitignored example/ directories (not workspace members; their
+        # locks are untracked by design, see d51e71c) and fails without
+        # their pubspec.lock. Materialize the gitignored example locks
+        # first (plain resolve — they are not enforced, they are untracked),
+        # then enforce the committed root lockfile.
         run: |
-          for d in example \
-                   zuraffa_background/example \
-                   zuraffa_background_platform_interface/example \
-                   zuraffa_background_android/example \
-                   zuraffa_background_darwin/example; do
-            (cd "$d" && flutter pub get)
+          for d in example */example; do
+            [ -f "$d/pubspec.yaml" ] && (cd "$d" && flutter pub get >/dev/null)
           done
           flutter pub get --enforce-lockfile
 
