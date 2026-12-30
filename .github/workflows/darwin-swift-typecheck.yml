@@ -103,9 +103,10 @@ jobs:
             _chosen="$(printf '%s\n' "$_matches" | grep -E "/macos-${_arch}/" | head -1 || true)"
             [ -n "$_chosen" ] && _matches="$_chosen"
           fi
-          MACOS_FW_DIR="$(printf '%s\n' "$_matches" | head -1)"
+          _fw_path="$(printf '%s\n' "$_matches" | head -1)"
+          MACOS_FW_DIR="$(dirname "$_fw_path")"
           IOS_FW_DIR="$(dirname "$IOS_FW")"
-          if [ -z "$MACOS_FW_DIR" ] || [ -z "$IOS_FW_DIR" ]; then
+          if [ -z "$_fw_path" ] || [ -z "$MACOS_FW_DIR" ] || [ -z "$IOS_FW_DIR" ]; then
             echo "::error::Could not resolve a -F directory containing the framework."
             exit 1
           fi
