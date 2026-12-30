@@ -194,7 +194,15 @@ echo "== format (unresolved, as CI sees it) =="
 dart format --output=none --set-exit-if-changed lib verification
 
 # Step 3c: enforce the committed lockfile.
+# flutter 3.50's root `--enforce-lockfile` cascades into the gitignored
+# example/ directories (not workspace members; their locks are untracked by
+# design, see d51e71c) and fails without their pubspec.lock. Materialize the
+# gitignored example locks first (plain resolve — they are not enforced, they
+# are untracked), mirroring `.github/workflows/ci.yml`'s Resolve step.
 echo "== resolution (--enforce-lockfile) =="
+for d in example */example; do
+    [ -f "$d/pubspec.yaml" ] && (cd "$d" && flutter pub get >/dev/null)
+done
 flutter pub get --enforce-lockfile
 
 # Step 3d: the guard suite.
