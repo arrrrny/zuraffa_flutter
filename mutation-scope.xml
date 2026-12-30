@@ -62,6 +62,7 @@
     <file>lib/src/navigation/zfa_navigation.dart</file>
     <file>lib/src/testing/zfa_e2e_driver.dart</file>
     <file>lib/src/testing/zfa_vm_service_e2e_driver.dart</file>
+    <file>lib/src/testing/zfa_widget_e2e_driver.dart</file>
     <file>lib/src/testing/hydrate_facet.dart</file>
     <file>lib/src/testing/zfa_flutter_xray_driver.dart</file>
   </files>
