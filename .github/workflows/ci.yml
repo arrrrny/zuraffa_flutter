@@ -81,10 +81,23 @@ jobs:
           channel: stable
 
       - name: Resolve
-        # Enforce the committed shared lockfile, so CI rejects an
-        # uncommitted dependency graph before the harness enforcement step
-        # (review of PR #142).
-        run: flutter pub get --enforce-lockfile
+        # The workspace resolve also pulls the deliberately-untracked example
+        # lockfiles (d51e71c, "do not track example lockfiles"). Generate
+        # those example locks plainly, per example directory but never the
+        # root, so the --enforce-lockfile below can enforce the committed
+        # locks (root + verification) without demanding a committed lock for
+        # an example that is never tracked — and without a plain root resolve
+        # rewriting a committed lock and masking its drift (review of
+        # PR #142).
+        run: |
+          for d in example \
+                   zuraffa_background/example \
+                   zuraffa_background_platform_interface/example \
+                   zuraffa_background_android/example \
+                   zuraffa_background_darwin/example; do
+            (cd "$d" && flutter pub get)
+          done
+          flutter pub get --enforce-lockfile
 
       - name: Proof chain and TDD evidence
         # The two `zfa` contract gates of the v8 line: `proof check` audits
