@@ -10,6 +10,9 @@
 # reusable workflow provisions Flutter (the caller's manifests declare it),
 # grades the shards together and restores the tree the sweep mutates.
 name: Mutation
+## WORKAROUND(proof-gate-sharded): https://github.com/arrrrny/zuraffa_codegen/issues/2231 — .workarounds/proof-gate-sharded/workaround.md
+# The former per-PR mode: diff caller is replaced by this daily full-scope
+# sharded sweep; the gate's literal check is taught sharded in #2231.
 
 on:
   schedule:
