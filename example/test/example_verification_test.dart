@@ -515,14 +515,9 @@ void main() {
       // Restore immediately before asserting so test binding teardown stays clean.
       FlutterError.onError = originalFlutterOnError;
       PlatformDispatcher.instance.onError = originalPlatformOnError;
-      // WORKAROUND(flutter-uncaught-error-bridge-dispose): https://github.com/arrrrny/zuraffa_codegen/issues/1967 — .workarounds/flutter-uncaught-error-bridge-dispose/workaround.md
-      // Out-of-order dispose leaves FlutterError.onError pointing at the
-      // disposed outer bridge's closure instead of the pre-mount baseline.
-      expect(identical(restoredAfterOutOfOrder, nestedBaseline), isFalse);
-      // ignore: avoid_print
-      print(
-        '[WORKAROUND arrrrny/zuraffa_codegen#1967] FlutterUncaughtErrorBridge out-of-order dispose leaks disposed handler',
-      );
+      // Out-of-order dispose restores the pre-mount handler: the disposed
+      // outer bridge no longer leaks its closure (zuraffa_codegen#1967).
+      expect(restoredAfterOutOfOrder, same(nestedBaseline));
 
       // ZfaAppLifecycleBridge: pause flush + exit request cancel & allow
       final module = _TrackingModule('lifecycle');

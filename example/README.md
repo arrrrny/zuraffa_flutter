@@ -42,5 +42,4 @@ Output ends with `[PASS] REQ-XX` lines (`ALL CHECKS PASSED` for the plugin examp
 
 ## Known Gaps & Workarounds
 
-- REQ-02: [arrrrny/zuraffa_codegen#1967](https://github.com/arrrrny/zuraffa_codegen/issues/1967)
 - REQ-05: [arrrrny/zuraffa_codegen#1969](https://github.com/arrrrny/zuraffa_codegen/issues/1969)
