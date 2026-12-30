@@ -125,7 +125,16 @@ for pkg in zuraffa_background zuraffa_background_android zuraffa_background_darw
     f="$pkg/pubspec.yaml"
     [ -f "$f" ] || continue
     sed -i.bak -E "s/^version: .*/version: $VERSION/" "$f" && rm -f "$f.bak"
-    sed -i.bak -E "s|^(  zuraffa_core: )[0-9A-Za-z.-]+|\1$VERSION|" "$f" && rm -f "$f.bak"
+    # Only packages that declare zuraffa_core carry a pin; android/darwin do not.
+    if grep -qE "^  zuraffa_core:" "$f"; then
+        # Replace the whole constraint (caret- or range-prefixed) with the exact
+        # version, and fail loudly if the rewrite did not land.
+        sed -i.bak -E "s|^(  zuraffa_core: ).*$|\1$VERSION|" "$f" && rm -f "$f.bak"
+        grep -qxF "  zuraffa_core: $VERSION" "$f" \
+            || { echo "publish: pin rewrite failed in $f: zuraffa_core is not $VERSION" >&2; exit 1; }
+    else
+        echo "publish: $pkg declares no zuraffa_core dependency, no pin to rewrite"
+    fi
 done
 sed -i.bak -E "s|(zuraffa_flutter: \^)[0-9A-Za-z.-]+|\1$VERSION|" README.md && rm -f README.md.bak
 if ! grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md; then
