@@ -90,7 +90,18 @@ jobs:
         # Enforce the committed shared lockfile, so CI rejects an
         # uncommitted dependency graph before the harness enforcement step
         # (review of PR #142).
-        run: flutter pub get --enforce-lockfile
+        #
+        # flutter 3.50's root `--enforce-lockfile` cascades into the
+        # gitignored example/ directories (not workspace members; their
+        # locks are untracked by design, see d51e71c) and fails without
+        # their pubspec.lock. Materialize the gitignored example locks
+        # first (plain resolve — they are not enforced, they are untracked),
+        # then enforce the committed root lockfile.
+        run: |
+          for d in example */example; do
+            [ -f "$d/pubspec.yaml" ] && (cd "$d" && flutter pub get >/dev/null)
+          done
+          flutter pub get --enforce-lockfile
 
       - name: Proof chain and TDD evidence
         # The two `zfa` contract gates of the v8 line: `proof check` audits
