@@ -15,3 +15,27 @@ Fix the three errors, add a Swift typecheck CI step.
 
 ## Exit criteria
 Issue #144 closed; typecheck passes for macOS and iOS.
+
+## 2026-12-30 — CI surfaced a second (missing-import) error; proper fix applied
+When PR #146 added the `darwin-swift-typecheck` CI and ran the iOS typecheck, a
+further root-cause error appeared that the earlier three-error fix did not cover:
+`ZuraffaBackgroundPlugin.swift` used iOS `BackgroundTasks` symbols
+(`BGTaskScheduler`, `BGAppRefreshTaskRequest`, `BGProcessingTaskRequest`,
+`BGTaskRequest`, …) without importing the framework — every `Typecheck iOS`
+run failed with `cannot find 'BG*' in scope`. The macOS step passed (it uses
+`NSBackgroundActivityScheduler` from Foundation), so only the iOS symbols were
+unimported.
+
+- **Proper fix applied (not a bypass):** added `import BackgroundTasks` under
+  the existing `#if os(iOS)` guard — commit `0ce4037` on PR #146 /
+  `fix/issue-144`
+  (`zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift`). The
+  file is the package's only Swift source and the only one using `BG*` symbols,
+  so no sibling file needs it. This is the root-cause fix, so no `WORKAROUND`
+  code comment is added for it (the code is properly fixed).
+- **Misfire reported to zuraffa:** https://github.com/arrrrny/zuraffa/issues/2653
+  (the `zuraffa_background_darwin` package is developed in
+  arrrrny/zuraffa_flutter).
+- The example offline-parity marker above stands for the REQ-12 example (it
+  still cannot compile native code in the offline Dart test); the plugin
+  source itself is now properly fixed.
