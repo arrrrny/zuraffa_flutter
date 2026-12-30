@@ -6,6 +6,7 @@ import Flutter
 import Foundation
 
 #if os(iOS)
+import BackgroundTasks
 import UIKit
 #endif
 
