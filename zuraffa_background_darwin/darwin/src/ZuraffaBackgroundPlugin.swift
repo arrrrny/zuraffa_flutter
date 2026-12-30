@@ -6,6 +6,7 @@ import Flutter
 import Foundation
 
 #if os(iOS)
+import BackgroundTasks
 import UIKit
 #endif
 
@@ -25,7 +26,7 @@ import UIKit
 /// wakeups to `BGAppRefreshTaskRequest` (short fetches) or `BGProcessingTaskRequest`
 /// (network/power constraints needing a longer budget) and re-schedules the next
 /// periodic occurrence on start/completion; macOS maps to
-/// `NSBackgroundActivityScheduler` (`repeats`, `scheduleInterval`,
+/// `NSBackgroundActivityScheduler` (`repeats`, `interval`,
 /// `qualityOfService`, `shouldDefer`). The Dart adapter is authoritative for
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
@@ -106,7 +107,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Method channel (Dart -> native)
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
     switch call.method {
     case "initialize":
@@ -148,9 +149,10 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
         taskEpoch[id] = epoch
+        let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
         #if os(iOS)
         try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
-          requiresNetwork: requiresNetwork, requiresCharging: requiresCharging, backoff: backoff)
+          requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
         #elseif os(macOS)
         try scheduleOneOffDarwin(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresCharging: requiresCharging, backoff: backoff)
@@ -167,7 +169,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       cancelAll()
       result(nil)
     default:
-      result(FlutterMethodCodeNotImplemented)
+      result(FlutterMethodNotImplemented)
     }
   }
 
@@ -274,7 +276,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
   }
 
-  private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresCharging: Bool, backoff: Int) throws {
+  private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
     try ensureHandlerRegistered(for: id)
     let request = makeRequest(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, oneOff: true, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
     // Submit under the same id; BGTaskScheduler.submit replaces an existing
@@ -421,7 +423,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     scheduler.qualityOfService = .background
     let interval = TimeInterval(max(intervalMs, 60_000)) / 1000.0 // seconds; >= 1 min practical
     if repeats {
-      scheduler.scheduleInterval = interval
+      scheduler.interval = interval
     }
     // NSBackgroundActivityScheduler exposes no earliest-begin or constraint
     // API, so macOS cannot enforce initialDelay or the network/charging
