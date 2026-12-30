@@ -1,6 +1,7 @@
-## 8.0.0-dev.72 - 2026-12-30
+## [8.0.0-dev.72] - 2026-12-30
 
-Release 8.0.0-dev.72: core/codegen 8.0.0-dev.72, zorphy 3.11.8, zuraffa_ci 1.5.13, mutation_test 2.0.11, mutation_gate 0.20.2
+### Change
+- Release 8.0.0-dev.72: re-emit the facade with zuraffa_codegen 8.0.0-dev.72 against zuraffa_core 8.0.0-dev.72 (zorphy_annotation ^3.11.8, zuraffa_core >=8.0.0-dev.72 <9.0.0). The created E2E driver imports only `zorphy_annotation` (the core umbrella hid `Field` and the core import was an `unnecessary_import`), the widget E2E driver ships in `lib/src/testing/`, and `flutter_test` moves to the production dependencies.
 
 ## 8.0.0-dev.70 - 2026-12-28
 
