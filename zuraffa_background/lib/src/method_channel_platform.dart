@@ -97,14 +97,41 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     }
   }
 
+  /// Monotonic suffix so two epoch saves cannot collide on a temp name even if
+  /// they land in the same microsecond (the save path is synchronous, so the
+  /// counter keeps the temp unique without relying on clock resolution alone).
+  static int _epochTempSuffix = 0;
+
   void _saveEpochs() {
     final file = _epochsFile;
     if (file == null) return;
+    File? temp;
     try {
       file.parent.createSync(recursive: true);
-      file.writeAsStringSync(const JsonEncoder().convert(_epochs));
+      // Write the replacement to a unique temporary file in the same directory
+      // and rename it over the destination: rename is atomic, so a process
+      // killed mid-write leaves the previous complete epoch file intact instead
+      // of a truncated one (which would lose the epochs and let stale wakeups
+      // bypass epoch filtering).
+      temp = File(
+        '${file.path}.${DateTime.now().microsecondsSinceEpoch}'
+        '.${_epochTempSuffix++}.tmp',
+      );
+      temp.writeAsStringSync(const JsonEncoder().convert(_epochs));
+      temp.renameSync(file.path); // atomic replace; the temp no longer exists
+      temp = null;
     } on FileSystemException {
-      // Best-effort: a failed epoch persist must not break scheduling.
+      // Best-effort: a failed epoch persist must not break scheduling. The
+      // `finally` below removes a temp left behind when the replace fails.
+    } finally {
+      final leftover = temp;
+      if (leftover != null) {
+        try {
+          if (leftover.existsSync()) leftover.deleteSync();
+        } on FileSystemException {
+          // Cleanup is best-effort; never mask the original outcome.
+        }
+      }
     }
   }
 
@@ -178,19 +205,24 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
     }
   }
 
+  /// Whether [dispose] has run. Set before the first `await` so repeated or
+  /// concurrent calls are no-ops and `cancelAll` is never re-invoked.
+  bool _disposed = false;
+
   @override
   Future<void> dispose() async {
+    if (_disposed) return; // idempotent: a second call is a no-op
+    _disposed = true; // set before the first await (concurrent calls too)
     // Cancel OS registrations before detaching the handler so no late wakeup
     // fires after release; the interface promises dispose cancels OS
     // registrations. Best-effort: Exceptions are contained so a failed cancel
     // does not break disposal, Errors propagate, and the handler is detached
-    // in a `finally` so a thrown Error cannot leak it (fix: detach in finally);
-    // idempotent (a second call is a no-op).
+    // in a `finally` so a thrown Error cannot leak it (fix: detach in finally).
     try {
       await _channel.invokeMethod<void>('cancelAll');
     } on Exception {
       // Best effort: an Exception during disposal must not break it; Errors
-      // propagate. Idempotent (a second call is a no-op).
+      // propagate.
     } finally {
       _channel.setMethodCallHandler(null);
     }

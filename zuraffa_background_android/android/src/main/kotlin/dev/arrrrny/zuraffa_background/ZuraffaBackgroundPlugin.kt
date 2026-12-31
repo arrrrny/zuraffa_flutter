@@ -20,9 +20,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The work hook (`workHandler`) is an optional native fast path; when unset
  * the Dart `runWork` entrypoint runs the app's work (fix: a reachable work
- * hook). With neither, the wakeup parks for the foreground tier without
- * burning the retry budget. Outcomes are delivered on the Android main thread
- * and the WorkManager Operation is observed before the channel answers.
+ * hook). With neither an engine nor a hook, `resolveOutcome` returns null and
+ * the worker requeues, consuming the retry budget so the wakeup replays once
+ * an engine is available; with an engine and no hook, the wakeup parks for
+ * the foreground tier without burning the retry budget. Outcomes are delivered
+ * on the Android main thread and the WorkManager Operation is observed before
+ * the channel answers.
  */
 
 /**
@@ -82,7 +85,9 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// The integration hook: runs the background work for a wakeup and answers
     /// a BackgroundRunOutcomeWire index. Set by the application. When unset,
     /// the Dart `runWork` entrypoint runs the app's work (fix: reachable work
-    /// hook); with neither, the wakeup parks for the foreground tier.
+    /// hook); with neither an engine nor a hook, `resolveOutcome` returns null
+    /// and the worker requeues (consuming the retry budget) so the wakeup
+    /// replays once an engine is available.
     @Volatile
     var workHandler: ((taskId: String, taskName: String) -> Int)? = null
 
@@ -123,13 +128,18 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       }
     }
 
-    /// Resolves a wakeup's outcome: the native hook when set, else the Dart
-    /// entrypoint, else park. Returns null only when there is no Flutter
-    /// engine attached (cold start) so the worker can requeue instead of
-    /// silently consuming the wakeup (fix).
-    internal fun resolveOutcome(taskId: String, taskName: String, epoch: Int): Int? {
-      val channel = channelRef ?: return null
+    /// Resolves a wakeup's outcome: the native hook when set (it needs no engine
+    /// and runs on a headless cold start), else the Dart entrypoint, else park.
+    /// Returns null only when there is no engine AND no hook ran, so the worker
+    /// can requeue instead of silently consuming the wakeup (fix: #176 - the old
+    /// guard returned null on channelRef == null before invoking the hook, which
+    /// looped the worker in Result.retry on a headless wakeup). `epoch` defaults
+    /// for direct 2-arg callers (the #176 regression test); BackgroundWorker
+    /// always passes the real epoch.
+    internal fun resolveOutcome(taskId: String, taskName: String, epoch: Int = 0): Int? {
       return try {
+        // The native hook is engine-independent: run it first even on a headless
+        // cold start so the wakeup is not requeued into a retry loop.
         workHandler?.invoke(taskId, taskName)
           ?: runWorkOnMain(taskId, taskName, epoch)
           ?: return null // engine absent (or the channel detached between the

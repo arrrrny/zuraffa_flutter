@@ -11,11 +11,12 @@ import java.util.concurrent.TimeUnit
  * zik_zak's `DwsBackgroundGraph`) and reports the outcome back to Dart over the
  * method channel so the adapter's checkpoint ledger records it.
  *
- * When no work hook is installed (the plugin is used for scheduling only), the
- * wakeup reports `checkpointedForForeground`: the task is parked with its
- * checkpoint intact and no retry burned, so the foreground tier resumes it. A
- * background wakeup that the app has not hooked work for must not burn the
- * retry budget.
+ * When no work hook is installed but a Flutter engine is attached (the plugin
+ * is used for scheduling only), the wakeup reports `checkpointedForForeground`:
+ * the task is parked with its checkpoint intact and no retry burned, so the
+ * foreground tier resumes it. With no engine and no work hook,
+ * `resolveOutcome` returns null and the worker requeues instead, consuming the
+ * retry budget so the wakeup replays once an engine is available.
  */
 internal class BackgroundWorker(
   context: Context,
@@ -48,11 +49,15 @@ internal class BackgroundWorker(
     // Dart ledger never recorded the outcome).
     val ack = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
       ?: run {
-        android.util.Log.w(
-          BackgroundWorkScheduler.TAG,
-          "no Flutter engine attached for wakeup $id; requeueing",
-        )
-        return Result.retry()
+        // Headless (no channel): the channel cannot ack, but the work already
+        // ran — resolveOutcome invoked the native workHandler fast path on a
+        // headless cold start — so consume it by the outcome instead of
+        // requeueing (fix: #176 - no retry loop on a headless wakeup).
+        return when (outcome) {
+          BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
+          BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()
+          else -> Result.success() // parked outcomes are reported; the OS stops here
+        }
       }
     if (!ack.latch.await(5, TimeUnit.SECONDS) || !ack.acked.get()) {
       // Not acked: the checkpoint was not recorded, so requeue for replay

@@ -19,12 +19,18 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
 
   @override
   Map<String, Object?> read() {
-    if (!_file.existsSync()) return <String, Object?>{};
     try {
+      if (!_file.existsSync()) return <String, Object?>{};
       final decoded = jsonDecode(_file.readAsStringSync());
       return decoded is Map
           ? decoded.cast<String, Object?>()
           : <String, Object?>{};
+    } on FileSystemException {
+      // Unreadable document (permission or I/O error) or a filesystem error on
+      // the existence check: start clean rather than crash the scheduler; the
+      // OS registrations remain authoritative for wakeups and the next schedule
+      // re-persists a valid document.
+      return <String, Object?>{};
     } on FormatException {
       // Corrupt or hand-edited document: start clean rather than crash the
       // scheduler; the OS registrations remain authoritative for wakeups and
