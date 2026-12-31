@@ -41,13 +41,17 @@ internal class BackgroundWorker(
     // Dart ledger never recorded the outcome).
     val epoch = inputData.getInt("epoch", 0)
     val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
-      ?: run {
-        android.util.Log.w(
-          BackgroundWorkScheduler.TAG,
-          "no Flutter engine attached for wakeup $id; requeueing",
-        )
-        return Result.retry()
+    if (latch == null) {
+      // Headless (no engine): the channel cannot ack, but with no engine the
+      // only non-null resolveOutcome can return is the native workHandler fast
+      // path, so the work already ran. Consume it by the outcome instead of
+      // requeueing (fix: #176 - no retry loop on a headless wakeup).
+      return when (outcome) {
+        BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
+        BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()
+        else -> Result.success() // parked outcomes are reported; the OS stops here
       }
+    }
     if (!latch.await(5, TimeUnit.SECONDS)) {
       // No Dart acknowledgement: the checkpoint was not recorded, so requeue
       // for replay rather than consume the wakeup as a successful park.
