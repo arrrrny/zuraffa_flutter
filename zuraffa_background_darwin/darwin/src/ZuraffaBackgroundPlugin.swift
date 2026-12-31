@@ -247,7 +247,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // (fix #182 — the wakeup handlers run off-main; invoking the channel off
     // main violates the contract). Mirrors the existing `reportOutcome` dispatch.
     DispatchQueue.main.async {
-      guard let target = routingChannel(for: taskId) else { completion(false); return }
+      guard let target = self.routingChannel(for: taskId) else { completion(false); return }
       target.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
         completion(Self.isAckedResult(result))
       }
