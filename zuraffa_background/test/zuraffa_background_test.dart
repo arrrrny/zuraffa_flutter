@@ -7,6 +7,12 @@ import 'package:zuraffa_background_platform_interface/zuraffa_background_platfor
 import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
+/// The read()-permission regression needs a non-root POSIX user to produce a
+/// real [FileSystemException]; as root (or on Windows) `chmod` cannot block
+/// reads, so the test would pass vacuously there — skip it instead of masking.
+final bool _posixNonRoot =
+    !Platform.isWindows && Process.runSync('id', ['-u']).stdout.trim() != '0';
+
 /// A MethodChannel that records outgoing calls and captures the incoming
 /// handler, so the Dart glue can be verified on any host (no native code).
 class _MockMethodChannel extends MethodChannel {
@@ -318,5 +324,59 @@ void main() {
           .writeAsStringSync('not json{');
       expect(storage.read(), <String, Object?>{});
     });
+
+    test('20 rapid back-to-back writes leave no temp files and the last reads back', () async {
+      final storage = JsonFileBackgroundStorage(tempDir.path);
+      for (var i = 0; i < 20; i++) {
+        storage.write(<String, Object?>{'seq': i, 'payload': 'x' * 64});
+      }
+      expect(storage.read(), {'seq': 19, 'payload': 'x' * 64});
+      expect(
+        tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+        isEmpty,
+        reason: 'no leftover .tmp files after rapid writes',
+      );
+    });
+
+    test(
+      'a write whose rename fails removes the temp file and rethrows',
+      () async {
+        // _file.path is an existing directory, so the final renameSync over it
+        // cannot succeed: the temp must still be cleaned up and the original
+        // failure rethrown.
+        Directory('${tempDir.path}/zuraffa_background.json').createSync();
+        final storage = JsonFileBackgroundStorage(tempDir.path);
+        expect(
+          () => storage.write(<String, Object?>{'a': 1}),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(
+          tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+          isEmpty,
+          reason: 'the failed write left a temp file behind',
+        );
+      },
+    );
+
+    test(
+      'read() returns empty instead of throwing when the document exists but is '
+      'unreadable (FileSystemException)',
+      // A permission FileSystemException needs a non-root POSIX user; as root or
+      // on Windows chmod cannot block reads, so the test would pass vacuously.
+      skip: _posixNonRoot
+          ? null
+          : 'POSIX non-root required to produce the error',
+      () async {
+        final storage = JsonFileBackgroundStorage(tempDir.path);
+        final doc = File('${tempDir.path}/zuraffa_background.json')
+          ..writeAsStringSync('{"keep": 1}');
+        Process.runSync('chmod', ['000', doc.path]);
+        expect(
+          storage.read(),
+          <String, Object?>{},
+          reason: 'an existing-but-unreadable document must not throw',
+        );
+      },
+    );
   });
 }

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -78,6 +80,25 @@ class _GatedOverlapChannel extends MethodChannel {
       incomingHandler = handler;
 }
 
+/// A channel that succeeds every invocation and records outgoing calls, so the
+/// persistence/dispose behaviour can be asserted on the fix boundary.
+class _RecordingChannel extends MethodChannel {
+  _RecordingChannel(super.name);
+
+  final calls = <MethodCall>[];
+  Future<Object?> Function(MethodCall)? incomingHandler;
+
+  @override
+  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
+    calls.add(MethodCall(method, arguments));
+    return null;
+  }
+
+  @override
+  void setMethodCallHandler(Future<Object?> Function(MethodCall)? handler) =>
+      incomingHandler = handler;
+}
+
 void main() {
   test(
     'dispose detaches the handler when cancelAll throws an Error (F3)',
@@ -146,6 +167,118 @@ void main() {
     },
   );
 
+  group('#184 epoch persistence atomicity and dispose idempotence', () {
+    test(
+      'epoch save is atomic: an atomic replace does not write through a '
+      'symlinked epochs file (fix #184)',
+      skip: Platform.isWindows ? 'rename-over-symlink is POSIX' : null,
+      () async {
+        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
+        addTearDown(() => dir.delete(recursive: true));
+        final target = File('${dir.path}/target.json')
+          ..writeAsStringSync('{"t1": 1}');
+        // The epochs path is a symlink to the target. A direct (non-atomic)
+        // write would follow the link and mutate the target; an atomic replace
+        // must leave the target untouched and replace the path itself.
+        Link('${dir.path}/zuraffa_background_epochs.json')
+            .createSync(target.path);
+
+        final channel = _RecordingChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(
+          channel: channel,
+          appDataDirectory: dir.path,
+        );
+        await platform.initialize(); // loads {t1: 1} through the symlink
+        await platform.registerPeriodic(_desc('t1')); // bumps to 2, saves
+
+        final targetJson =
+            jsonDecode(target.readAsStringSync()) as Map<String, Object?>;
+        expect(
+          targetJson['t1'],
+          1,
+          reason:
+              'atomic replace must not write through the symlink '
+              '(a direct write would have updated the target to 2)',
+        );
+        final pathJson = jsonDecode(
+          File('${dir.path}/zuraffa_background_epochs.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect(
+          pathJson['t1'],
+          2,
+          reason: 'the epochs path must carry the new epoch after the replace',
+        );
+        final leftovers = (await dir.list().toList())
+            .where((e) => e.path.endsWith('.tmp'))
+            .toList();
+        expect(
+          leftovers,
+          isEmpty,
+          reason: 'no temp file should linger after a clean save',
+        );
+      },
+    );
+
+    test('a second dispose() is a no-op and does not re-invoke cancelAll (fix #184)', () async {
+      final channel = _RecordingChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      await platform.initialize();
+      await platform.registerOneOff(_desc('t1'));
+
+      await platform.dispose();
+      await platform.dispose(); // must be a no-op, not a second cancelAll
+
+      expect(
+        channel.calls.where((c) => c.method == 'cancelAll').length,
+        1,
+        reason: 'dispose() is idempotent: two calls must cancel exactly once',
+      );
+    });
+
+    test(
+      'a failed atomic epoch replace cleans up the temp and keeps the prior '
+      'state (fix #184)',
+      skip: Platform.isWindows ? 'rename-over-directory is POSIX' : null,
+      () async {
+        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
+        addTearDown(() => dir.delete(recursive: true));
+        // Make the destination a directory so the rename-over fails after the
+        // temp has been written; the fixed implementation must delete the temp.
+        final epochsPath = '${dir.path}/zuraffa_background_epochs.json';
+        Directory(epochsPath).createSync();
+
+        final channel = _RecordingChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(
+          channel: channel,
+          appDataDirectory: dir.path,
+        );
+        await platform.initialize(); // nothing durable to load (path is a dir)
+        await platform.registerPeriodic(
+          _desc('t1'),
+        ); // temp written, rename fails
+
+        final leftovers = (await dir.list().toList())
+            .where((e) => e.path.endsWith('.tmp'))
+            .toList();
+        expect(
+          leftovers,
+          isEmpty,
+          reason: 'a failed replace must not leave a temp file behind',
+        );
+        expect(
+          Directory(epochsPath).existsSync(),
+          isTrue,
+          reason: 'the prior destination must be left untouched',
+        );
+      },
+    );
+  });
   test('a throwing onRunWork is contained, reported, and answers checkpointedForForeground (#179)', () async {
     final channel = _ScriptedChannel('zuraffa_background_179');
     final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
