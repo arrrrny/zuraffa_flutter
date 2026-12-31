@@ -2,8 +2,10 @@ package dev.arrrrny.zuraffa_background
 
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -154,5 +156,38 @@ class BackgroundWorkSchedulerTest {
     val bInfos = workManager.getWorkInfosForUniqueWork(workName("b")).get()
     assertEquals(1, bInfos.size)
     assertEquals(androidx.work.WorkInfo.State.CANCELLED, bInfos[0].state)
+  }
+
+  // --- OutcomeAck: the reportOutcome ack handle (fix: issue 163) ---
+
+  @Test
+  fun `OutcomeAck success acks and counts down immediately`() {
+    val ack = OutcomeAck()
+    assertFalse(ack.acked.get())
+    applyReportOutcomeAck(ack, acked = true)
+    assertTrue(ack.acked.get())
+    // counted down immediately — await(0) returns true, no 5-second wait
+    assertTrue(ack.latch.await(0, TimeUnit.MILLISECONDS))
+  }
+
+  @Test
+  fun `OutcomeAck error and notImplemented count down without acking`() {
+    val errorAck = OutcomeAck()
+    applyReportOutcomeAck(errorAck, acked = false)
+    assertFalse(errorAck.acked.get())
+    assertTrue(errorAck.latch.await(0, TimeUnit.MILLISECONDS))
+
+    val notImplementedAck = OutcomeAck()
+    applyReportOutcomeAck(notImplementedAck, acked = false)
+    assertFalse(notImplementedAck.acked.get())
+    assertTrue(notImplementedAck.latch.await(0, TimeUnit.MILLISECONDS))
+  }
+
+  @Test
+  fun `OutcomeAck starts uncounted with a full latch`() {
+    val ack = OutcomeAck()
+    assertFalse(ack.acked.get())
+    // latch still full before any terminal reply: await(0) must not return true
+    assertFalse(ack.latch.await(0, TimeUnit.MILLISECONDS))
   }
 }
