@@ -227,6 +227,11 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+/// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+  /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
+  /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
+  /// Dart side did not implement `reportOutcome` — treating that sentinel as
+  /// an ack would drop failed checkpoints and complete a wakeup as success.
   /// Internal pure so the Darwin test suite pins the exact predicate (the
   /// file's convention: internal pure helpers are test seams).
   static func isAckedResult(_ result: Any?) -> Bool {
@@ -314,7 +319,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// UNREGISTERED_ID instead.
   private func registerHandler(for id: String) throws {
     guard registeredHandlers.insert(id).inserted else { return }
-    try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
       guard let self else { return }
       if let processing = task as? BGProcessingTask {
         self.handleProcessing(task: processing, id: id)

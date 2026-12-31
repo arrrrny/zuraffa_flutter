@@ -98,18 +98,60 @@ class BackgroundScheduleDesc {
     'backoffPolicy': backoffPolicy.index,
   };
 
-  static BackgroundScheduleDesc fromMap(Map<String, Object?> map) =>
-      BackgroundScheduleDesc(
-        id: map['id']! as String,
-        taskName: map['taskName']! as String,
-        interval: Duration(milliseconds: map['intervalMs']! as int),
-        initialDelay: Duration(milliseconds: map['initialDelayMs']! as int),
-        requiresNetwork: map['requiresNetwork']! as bool,
-        requiresUnmetered: map['requiresUnmetered']! as bool,
-        requiresCharging: map['requiresCharging']! as bool,
-        backoffPolicy:
-            ZfaBackgroundBackoffPolicy.values[map['backoffPolicy']! as int],
+  static BackgroundScheduleDesc fromMap(Map<String, Object?> map) {
+    final backoffIndex = _requireInt(map, 'backoffPolicy');
+    if (backoffIndex < 0 ||
+        backoffIndex >= ZfaBackgroundBackoffPolicy.values.length) {
+      throw FormatException(
+        'field "backoffPolicy" must be an index in '
+        '0..${ZfaBackgroundBackoffPolicy.values.length - 1}, '
+        'got $backoffIndex',
       );
+    }
+    return BackgroundScheduleDesc(
+      id: _requireString(map, 'id'),
+      taskName: _requireString(map, 'taskName'),
+      interval: Duration(milliseconds: _requireInt(map, 'intervalMs')),
+      initialDelay: Duration(milliseconds: _requireInt(map, 'initialDelayMs')),
+      requiresNetwork: _requireBool(map, 'requiresNetwork'),
+      requiresUnmetered: _requireBool(map, 'requiresUnmetered'),
+      requiresCharging: _requireBool(map, 'requiresCharging'),
+      backoffPolicy: ZfaBackgroundBackoffPolicy.values[backoffIndex],
+    );
+  }
+
+  static String _requireString(Map<String, Object?> map, String key) {
+    final raw = map[key];
+    if (raw is! String) {
+      throw FormatException(
+        'field "$key" must be a String, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static int _requireInt(Map<String, Object?> map, String key) {
+    final raw = map[key];
+    if (raw is! int) {
+      throw FormatException(
+        'field "$key" must be an int, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static bool _requireBool(Map<String, Object?> map, String key) {
+    final raw = map[key];
+    if (raw is! bool) {
+      throw FormatException(
+        'field "$key" must be a bool, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
 }
 
 /// What one OS wakeup reported back, for the adapter's checkpoint ledger.
