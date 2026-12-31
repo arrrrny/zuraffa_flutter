@@ -333,9 +333,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       return
     }
 
-    // Run and report ONCE in the task.begin completion; expiration is handled
-    // by an expirationHandler installed BEFORE beginning work (fix: the old
-    // code ran the work twice and never invoked expiration).
+    // Run and report ONCE in the task-fire handler; expiration is handled by
+    // an expirationHandler installed before the work (fix: the old code ran
+    // the work twice and never invoked expiration).
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task, !gate.finished else { return }
@@ -343,20 +343,17 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
       task.setTaskCompleted(success: true)
     }
-    task.begin { [weak self] current in
-      guard let self else { return }
-      if gate.finished { current.setTaskCompleted(success: false); return }
-      self.runWork(id: id, taskName: meta.taskName) { outcome in
-        gate.finish()
-        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-          if acked {
-            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-            current.setTaskCompleted(success: success)
-          } else {
-            // Ledger not acknowledged (write failed): fail the task so the OS
-            // retries it rather than completing as success (fix #6).
-            current.setTaskCompleted(success: false)
-          }
+    if gate.finished { task.setTaskCompleted(success: false); return }
+    self.runWork(id: id, taskName: meta.taskName) { outcome in
+      gate.finish()
+      self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+        if acked {
+          let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+          task.setTaskCompleted(success: success)
+        } else {
+          // Ledger not acknowledged (write failed): fail the task so the OS
+          // retries it rather than completing as success (fix #6).
+          task.setTaskCompleted(success: false)
         }
       }
     }
@@ -399,20 +396,17 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
       task.setTaskCompleted(success: true)
     }
-    task.begin { [weak self] current in
-      guard let self else { return }
-      if gate.finished { current.setTaskCompleted(success: false); return }
-      self.runWork(id: id, taskName: meta.taskName) { outcome in
-        gate.finish()
-        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-          if acked {
-            let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-            current.setTaskCompleted(success: success)
-          } else {
-            // Ledger not acknowledged (write failed): fail the task so the OS
-            // retries it rather than completing as success (fix #6).
-            current.setTaskCompleted(success: false)
-          }
+    if gate.finished { task.setTaskCompleted(success: false); return }
+    self.runWork(id: id, taskName: meta.taskName) { outcome in
+      gate.finish()
+      self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+        if acked {
+          let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+          task.setTaskCompleted(success: success)
+        } else {
+          // Ledger not acknowledged (write failed): fail the task so the OS
+          // retries it rather than completing as success (fix #6).
+          task.setTaskCompleted(success: false)
         }
       }
     }
