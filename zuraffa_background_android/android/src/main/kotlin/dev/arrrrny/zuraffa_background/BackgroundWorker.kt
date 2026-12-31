@@ -41,21 +41,25 @@ internal class BackgroundWorker(
     // latch counted down on send, so the worker reported success even when the
     // Dart ledger never recorded the outcome).
     val epoch = inputData.getInt("epoch", 0)
-    val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
-    if (latch == null) {
-      // Headless (no engine): the channel cannot ack, but with no engine the
-      // only non-null resolveOutcome can return is the native workHandler fast
-      // path, so the work already ran. Consume it by the outcome instead of
-      // requeueing (fix: #176 - no retry loop on a headless wakeup).
-      return when (outcome) {
-        BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
-        BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()
-        else -> Result.success() // parked outcomes are reported; the OS stops here
+    val ack = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
+      ?: run {
+        // Headless (no channel): the channel cannot ack, but the work already
+        // ran — resolveOutcome invoked the native workHandler fast path on a
+        // headless cold start — so consume it by the outcome instead of
+        // requeueing (fix: #176 - no retry loop on a headless wakeup).
+        return when (outcome) {
+          BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
+          BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()
+          else -> Result.success() // parked outcomes are reported; the OS stops here
+        }
       }
-    }
-    if (!latch.await(5, TimeUnit.SECONDS)) {
-      // No Dart acknowledgement: the checkpoint was not recorded, so requeue
-      // for replay rather than consume the wakeup as a successful park.
+    if (!ack.latch.await(5, TimeUnit.SECONDS) || !ack.acked.get()) {
+      // Not acked: the checkpoint was not recorded, so requeue for replay
+      // rather than consume the wakeup as a successful park. The latch is
+      // counted down immediately on an error/notImplemented/dead-channel reply,
+      // so this returns at once instead of stalling the full 5 seconds (fix:
+      // issue 163); the timeout remains as the backstop for a reply that never
+      // arrives at all.
       android.util.Log.w(
         BackgroundWorkScheduler.TAG,
         "no Dart acknowledgement for wakeup $id outcome $outcome; requeueing",
