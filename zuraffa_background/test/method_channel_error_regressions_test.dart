@@ -210,7 +210,7 @@ void main() {
     );
 
     test('a second dispose() is a no-op and does not re-invoke cancelAll (fix #184; '
-      'cancelAll removed by #158)', () async {
+        'cancelAll removed by #158)', () async {
       final channel = _RecordingChannel(
         MethodChannelZfaBackgroundPlatform.channelName,
       );
@@ -224,7 +224,8 @@ void main() {
       expect(
         channel.calls.where((c) => c.method == 'cancelAll').length,
         0,
-        reason: 'dispose() does not cancelAll (fix #158) and is idempotent: '
+        reason:
+            'dispose() does not cancelAll (fix #158) and is idempotent: '
             'two calls send no cancelAll',
       );
     });
