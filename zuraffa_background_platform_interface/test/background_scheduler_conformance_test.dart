@@ -160,6 +160,33 @@ void main() {
     final native = mapper.map<Object?>('a raw native trap');
     expect(native.errorOrNull?.code, zfaPlatformNativeErrorCode);
   });
+
+  test('issue #180: a failedRetryable after a park PRESERVES the park and '
+      'the checkpoint', () async {
+    final storage = InMemoryBackgroundStorage();
+    final subject = BackgroundSchedulerAdapter(
+      platform: _InMemoryBackgroundPlatform(),
+      storage: storage,
+    );
+    const taskId = 'parked-then-retryable';
+    expect(
+      (await subject.schedulePeriodic(_schedule(taskId), _liveContext())).isOk,
+      true,
+    );
+    subject.saveCheckpoint(taskId, <String, Object?>{'step': 'resume'});
+    subject.recordRunOutcome(
+      taskId,
+      ZfaBackgroundRunOutcome.checkpointedForForeground,
+    );
+    expect(subject.isParkedForForeground(taskId), true);
+    // The bug: recordRunOutcome silently unparked a parked task when a
+    // retryable failure arrived. A transient failure must keep the task parked
+    // for the foreground and only burn one attempt, leaving the checkpoint.
+    subject.recordRunOutcome(taskId, ZfaBackgroundRunOutcome.failedRetryable);
+    expect(subject.isParkedForForeground(taskId), true);
+    expect(subject.attemptCountOf(taskId), 1);
+    expect(subject.checkpointOf(taskId), <String, Object?>{'step': 'resume'});
+  });
 }
 
 /// An in-memory platform that rejects re-registering an existing id, to pin
