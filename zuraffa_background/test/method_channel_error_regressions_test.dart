@@ -17,15 +17,16 @@ BackgroundScheduleDesc _desc(String id) => BackgroundScheduleDesc(
   backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
 );
 
-/// A channel whose `cancelAll` throws an [Error]; every other method succeeds.
-/// Captures the incoming handler so detachment can be asserted (fix #140 F3).
-class _ThrowingCancelAllChannel extends MethodChannel {
-  _ThrowingCancelAllChannel(super.name);
+/// A channel that records outgoing calls and captures the incoming handler;
+/// every invocation succeeds.
+class _RecordingChannel extends MethodChannel {
+  _RecordingChannel(super.name);
+  final calls = <MethodCall>[];
   Future<Object?> Function(MethodCall)? incomingHandler;
 
   @override
   Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
-    if (method == 'cancelAll') throw Error();
+    calls.add(MethodCall(method, arguments));
     return null;
   }
 
@@ -79,17 +80,26 @@ class _GatedOverlapChannel extends MethodChannel {
 
 void main() {
   test(
-    'dispose detaches the handler when cancelAll throws an Error (F3)',
+    'dispose detaches the handler, sends no method calls (never cancelAll), '
+    'and is idempotent (F3)',
     () async {
-      final channel = _ThrowingCancelAllChannel('zuraffa_background_f3');
+      final channel = _RecordingChannel('zuraffa_background_f3');
       final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
       await platform.initialize(); // installs the handler
       expect(channel.incomingHandler, isNotNull);
 
-      // The Error still propagates (not suppressed) ...
-      await expectLater(platform.dispose(), throwsA(isA<Error>()));
-      // ... but the handler is detached in the `finally` (the F3 fix).
+      await platform.dispose();
+      // The handler is detached...
       expect(channel.incomingHandler, isNull);
+      // ...and dispose sends ZERO method calls — specifically never 'cancelAll',
+      // so durable OS registrations survive a teardown/hot-restart/module stop.
+      expect(channel.calls, isEmpty);
+      expect(channel.calls.map((c) => c.method), isNot(contains('cancelAll')));
+
+      // Idempotent: a second dispose is a no-op that still sends nothing.
+      await platform.dispose();
+      expect(channel.incomingHandler, isNull);
+      expect(channel.calls, isEmpty);
     },
   );
 
