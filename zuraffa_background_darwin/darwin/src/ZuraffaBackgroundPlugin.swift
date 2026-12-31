@@ -125,7 +125,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
-        taskEpoch[id] = epoch
         #if os(iOS)
         try schedulePeriodic(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresNetwork: requiresNetwork,
@@ -135,6 +134,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         try schedulePeriodicDarwin(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresCharging: requiresCharging, backoff: backoff)
         #endif
+        // Recorded only after the OS placement succeeds: a rejected submit must
+        // not poison the epoch of the still-live prior registration (fix #178).
+        taskEpoch[id] = epoch
         result(nil)
       } catch {
         result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
@@ -149,7 +151,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
-        taskEpoch[id] = epoch
         let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
         #if os(iOS)
         try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
@@ -158,6 +159,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         try scheduleOneOffDarwin(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresCharging: requiresCharging, backoff: backoff)
         #endif
+        // Recorded only after the OS placement succeeds: a rejected submit must
+        // not poison the epoch of the still-live prior registration (fix #178).
+        taskEpoch[id] = epoch
         result(nil)
       } catch {
         result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
