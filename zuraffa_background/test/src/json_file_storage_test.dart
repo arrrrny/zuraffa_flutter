@@ -115,6 +115,22 @@ void main() {
       expect(result.isOk, isTrue, reason: 'the seed schedule must succeed');
     }
 
+    test('a valid non-object document (`[]`): scheduling returns Err and does not rewrite it', () async {
+      await seed();
+
+      docFile().writeAsStringSync('[]');
+      final tampered = docFile().readAsStringSync();
+
+      final result = await adapter.scheduleOneOff(schedule('second'), context);
+
+      expect(
+        result.isErr,
+        isTrue,
+        reason: 'a non-object JSON root is a failed read and must fail closed',
+      );
+      expect(docFile().readAsStringSync(), tampered);
+    });
+
     test(
       'a corrupt document: scheduling returns Err and does not rewrite it',
       () async {

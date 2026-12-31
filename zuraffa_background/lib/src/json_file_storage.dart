@@ -38,9 +38,10 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
   Map<String, Object?>? readOrNull() {
     try {
       final decoded = jsonDecode(_file.readAsStringSync());
-      return decoded is Map
-          ? decoded.cast<String, Object?>()
-          : <String, Object?>{};
+      // A valid JSON root that is not an object (e.g. `[]`) is a FAILED read,
+      // not an empty document: the mutation must fail closed and leave the
+      // original bytes untouched (CodeRabbit, PR #231).
+      return decoded is Map ? decoded.cast<String, Object?>() : null;
     } on PathNotFoundException {
       // The document is gone (never written, or removed between reads): a
       // clean empty document — readable, not a failure.

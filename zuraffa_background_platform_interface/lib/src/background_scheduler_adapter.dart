@@ -510,9 +510,13 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
   void recordRunOutcome(String taskId, ZfaBackgroundRunOutcome outcome) {
     final loaded = _loadOrNull();
     if (loaded == null) {
-      // The read failed: writing would erase the existing document. Skip the
-      // ledger write (fail closed) rather than replace the whole document.
-      return;
+      // The read failed: writing would erase the existing document. Fail
+      // closed instead of returning success — the channel surfaces the throw
+      // as a failed reply so native code retries the outcome instead of
+      // acking it (CodeRabbit, PR #231). The no-write guard is unchanged.
+      throw StateError(
+        'background storage unreadable; refusing to record run outcome',
+      );
     }
     final document = loaded;
     final ledger = _ledger(document);

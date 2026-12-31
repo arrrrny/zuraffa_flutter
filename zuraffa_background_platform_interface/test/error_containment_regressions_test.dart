@@ -26,9 +26,31 @@ class _ThrowingErrorStorage implements BackgroundStorage {
   @override
   Map<String, Object?> read() => throw Error();
   @override
-  Map<String, Object?>? readOrNull() => null; // a throwing read is a failure
+  // Delegates to the throwing [read] so the adapter's Error-containment path
+  // (fix #140 F1) is exercised, not the null-return branch (CodeRabbit, PR #231).
+  Map<String, Object?>? readOrNull() => read();
   @override
   void write(Map<String, Object?> document) => throw Error();
+}
+
+/// Storage whose [readOrNull] reports a failed read (null) while [read] would
+/// succeed — covers the adapter's null-return fail-closed branch distinctly
+/// from the throwing-Error branch. [write] records instead of succeeding so a
+/// test can prove the document was not replaced (CodeRabbit, PR #231).
+class _FailingReadStorage implements BackgroundStorage {
+  final List<Map<String, Object?>> writes = <Map<String, Object?>>[];
+
+  @override
+  Map<String, Object?> read() => <String, Object?>{
+    'registrations': <String, Object?>{},
+    'ledger': <String, Object?>{},
+  };
+
+  @override
+  Map<String, Object?>? readOrNull() => null;
+
+  @override
+  void write(Map<String, Object?> document) => writes.add(document);
 }
 
 /// Storage holding a syntactically valid document with a wrongly typed entry
@@ -236,6 +258,23 @@ void main() {
 
         final listed = await subject.listScheduled(_liveContext());
         expect(listed.isErr, isTrue);
+      },
+    );
+
+    test(
+      'a null-returning readOrNull fails closed and writes nothing',
+      () async {
+        final storage = _FailingReadStorage();
+        final subject = BackgroundSchedulerAdapter(
+          platform: _OkPlatform(),
+          storage: storage,
+        );
+        final scheduled = await subject.schedulePeriodic(
+          _schedule('t1'),
+          _liveContext(),
+        );
+        expect(scheduled.isErr, isTrue);
+        expect(storage.writes, isEmpty);
       },
     );
   });

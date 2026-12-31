@@ -183,20 +183,26 @@ void main() {
         );
       });
 
-      test('recordRunOutcome after a failed read skips the write', () {
-        storage.failReads = true;
-        subject.recordRunOutcome(
-          'keep',
-          ZfaBackgroundRunOutcome.failedRetryable,
-        );
-        final ledger = storage.backing()['ledger'] as Map<String, Object?>;
-        expect(ledger.containsKey('keep'), isFalse);
-        expect(
-          (storage.backing()['registrations'] as Map<String, Object?>)
-              .containsKey('keep'),
-          isTrue,
-        );
-      });
+      test(
+        'recordRunOutcome after a failed read throws and skips the write',
+        () {
+          storage.failReads = true;
+          expect(
+            () => subject.recordRunOutcome(
+              'keep',
+              ZfaBackgroundRunOutcome.failedRetryable,
+            ),
+            throwsA(isA<StateError>()),
+          );
+          final ledger = storage.backing()['ledger'] as Map<String, Object?>;
+          expect(ledger.containsKey('keep'), isFalse);
+          expect(
+            (storage.backing()['registrations'] as Map<String, Object?>)
+                .containsKey('keep'),
+            isTrue,
+          );
+        },
+      );
 
       test('when reads succeed the gate does not block: a schedule writes and '
           'keeps the existing registration', () async {
