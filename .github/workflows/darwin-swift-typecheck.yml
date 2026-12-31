@@ -130,8 +130,11 @@ jobs:
           # requiresUnmetered) is actually compiled — `xcrun --sdk iphoneos`
           # alone keeps Swift's host macOS target. arm64 matches the selected
           # non-simulator device slice on the Apple-Silicon runner; 13.0 is the
-          # podspec's iOS deployment minimum.
+          # podspec's iOS deployment minimum. The #174 regression test
+          # (ZuraffaBackgroundPluginRegistrationGateTests) is compiled here too
+          # so the UNREGISTERED_ID gate is typechecked on the real iOS slice.
           xcrun --sdk iphoneos swiftc -typecheck \
             -F "${{ steps.fw.outputs.ios_fw_dir }}" \
             -target arm64-apple-ios13.0 \
-            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
+            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
+            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
