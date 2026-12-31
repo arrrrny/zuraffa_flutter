@@ -406,9 +406,15 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     }
     if (outcome.parksForForeground) {
       entry['parked'] = true;
-    } else {
+    } else if (!outcome.preservesCheckpoint) {
+      // completed: release the park (the checkpoint and attempts were cleared
+      // above). Only `completed` releases the park — a non-completing,
+      // non-parking outcome (e.g. failedRetryable) must not silently unpark a
+      // task that is already parked for the foreground.
       entry['parked'] = false;
     }
+    // else: the outcome neither parks nor completes (e.g. failedRetryable);
+    // a parked task stays parked.
     ledger[taskId] = entry;
     document['ledger'] = ledger;
     _save(document);

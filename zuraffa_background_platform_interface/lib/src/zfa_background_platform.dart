@@ -34,12 +34,15 @@ abstract interface class ZfaBackgroundPlatform implements ZfaPlatformPort {
   /// the interval is ignored by the OS placement.
   Future<void> registerOneOff(BackgroundScheduleDesc schedule);
 
-  /// Removes the OS registration [id] and its bookkeeping. Unknown ids succeed
-  /// (idempotent). The caller has already removed the durable bookkeeping.
+  /// Cancels the OS registration [id] first; the adapter then removes the
+  /// durable bookkeeping (registration and ledger) for it. Unknown ids succeed
+  /// (idempotent). The OS cancel happens before the durable removal — not the
+  /// reverse, and not something the caller does ahead of time.
   Future<void> cancel(String id);
 
-  /// Removes every OS registration. The caller has already cleared the durable
-  /// bookkeeping.
+  /// Cancels every OS registration first; the adapter then clears the durable
+  /// bookkeeping (registrations and ledger). The OS cancel-all happens before
+  /// the durable clearing.
   Future<void> cancelAll();
 }
 
