@@ -8,6 +8,12 @@ import 'package:zuraffa_background_platform_interface/zuraffa_background_platfor
 import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
+/// The read()-permission regression needs a non-root POSIX user to produce a
+/// real [FileSystemException]; as root (or on Windows) `chmod` cannot block
+/// reads, so the test would pass vacuously there — skip it instead of masking.
+final bool _posixNonRoot =
+    !Platform.isWindows && Process.runSync('id', ['-u']).stdout.trim() != '0';
+
 /// A MethodChannel that records outgoing calls and captures the incoming
 /// handler, so the Dart glue can be verified on any host (no native code).
 class _MockMethodChannel extends MethodChannel {
@@ -319,6 +325,27 @@ void main() {
           .writeAsStringSync('not json{');
       expect(storage.read(), <String, Object?>{});
     });
+
+    test(
+      'read() returns empty instead of throwing when the document exists but is '
+      'unreadable (FileSystemException)',
+      // A permission FileSystemException needs a non-root POSIX user; as root or
+      // on Windows chmod cannot block reads, so the test would pass vacuously.
+      skip: _posixNonRoot
+          ? null
+          : 'POSIX non-root required to produce the error',
+      () async {
+        final storage = JsonFileBackgroundStorage(tempDir.path);
+        final doc = File('${tempDir.path}/zuraffa_background.json')
+          ..writeAsStringSync('{"keep": 1}');
+        Process.runSync('chmod', ['000', doc.path]);
+        expect(
+          storage.read(),
+          <String, Object?>{},
+          reason: 'an existing-but-unreadable document must not throw',
+        );
+      },
+    );
   });
 
   group('malformed _handleCall payloads throw PlatformException(BAD_ARGS) without invoking handlers', () {
