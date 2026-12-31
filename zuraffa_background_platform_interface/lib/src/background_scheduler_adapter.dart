@@ -257,7 +257,10 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       registrations = _registrations(document);
       // Keep the previous descriptor so a failed replacement restores it
       // instead of dropping the id (fix: restore the previous registration).
-      previous = registrations[schedule.id] as Map<String, Object?>?;
+      // `_copyIdMap` guarantees every registration value is a map, so this is
+      // the same result as the removed cast, without asserting on it.
+      final previousRaw = registrations[schedule.id];
+      previous = previousRaw is Map<String, Object?> ? previousRaw : null;
       // Atomic replace: an existing id is overwritten, never duplicated.
       registrations[schedule.id] = _scheduleToJson(schedule);
       document['registrations'] = registrations;
@@ -477,12 +480,11 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     _save(document);
   }
 
-  static Object? _ledgerCheckpoint(
-    Map<String, Object?> ledger,
-    String taskId,
-  ) => ledger[taskId] is Map<String, Object?>
-      ? (ledger[taskId] as Map<String, Object?>)['checkpoint']
-      : null;
+  static Object? _ledgerCheckpoint(Map<String, Object?> ledger, String taskId) {
+    final entry = ledger[taskId];
+    if (entry is! Map<String, Object?>) return null;
+    return entry['checkpoint'];
+  }
 
   static int _attemptsOf(Map<String, Object?> ledger, String taskId) {
     final entry = ledger[taskId];
