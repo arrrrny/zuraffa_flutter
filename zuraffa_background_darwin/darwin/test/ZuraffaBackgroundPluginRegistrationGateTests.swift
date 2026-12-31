@@ -40,7 +40,7 @@ final class ZuraffaBackgroundPluginRegistrationGateTests: XCTestCase {
   /// without touching the OS scheduler (the gate runs before any submit).
   func testHandleRegisterPeriodicWithUnregisteredIdReturnsUNREGISTERED_ID() {
     let plugin = ZuraffaBackgroundPlugin()
-    let call = FlutterMethodCall(method: "registerPeriodic", arguments: ["id": "com.example.not-pre-registered", "taskName": "t"])
+    let call = FlutterMethodCall(methodName: "registerPeriodic", arguments: ["id": "com.example.not-pre-registered", "taskName": "t"])
     var outcome: Any?
     plugin.handle(call, result: { outcome = $0 })
     let error = outcome as? FlutterError
@@ -50,7 +50,7 @@ final class ZuraffaBackgroundPluginRegistrationGateTests: XCTestCase {
 
   func testHandleRegisterOneOffWithUnregisteredIdReturnsUNREGISTERED_ID() {
     let plugin = ZuraffaBackgroundPlugin()
-    let call = FlutterMethodCall(method: "registerOneOff", arguments: ["id": "com.example.not-pre-registered", "taskName": "t"])
+    let call = FlutterMethodCall(methodName: "registerOneOff", arguments: ["id": "com.example.not-pre-registered", "taskName": "t"])
     var outcome: Any?
     plugin.handle(call, result: { outcome = $0 })
     let error = outcome as? FlutterError
