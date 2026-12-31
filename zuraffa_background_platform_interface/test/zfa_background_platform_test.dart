@@ -12,8 +12,9 @@ Map<String, Object?> _validMap() => <String, Object?>{
   'requiresNetwork': false,
   'requiresUnmetered': true,
   'requiresCharging': false,
-  'backoffPolicy':
-      ZfaBackgroundBackoffPolicy.values.indexOf(ZfaBackgroundBackoffPolicy.exponential),
+  'backoffPolicy': ZfaBackgroundBackoffPolicy.values.indexOf(
+    ZfaBackgroundBackoffPolicy.exponential,
+  ),
 };
 
 /// Asserts [BackgroundScheduleDesc.fromMap] rejects [map] with a [FormatException]
@@ -28,35 +29,33 @@ void expectFormatException(Map<String, Object?> map, String field) {
         contains(field),
       ),
     ),
-    reason: 'fromMap must reject a malformed "$field" with a FormatException '
+    reason:
+        'fromMap must reject a malformed "$field" with a FormatException '
         'naming the field, not a TypeError/RangeError',
   );
 }
 
 void main() {
-  group(
-    'BackgroundScheduleDesc.fromMap — valid input (negative control)',
-    () {
-      test('round-trips a well-formed document', () {
-        final desc = BackgroundScheduleDesc.fromMap(_validMap());
-        expect(desc.id, 't1');
-        expect(desc.taskName, 'work');
-        expect(desc.interval, const Duration(milliseconds: 1000));
-        expect(desc.initialDelay, Duration.zero);
-        expect(desc.requiresNetwork, isFalse);
-        expect(desc.requiresUnmetered, isTrue);
-        expect(desc.requiresCharging, isFalse);
-        expect(desc.backoffPolicy, ZfaBackgroundBackoffPolicy.exponential);
-      });
+  group('BackgroundScheduleDesc.fromMap — valid input (negative control)', () {
+    test('round-trips a well-formed document', () {
+      final desc = BackgroundScheduleDesc.fromMap(_validMap());
+      expect(desc.id, 't1');
+      expect(desc.taskName, 'work');
+      expect(desc.interval, const Duration(milliseconds: 1000));
+      expect(desc.initialDelay, Duration.zero);
+      expect(desc.requiresNetwork, isFalse);
+      expect(desc.requiresUnmetered, isTrue);
+      expect(desc.requiresCharging, isFalse);
+      expect(desc.backoffPolicy, ZfaBackgroundBackoffPolicy.exponential);
+    });
 
-      test('tolerates unknown extra keys without rejecting them', () {
-        final map = _validMap()..['futureKey'] = 'ignored';
-        final desc = BackgroundScheduleDesc.fromMap(map);
-        expect(desc.id, 't1');
-        expect(desc.backoffPolicy, ZfaBackgroundBackoffPolicy.exponential);
-      });
-    },
-  );
+    test('tolerates unknown extra keys without rejecting them', () {
+      final map = _validMap()..['futureKey'] = 'ignored';
+      final desc = BackgroundScheduleDesc.fromMap(map);
+      expect(desc.id, 't1');
+      expect(desc.backoffPolicy, ZfaBackgroundBackoffPolicy.exponential);
+    });
+  });
 
   group(
     'BackgroundScheduleDesc.fromMap — malformed keys throw FormatException',
