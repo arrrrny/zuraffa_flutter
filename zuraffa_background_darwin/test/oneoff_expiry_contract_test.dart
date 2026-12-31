@@ -292,7 +292,7 @@ void main() {
     // re-registration), and never for a periodic (which keeps its cadence).
     expect(
       swift,
-      contains('if !meta.isPeriodic, taskEpoch[id] == fireEpoch {'),
+      contains('if !meta.isPeriodic, self.taskEpoch[id] == fireEpoch {'),
       reason: 'the one-off success path must cancel only when it still owns the registration',
     );
     expect(
