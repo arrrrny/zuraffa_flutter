@@ -12,7 +12,7 @@
 // ZuraffaBackgroundPluginRegistrationGateTests.swift.
 
 open class XCTestCase {
-  open init() {}
+  public init() {}
 }
 
 public func XCTAssertNotNil<T>(
