@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// Regression contract for issue #221 (arrrrny/zuraffa_flutter):
+/// Regression contract for issue #221 (arrrrny/zuraffa_flutter) and the
+/// CodeRabbit fixes round on PR #224:
 ///
 /// 1. A one-off wakeup that expires without a Dart acknowledgement must not
 ///    report success: the OS retries a one-off only via a new submit before
@@ -13,15 +14,25 @@ import 'package:test/test.dart';
 ///    acknowledgement (the ack predicate the #182 fix introduced must exist —
 ///    PR #206 dropped the definition but kept the call, so the plugin did not
 ///    even compile).
+/// 3. The resubmit must be epoch-owned (a stale run cannot replace a newer
+///    registration), return the submission result and recover natively (re
+///    submit the stored request) when the fresh submit is rejected — the Dart
+///    adapter does not re-place on `failedRetryable` (it only updates the
+///    ledger), so the native re-submit is the re-placement — and apply a
+///    bounded increasing delay for repeated parked outcomes instead of a tight
+///    1s loop.
+/// 4. The macOS one-off completion must use the shared success rule (defer a
+///    parked/requires-auth one-off instead of finishing it), matching iOS.
 ///
 /// The Swift plugin cannot compile offline (no Swift toolchain/Apple SDK on
 /// the Linux host), so, exactly like `darwin_channel_parity_test.dart`, the
 /// contract is asserted against the Swift source; the native XCTest in
-/// `darwin/test/` drives the same helpers on the macOS lane.
+/// `darwin/test/` drives the same pure helpers on the macOS lane.
 ///
 /// Red on the unfixed tree: the one-off expiration completed success:true
-/// without resubmitting, `isAckedResult` was undefined, and no explicit
-/// one-off success decision existed.
+/// without resubmitting, `isAckedResult` was undefined, no explicit one-off
+/// success decision existed, `resubmitOneOff` took no epoch and deleted the
+/// stored request on rejection, and the macOS one-off finished parked results.
 void main() {
   final swift = File('darwin/src/ZuraffaBackgroundPlugin.swift')
       .readAsStringSync();
@@ -40,17 +51,47 @@ void main() {
     return swift.substring(start, end);
   }
 
+  /// The work-completion tail of handleProcessing: from the one-off-capable
+  /// `self.runWork(` (after handlePeriodic's) to the iOS `cancel(`, so the
+  /// first `setTaskCompleted(success: false)` in it is the work path's own.
+  String oneOffWorkCompletionTail() {
+    final start = swift.indexOf('private func handleProcessing(');
+    expect(start, isNonNegative, reason: 'handleProcessing must exist');
+    final runWork = swift.indexOf(
+      'self.runWork(id: id, taskName: meta.taskName) { outcome in',
+      start,
+    );
+    expect(
+      runWork,
+      greaterThan(start),
+      reason: 'handleProcessing must run work through runWork',
+    );
+    final end = swift.indexOf('private func cancel(', runWork);
+    expect(
+      end,
+      greaterThan(runWork),
+      reason: 'the work block must lead to cancel',
+    );
+    return swift.substring(runWork, end);
+  }
+
   test('issue #221: one-off expiry resubmits with stored constraints, then fails (never success)', () {
     final closure = oneOffExpirationClosure();
-    // The fix introduces the resubmit; the unfixed closure has none.
+    // The fix introduces the epoch-owned resubmit (finding @5111422849 passed
+    // the captured fireEpoch; @5111422861 returns the submission result and
+    // recovers natively).
     expect(
       closure,
-      contains('resubmitOneOff(id: id)'),
-      reason: 'one-off expiry must resubmit the stored one-off before failing',
+      contains(
+        'resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: .checkpointedForForeground)',
+      ),
+      reason: 'one-off expiry must resubmit the stored one-off (epoch-guarded) before failing',
     );
     // Resubmit happens before the false completion (item 3), and the one-off
     // branch reports failure rather than the periodic checkpoint park.
-    final resubmitIdx = closure.indexOf('resubmitOneOff(id: id)');
+    final resubmitIdx = closure.indexOf(
+      'resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: .checkpointedForForeground)',
+    );
     expect(
       closure.indexOf('.failedRetryable', resubmitIdx),
       greaterThan(resubmitIdx),
@@ -109,6 +150,138 @@ void main() {
       swift,
       contains('needsResubmit'),
       reason: 'a one-off that did not complete must resubmit before completing false',
+    );
+  });
+
+  test('review @5111422849: resubmitOneOff is epoch-owned and serialized with registration changes', () {
+    // The helper takes the captured epoch and verifies ownership before
+    // rebuilding/submitting, so a superseded run cannot replace a newer
+    // registration or alter its earliest-begin.
+    expect(
+      swift,
+      contains(
+        'resubmitOneOff(id: String, fireEpoch: Int, outcome: Outcome) -> Bool',
+      ),
+      reason: 'resubmitOneOff must take the caller fireEpoch and return the submission result',
+    );
+    expect(
+      swift,
+      contains('taskEpoch[id] == fireEpoch'),
+      reason: 'the resubmit must verify the caller still owns the registration via the epoch',
+    );
+    // The check-and-submit is serialized with the register path (which records
+    // the epoch under the same lock).
+    expect(
+      swift,
+      contains('registrationLock.lock()'),
+      reason: 'the resubmit check-and-submit must be serialized with registration changes',
+    );
+  });
+
+  test('review @5111422861: resubmit returns the result and recovers natively by re-submitting the stored request', () {
+    // Both callers pass the captured epoch and the live outcome.
+    expect(
+      swift,
+      contains(
+        'resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: .checkpointedForForeground)',
+      ),
+      reason: 'the expiration caller must pass the captured epoch',
+    );
+    expect(
+      swift,
+      contains(
+        'resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: outcome)',
+      ),
+      reason:
+          'the work-completion caller must pass the captured epoch and outcome',
+    );
+    // On a rejected fresh submit the helper re-submits the stored request as
+    // recovery (preserving constraints) and keeps it rather than deleting it —
+    // the Dart adapter does not re-place on failedRetryable, so the native
+    // re-submit is the re-placement.
+    expect(
+      swift,
+      contains('submit(stored)'),
+      reason: 'rejection must recover by re-submitting the stored request, not dropping it',
+    );
+    expect(
+      swift,
+      contains('periodicTasks[id] = stored'),
+      reason: 'the stored request must be preserved when both submits fail, not deleted',
+    );
+  });
+
+  test('review @5111422868: bounded increasing delay for repeated parked outcomes', () {
+    // A per-id consecutive-parked counter drives an increasing, capped delay so
+    // a one-off that cannot finish in the background does not resubmit on a
+    // tight 1s loop.
+    expect(
+      swift,
+      contains('oneOffParkedResubmits'),
+      reason: 'repeated parked resubmits must be counted',
+    );
+    expect(
+      swift,
+      contains('5_000'),
+      reason: 'the parked delay must increase after the first retry',
+    );
+    expect(
+      swift,
+      contains('30_000'),
+      reason: 'the parked delay must keep increasing',
+    );
+    expect(
+      swift,
+      contains('300_000'),
+      reason: 'the parked delay must be capped (bounded retries)',
+    );
+  });
+
+  test('review: the work-completion block requires the helper calls and resubmits before completing false', () {
+    // Finding 4: the assertions must inspect the work-completion block and
+    // require the helper calls there, not just helper declarations. The block
+    // computes success via completesSuccess, resubmits via needsResubmit +
+    // resubmitOneOff (with the epoch/outcome), and only then completes false.
+    final tail = oneOffWorkCompletionTail();
+    expect(
+      tail,
+      contains('completesSuccess'),
+      reason: 'the work-completion block must use the shared success decision',
+    );
+    expect(
+      tail,
+      contains('needsResubmit'),
+      reason: 'the work-completion block must use the resubmit decision',
+    );
+    final resubmitIdx = tail.indexOf(
+      'resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: outcome)',
+    );
+    expect(
+      resubmitIdx,
+      greaterThan(-1),
+      reason: 'the work block must resubmit with epoch+outcome',
+    );
+    expect(
+      tail.indexOf('setTaskCompleted(success: false)', resubmitIdx),
+      greaterThan(resubmitIdx),
+      reason: 'the work block must resubmit BEFORE completing false (never consume a parked one-off as success)',
+    );
+  });
+
+  test('review (outside diff): the macOS one-off completion uses the shared success rule', () {
+    // The macOS one-off defers a parked/requires-auth outcome instead of
+    // finishing it, matching the iOS rule (outside diff line 734).
+    expect(
+      swift,
+      contains(
+        'Self.completesSuccess(isPeriodic: false, outcome: outcome, acked: acked)',
+      ),
+      reason: 'the macOS one-off must defer via the shared success rule, not finish parked outcomes',
+    );
+    expect(
+      swift,
+      contains('completion(success ? .finished : .deferred)'),
+      reason: 'the macOS one-off completion must follow the computed success',
     );
   });
 }
