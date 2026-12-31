@@ -17,14 +17,21 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
 
   final File _file;
 
+  /// Monotonic suffix making temp names unique within the process even when
+  /// two writes share a microsecond.
+  static int _nextTempSeq = 0;
+
   @override
   Map<String, Object?> read() {
-    if (!_file.existsSync()) return <String, Object?>{};
     try {
       final decoded = jsonDecode(_file.readAsStringSync());
       return decoded is Map
           ? decoded.cast<String, Object?>()
           : <String, Object?>{};
+    } on PathNotFoundException {
+      // The document is gone (never written, or removed between reads): start
+      // clean rather than crash the scheduler.
+      return <String, Object?>{};
     } on FormatException {
       // Corrupt or hand-edited document: start clean rather than crash the
       // scheduler; the OS registrations remain authoritative for wakeups and
@@ -40,10 +47,23 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
     // rename it over the destination: rename is atomic, so a process killed
     // mid-write leaves the previous complete document intact instead of a
     // truncated one (which read() would treat as empty, losing the ledger).
+    // The pid + microsecond stamp + monotonic sequence make the temp name
+    // unique across isolates and processes, so concurrent writes never
+    // collide; any write/rename failure removes the temp before rethrowing.
     final temp = File(
-      '${_file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      '${_file.path}.$pid.'
+      '${DateTime.now().microsecondsSinceEpoch}.${_nextTempSeq++}.tmp',
     );
-    temp.writeAsStringSync(const JsonEncoder().convert(document));
-    temp.renameSync(_file.path);
+    try {
+      temp.writeAsStringSync(const JsonEncoder().convert(document));
+      temp.renameSync(_file.path);
+    } on Object {
+      try {
+        if (temp.existsSync()) temp.deleteSync();
+      } on FileSystemException {
+        // Preserve the original write/rename failure.
+      }
+      rethrow;
+    }
   }
 }
