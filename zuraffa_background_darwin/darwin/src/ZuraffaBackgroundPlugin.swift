@@ -51,6 +51,12 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   // on another engine must not redirect an earlier engine's wakeups — every
   // native-to-Dart call routes through the owning engine's channel.
   private var idChannels: [String: FlutterMethodChannel] = [:]
+  // Serializes the resubmit ownership check-and-submit with a registration
+  // change: a stale wakeup must not replace a newer request or alter its
+  // earliest-begin. Held by the register path (place/schedule + epoch) and by
+  // resubmitOneOff; the platform-specific schedule funcs are only reached
+  // through these two lock holders.
+  private let registrationLock = NSLock()
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
   /// Internal so the Darwin test suite asserts against the plugin's real enum
@@ -149,6 +155,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
+        registrationLock.lock()
+        defer { registrationLock.unlock() }
         #if os(iOS)
         // Issue #174 gate: never register lazily post-launch — an id whose
         // handler was not registered pre-launch fails closed with
@@ -165,6 +173,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         #endif
         // Recorded only after the OS placement succeeds: a rejected submit must
         // not poison the epoch of the still-live prior registration (fix #178).
+        // The epoch is recorded under the same lock as the placement, so a
+        // resubmit's ownership check-and-submit is serialized with it.
         taskEpoch[id] = epoch
         result(nil)
       } catch {
@@ -181,6 +191,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
         let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
+        registrationLock.lock()
+        defer { registrationLock.unlock() }
         #if os(iOS)
         // Issue #174 gate: same fail-closed UNREGISTERED_ID as registerPeriodic.
         if let error = unregisteredIDError(for: id) { return result(error) }
@@ -193,6 +205,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         #endif
         // Recorded only after the OS placement succeeds: a rejected submit must
         // not poison the epoch of the still-live prior registration (fix #178).
+        // The epoch is recorded under the same lock as the placement, so a
+        // resubmit's ownership check-and-submit is serialized with it.
         taskEpoch[id] = epoch
         result(nil)
       } catch {
@@ -227,7 +241,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+/// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
   /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
   /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
   /// Dart side did not implement `reportOutcome` — treating that sentinel as
@@ -285,6 +299,29 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// #221: whether a wakeup completes success. A periodic parks on
+  /// checkpointed/requires-user-auth (its next occurrence is pre-scheduled, so
+  /// no retry is burned) and needs the ledger acked (fix #6); a one-off
+  /// completes success ONLY when the work actually ran (.completed) and the
+  /// ledger acked — a parked, requires-auth, or unacked one-off is a failure
+  /// that must be resubmitted, never consumed as success.
+  internal static func completesSuccess(isPeriodic: Bool, outcome: Outcome, acked: Bool) -> Bool {
+    guard acked else { return false }
+    if isPeriodic {
+      return outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+    }
+    return outcome == .completed
+  }
+
+  /// #221: whether a wakeup must be resubmitted before completing false. The
+  /// OS retries a one-off only via a new submit before `setTaskCompleted(false)`
+  /// and a one-off has no next occurrence, so any one-off that did not complete
+  /// success is resubmitted with its stored constraints; a periodic keeps its
+  /// pre-scheduled cadence and needs no resubmit.
+  internal static func needsResubmit(isPeriodic: Bool, success: Bool) -> Bool {
+    !isPeriodic && !success
+  }
+
   // MARK: - iOS (BGTaskScheduler)
 
   #if os(iOS)
@@ -319,7 +356,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// UNREGISTERED_ID instead.
   private func registerHandler(for id: String) throws {
     guard registeredHandlers.insert(id).inserted else { return }
-    try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
       guard let self else { return }
       if let processing = task as? BGProcessingTask {
         self.handleProcessing(task: processing, id: id)
@@ -403,6 +440,77 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: 0, isPeriodic: false)
     flushRetained(id: id)
+  }
+
+  // id -> consecutive parked resubmits, for the bounded increasing delay (a
+  // fixed 1s resubmit loop would re-fire the same parked result forever when
+  // no handler is installed or the task needs user auth).
+  private var oneOffParkedResubmits: [String: Int] = [:]
+
+  /// Resubmits a one-off with the constraints of its stored request and a fresh
+  /// earliest-begin so the OS retries the work (fix #221: the OS retries a
+  /// one-off only via a new submit before setTaskCompleted(false), and a one-off
+  /// has no next occurrence). Rebuilds rather than reusing the stored request
+  /// object because a retry needs a valid, non-stale earliest-begin.
+  ///
+  /// Takes the caller's `fireEpoch` and verifies the caller still owns the
+  /// registration (`taskEpoch[id] == fireEpoch` and a stored request is present)
+  /// before rebuilding or submitting, so a superseded run cannot replace a newer
+  /// registration or alter its earliest-begin (review finding @5111422849). The
+  /// check-and-submit runs under `registrationLock`, the same lock the register
+  /// path holds, so it is serialized with registration changes. Returns whether
+  /// a replacement is live; when the fresh submit is rejected it re-submits the
+  /// stored request as recovery (preserving its constraints) and, if that is
+  /// rejected too, keeps the stored request rather than dropping it and returns
+  /// false — the caller records the ledger (review finding @5111422861; the
+  /// Dart adapter does not re-place on failedRetryable, so the native re-submit
+  /// is the re-placement). Applies a bounded increasing delay for repeated
+  /// parked outcomes so a one-off that cannot finish in the background does not
+  /// resubmit on a tight 1s loop (review finding @5111422868).
+  @discardableResult
+  private func resubmitOneOff(id: String, fireEpoch: Int, outcome: Outcome) -> Bool {
+    registrationLock.lock()
+    defer { registrationLock.unlock() }
+    // Ownership gate: a stale run (superseded registration) must not replace a
+    // newer request or alter its earliest-begin.
+    guard taskEpoch[id] == fireEpoch,
+          let stored = periodicTasks[id] as? BGProcessingTaskRequest else { return false }
+    let parked = outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+    var delayMs = 1_000
+    if parked {
+      let n = (oneOffParkedResubmits[id] ?? 0) + 1
+      oneOffParkedResubmits[id] = n
+      switch n {
+      case 1: delayMs = 1_000
+      case 2: delayMs = 5_000
+      case 3: delayMs = 30_000
+      default: delayMs = 300_000 // capped; bounded retries
+      }
+    } else {
+      oneOffParkedResubmits[id] = nil
+    }
+    let next = BGProcessingTaskRequest(identifier: id)
+    next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
+    next.requiresExternalPower = stored.requiresExternalPower
+    next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: delayMs, now: Date())
+    do {
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
+      return true
+    } catch {
+      // Recovery: re-submit the stored request (preserves its constraints) so
+      // a rejected replacement does not drop the wakeup (review finding
+      // @5111422861). If that is rejected too, keep the stored request rather
+      // than deleting it and report false; the caller records the ledger.
+      do {
+        try BGTaskScheduler.shared.submit(stored)
+        periodicTasks[id] = stored
+        return true
+      } catch {
+        periodicTasks[id] = stored
+        return false
+      }
+    }
   }
 
   // Delivered tasks whose id has no runtime meta yet (cold launch before the
@@ -545,18 +653,54 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
       guard gate.tryFinish() else { return }
-      self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
-      task.setTaskCompleted(success: true)
+      if meta.isPeriodic {
+        // Periodic park: checkpoint kept, no retry burned, cadence preserved.
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        task.setTaskCompleted(success: true)
+      } else {
+        // One-off expiry (#221): the request is consumed whether or not the
+        // work ran. Resubmit with the stored constraints first (the OS retries
+        // a one-off only via a new submit before setTaskCompleted(false)), then
+        // report failure and complete false — never success for a consumed
+        // one-off that did not run. resubmitOneOff returns whether a
+        // replacement is live and, on a rejected fresh submit, re-submits the
+        // stored request as recovery (review finding @5111422861); the ledger
+        // report below records the failed attempt either way (the Dart adapter
+        // does not re-place on it — the native re-submit is the re-placement).
+        self.resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: .checkpointedForForeground)
+        self.reportOutcome(id, .failedRetryable, fireEpoch)
+        task.setTaskCompleted(success: false)
+      }
     }
     self.runWork(id: id, taskName: meta.taskName) { outcome in
       guard gate.tryFinish() else { return }
       self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-        if acked {
-          task.setTaskCompleted(success: success)
+        // #221: a one-off completes success only when the work ran (.completed)
+        // and the ledger acked; a parked/requires-auth one-off, or an unacked
+        // one, is a failure resubmitted with its stored constraints before
+        // completing false — never consumed as success. Periodic keeps its park
+        // semantics (next occurrence pre-scheduled; no resubmit needed) and is
+        // unacked-failed as before (fix #6).
+        let success = Self.completesSuccess(isPeriodic: meta.isPeriodic, outcome: outcome, acked: acked)
+        if success {
+          // A one-off that completed success must not leave a pending resubmit
+          // that could re-run the work (review finding @5111422868: foreground
+          // completion cancels the pending request) — and only when this wakeup
+          // still owns the registration, so a superseded one cannot cancel a
+          // newer re-registration. A periodic keeps its cadence.
+          if !meta.isPeriodic, self.taskEpoch[id] == fireEpoch {
+            self.cancel(id: id)
+          }
+          task.setTaskCompleted(success: true)
         } else {
-          // Ledger not acknowledged (write failed): fail the task so the OS
-          // retries it rather than completing as success (fix #6).
+          if Self.needsResubmit(isPeriodic: meta.isPeriodic, success: false) {
+            // resubmitOneOff re-submits with the stored constraints and, on a
+            // rejected fresh submit, re-submits the stored request as recovery
+            // (review finding @5111422861); the ledger already records `outcome`
+            // via reportOutcomeAcked above, and the native re-submit is the
+            // re-placement (the Dart adapter does not re-place on it).
+            self.resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: outcome)
+          }
           task.setTaskCompleted(success: false)
         }
       }
@@ -665,9 +809,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       self.runWork(id: id, taskName: taskName) { outcome in
         self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
           if acked {
-            // A retryable outcome must defer, not finish (fix: the old code
-            // called completion(.finished) even when outcome == .failedRetryable).
-            completion(outcome == .failedRetryable ? .deferred : .finished)
+            // #221 parity (review finding: apply the shared success rule on
+            // macOS too, outside diff line 734): a one-off completes success
+            // only when the work ran and the ledger acked; a parked /
+            // requires-auth outcome defers instead of finishing, so the wakeup
+            // is retried rather than consumed as success.
+            let success = Self.completesSuccess(isPeriodic: false, outcome: outcome, acked: acked)
+            completion(success ? .finished : .deferred)
           } else {
             self.reportOutcome(id, .failedRetryable, fireEpoch)
             completion(.deferred)
