@@ -138,9 +138,15 @@ jobs:
           # device (iPhoneOS.platform) Library/Frameworks dir to -F — the slice
           # matching the arm64-apple-ios13.0 target above.
           XCTEST_DIR="$(dirname "$(dirname "$(xcrun --sdk iphoneos --show-sdk-path)")")/Library/Frameworks"
+          # XCTest's Swift overlay (XCTest.swiftmodule) lives in the platform's
+          # Developer/usr/lib, outside the -F framework directory: without this
+          # -I, `import XCTest` resolves the ObjC headers only and the
+          # XCTAssert* macros are unavailable to Swift.
+          XCTEST_SWIFT_LIB="$(dirname "$(dirname "$XCTEST_DIR")")/usr/lib"
           xcrun --sdk iphoneos swiftc -typecheck \
             -F "${{ steps.fw.outputs.ios_fw_dir }}" \
             -F "$XCTEST_DIR" \
+            -I "$XCTEST_SWIFT_LIB" \
             -target arm64-apple-ios13.0 \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
             zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
