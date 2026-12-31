@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml — the mutation gate's scope for the handwritten
+  zuraffa_background_platform_interface package (arrrrny/zuraffa_flutter).
+
+  This package is the Dart-side contract and adapter: hand-written, not
+  generated, and depending on zuraffa_core only. This manifest lists every
+  non-barrel lib/src/**/*.dart file; the package entry
+  (lib/zuraffa_background_platform_interface.dart) is the export-only barrel
+  — it re-exports the implementation and declares no executable logic — and
+  it lives outside lib/src, so the glob does not list it.
+
+  The suite is the package's own pure-Dart test suite. The shared adapter
+  adds diff scoping and grading on top of this manifest; run it from the
+  repository root against this package's scope.
+-->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/background_scheduler_adapter.dart</file>
+    <file>lib/src/background_storage.dart</file>
+    <file>lib/src/zfa_background_platform.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" timeout="600">dart test</command>
+  </commands>
+  <!-- failure="100": the tool itself fails the run below a 100% kill rate. -->
+  <threshold failure="100">
+    <rating over="99" name="A"/>
+  </threshold>
+</mutations>

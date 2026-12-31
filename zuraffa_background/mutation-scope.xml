@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml — the mutation gate's scope for the handwritten
+  zuraffa_background package (arrrrny/zuraffa_flutter).
+
+  zuraffa_background is hand-written source, not generated output. This
+  manifest lists every non-barrel lib/src/**/*.dart file; the package entry
+  (lib/zuraffa_background.dart) is the export-only barrel — it re-exports the
+  implementation and declares no executable logic — and it lives outside
+  lib/src, so the glob does not list it.
+
+  The suite is the package's own Flutter test suite, mirrored 1:1 under
+  test/. The shared adapter adds diff scoping and grading on top of this
+  manifest; run it from the repository root against this package's scope.
+-->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/json_file_storage.dart</file>
+    <file>lib/src/method_channel_platform.dart</file>
+    <file>lib/src/zfa_background.dart</file>
+    <file>lib/src/zfa_background_module.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" timeout="600">flutter test --concurrency=2</command>
+  </commands>
+  <!-- failure="100": the tool itself fails the run below a 100% kill rate. -->
+  <threshold failure="100">
+    <rating over="99" name="A"/>
+  </threshold>
+</mutations>
