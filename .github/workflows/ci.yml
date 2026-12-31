@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   # Standardized Flutter gate (analyze + test) from the fleet engine, pinned to
-  # the zuraffa_ci ^1.5.7 caret (resolves 1.5.8 in the lock). The caller declares zuraffa_ci ^1.5.7 in
+  # the zuraffa_ci ^1.5.12 caret. The caller declares zuraffa_ci ^1.5.12 in
   # dev_dependencies (issue #119); the analyze job runs
   # `zci manifest-check --profile ecosystem-flutter` and the test job runs
   # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
@@ -53,7 +53,7 @@ jobs:
   # public-API golden, widget tests, zero-override smoke gate, and the
   # 100%-generated self-host check. The standardized format/analyze/root-test
   # steps moved to the `standardized` job (the reusable workflow). The engine
-  # for the api-golden/assert steps is activated at ^1.5.7 (was ^1.5.1) because
+  # for the api-golden/assert steps is activated at ^1.5.12 because
   # `zci api-golden` must run from the `verification/` cwd with the engine on
   # PATH (--package-path .. resolves the root facade); the standardized
   # manifest-check itself runs from the dev_dependencies pin via the reusable
@@ -164,12 +164,12 @@ jobs:
       - name: Activate zuraffa_ci
         # The api-golden step runs from `verification/` with the engine on PATH
         # (`--package-path ..` resolves the root facade); this is the
-        # pre-existing structure of that step. Pin corrected to ^1.5.7 (was
-        # ^1.5.1) to match the standardized engine (issue #119). The
+        # pre-existing structure of that step. Pin corrected to ^1.5.12 to
+        # match the standardized engine (issue #119). The
         # `standardized` job resolves the same pin from dev_dependencies via
         # `dart run zuraffa_ci:zci manifest-check`.
         run: |
-          dart pub global activate zuraffa_ci "^1.5.7"
+          dart pub global activate zuraffa_ci "$ZURAFFA_CI_VERSION"
           echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
 
       - name: Assert the zuraffa_ci engine
@@ -178,7 +178,7 @@ jobs:
         # outside the declared caret before the golden step trusts its answer.
         run: |
           zci version
-          zci version --satisfies "^1.5.7"
+          zci version --satisfies "$ZURAFFA_CI_VERSION"
 
       - name: Public API summary matches the golden
         # `api.txt` is the committed public-API contract of the facade: a

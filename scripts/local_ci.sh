@@ -15,6 +15,7 @@
 #   scripts/local_ci.sh --list           workflows, triggers and jobs in this repo
 #   scripts/local_ci.sh --job <id>       one job (repeatable, comma-separated)
 #   scripts/local_ci.sh --event push     simulate the push-triggered workflows
+#   scripts/local_ci.sh --workflow <file>  one workflow file (e.g. ci.yml)
 #   scripts/local_ci.sh --keep-going     do not stop at the first failing job
 #   scripts/local_ci.sh --merge-with origin/master
 #                                        grade the MERGE result in a throwaway

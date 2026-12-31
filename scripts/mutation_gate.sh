@@ -33,7 +33,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/.." && pwd)"
-GATE_VERSION="${ZURAFFA_MUTATION_GATE_VERSION:-^0.18.2}"
+GATE_VERSION="${ZURAFFA_MUTATION_GATE_VERSION:-^0.20.1}"
 
 # Generated parts are exempt from the DIFF: their bodies are emitted, so a
 # change to one is not a hand-written change.
@@ -70,7 +70,7 @@ done
 for glob in "${EXCLUDES[@]}"; do args+=(--exclude "$glob"); done
 
 # A caret pin is satisfied by ANY release inside it, so an activation newer
-# than the pin's floor (0.18.3 for ^0.18.2) is kept instead of being
+# than the pin's floor (0.20.2 for ^0.20.1) is kept instead of being
 # re-activated on every run. A prerelease never satisfies a caret (pub_semver
 # sorts it below its release), and an unparsable pin re-activates: the safe
 # direction is always "activate".
