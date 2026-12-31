@@ -227,6 +227,16 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// The Dart acknowledgement predicate (fix #182; restored after #206's
+  /// rewrite dropped the definition but kept this call): the channel acks only
+  /// a non-error result that is not the method-not-implemented sentinel — a
+  /// FlutterError, an NSError, or FlutterMethodNotImplemented means "not
+  /// acknowledged", so the caller retries/defers instead of completing as
+  /// success.
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
   /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
   /// result callback on the MAIN queue — Flutter's platform-channel threading
   /// contract; the wakeup handlers run on the OS/task queue — and reports
@@ -272,6 +282,29 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         }
       }
     }
+  }
+
+  /// #221: whether a wakeup completes success. A periodic parks on
+  /// checkpointed/requires-user-auth (its next occurrence is pre-scheduled, so
+  /// no retry is burned) and needs the ledger acked (fix #6); a one-off
+  /// completes success ONLY when the work actually ran (.completed) and the
+  /// ledger acked — a parked, requires-auth, or unacked one-off is a failure
+  /// that must be resubmitted, never consumed as success.
+  internal static func completesSuccess(isPeriodic: Bool, outcome: Outcome, acked: Bool) -> Bool {
+    guard acked else { return false }
+    if isPeriodic {
+      return outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
+    }
+    return outcome == .completed
+  }
+
+  /// #221: whether a wakeup must be resubmitted before completing false. The
+  /// OS retries a one-off only via a new submit before `setTaskCompleted(false)`
+  /// and a one-off has no next occurrence, so any one-off that did not complete
+  /// success is resubmitted with its stored constraints; a periodic keeps its
+  /// pre-scheduled cadence and needs no resubmit.
+  internal static func needsResubmit(isPeriodic: Bool, success: Bool) -> Bool {
+    !isPeriodic && !success
   }
 
   // MARK: - iOS (BGTaskScheduler)
@@ -392,6 +425,29 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: 0, isPeriodic: false)
     flushRetained(id: id)
+  }
+
+  /// Resubmits a one-off with the constraints of its stored request and a fresh
+  /// earliest-begin so the OS retries the work (fix #221: the OS retries a
+  /// one-off only via a new submit before setTaskCompleted(false), and a one-off
+  /// has no next occurrence). Rebuilds rather than reusing the stored request
+  /// object because a retry needs a valid, non-stale earliest-begin. When no
+  /// stored request is found the Dart adapter re-places the wakeup (recovery);
+  /// the caller still completes false.
+  private func resubmitOneOff(id: String) {
+    guard let stored = periodicTasks[id] as? BGProcessingTaskRequest else { return }
+    let next = BGProcessingTaskRequest(identifier: id)
+    next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
+    next.requiresExternalPower = stored.requiresExternalPower
+    next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: 1_000, now: Date())
+    do {
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
+    } catch {
+      // Rejected: the Dart adapter re-places the wakeup (recovery, fix #178
+      // pattern); the current occurrence is retried rather than silently dropped.
+      periodicTasks[id] = nil
+    }
   }
 
   // Delivered tasks whose id has no runtime meta yet (cold launch before the
@@ -534,18 +590,37 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
       guard gate.tryFinish() else { return }
-      self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
-      task.setTaskCompleted(success: true)
+      if meta.isPeriodic {
+        // Periodic park: checkpoint kept, no retry burned, cadence preserved.
+        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        task.setTaskCompleted(success: true)
+      } else {
+        // One-off expiry (#221): the request is consumed whether or not the
+        // work ran. Resubmit with the stored constraints first (the OS retries
+        // a one-off only via a new submit before setTaskCompleted(false)), then
+        // report failure and complete false — never success for a consumed
+        // one-off that did not run.
+        self.resubmitOneOff(id: id)
+        self.reportOutcome(id, .failedRetryable, fireEpoch)
+        task.setTaskCompleted(success: false)
+      }
     }
     self.runWork(id: id, taskName: meta.taskName) { outcome in
       guard gate.tryFinish() else { return }
       self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-        if acked {
-          task.setTaskCompleted(success: success)
+        // #221: a one-off completes success only when the work ran (.completed)
+        // and the ledger acked; a parked/requires-auth one-off, or an unacked
+        // one, is a failure resubmitted with its stored constraints before
+        // completing false — never consumed as success. Periodic keeps its park
+        // semantics (next occurrence pre-scheduled; no resubmit needed) and is
+        // unacked-failed as before (fix #6).
+        let success = Self.completesSuccess(isPeriodic: meta.isPeriodic, outcome: outcome, acked: acked)
+        if success {
+          task.setTaskCompleted(success: true)
         } else {
-          // Ledger not acknowledged (write failed): fail the task so the OS
-          // retries it rather than completing as success (fix #6).
+          if Self.needsResubmit(isPeriodic: meta.isPeriodic, success: false) {
+            self.resubmitOneOff(id: id)
+          }
           task.setTaskCompleted(success: false)
         }
       }
