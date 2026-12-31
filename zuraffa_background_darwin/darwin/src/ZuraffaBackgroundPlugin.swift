@@ -227,7 +227,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+/// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
   /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
   /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
   /// Dart side did not implement `reportOutcome` — treating that sentinel as
