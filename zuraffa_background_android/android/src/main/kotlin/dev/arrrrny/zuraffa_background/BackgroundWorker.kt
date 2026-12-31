@@ -35,6 +35,12 @@ internal class BackgroundWorker(
         )
         return Result.retry()
       }
+    // Bounds-check the resolved outcome before reporting it (fail-closed: an
+    // out-of-range code must not be reported as a parked success).
+    if (outcome !in 0..3) {
+      android.util.Log.w(BackgroundWorkScheduler.TAG, "outcome $outcome out of range for wakeup $id; failing closed")
+      return Result.failure()
+    }
     // Deliver the outcome on the main thread and wait for the Dart
     // acknowledgement before returning the WorkManager result (fix: the old
     // latch counted down on send, so the worker reported success even when the
@@ -57,9 +63,11 @@ internal class BackgroundWorker(
       )
       return Result.retry()
     }
-    // commit 1: acked is deliberately NOT checked yet (the immediate-retry-on
-    // rejection fix lands with the green); the latch-only await keeps the
-    // production channel path behavior-neutral here.
+    if (!ack.acked.get()) {
+      // Dart rejected the ledger write: requeue immediately (no 5s stall).
+      android.util.Log.w(BackgroundWorkScheduler.TAG, "Dart rejected outcome $outcome for wakeup $id; requeueing")
+      return Result.retry()
+    }
     return when (outcome) {
       BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
       BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()

@@ -142,10 +142,12 @@ class BackgroundWorkerTest {
   fun `runWork 5s timeout does not retry while the first task still runs`() {
     ZuraffaBackgroundPlugin.workHandler = null // force the runWorkOnMain path
     setDart(reportOutcomeAck = true, runWorkReply = null) // Dart never answers runWork
-    val (kind, _) = runWorker(worker())
-    // Fixed: engine present but the Dart runWork timed out -> park (no duplicate
-    // retry). Unfixed: the timeout is conflated with engine-absent -> Result.retry().
-    assertEquals("success (park, no duplicate retry)", kind)
+    val (kind, elapsedMs) = runWorker(worker())
+    // Fixed: engine present but the Dart runWork timed out -> park (success, no
+    // duplicate retry) after the 5s. Unfixed: the timeout is conflated with
+    // engine-absent -> Result.retry().
+    assertEquals("success (park, no duplicate retry)", "success", kind)
+    assertTrue("expected the 5s runWork timeout to elapse before parking, took ${elapsedMs}ms", elapsedMs > 4000)
   }
 
   @Test

@@ -106,10 +106,10 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         onSuccess = { outcome.set(it); latch.countDown() },
         onFailure = { outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND); latch.countDown() },
       )
-      // Current semantics: a timeout parks nothing yet and returns null so the
-      // caller requeues; the park-on-timeout (no duplicate retry) fix lands
-      // with the green.
-      return if (latch.await(5, TimeUnit.SECONDS)) outcome.get() else null
+      // Timeout (Dart never answered) while an engine is attached: the work is
+      // still running, so park instead of returning null and retrying a
+      // duplicate (fix). Engine-absent is handled earlier (resolveOutcome null).
+      return if (latch.await(5, TimeUnit.SECONDS)) outcome.get() else BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND
     }
 
     /// Reports an outcome on the Android main thread (MethodChannel requires
@@ -118,41 +118,20 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// WorkManager result. Null when no engine is attached (fix: the nullable
     /// channel call must not be a recorded outcome).
     ///
-    /// The seam branch counts the latch down and records `acked` on both ack and
-    /// rejection; the production channel branch keeps current semantics here
-    /// (success counts down, rejection does not) until the acked check and
-    /// count-down-on-error land with the green.
+    /// The latch is counted down on BOTH ack and rejection and `acked` records
+    /// which: the worker retries immediately on rejection (no 5s stall) and maps
+    /// the outcome on ack (fix). A total timeout (no reply in 5s) leaves the
+    /// latch uncounted so the worker replays.
     internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): OutcomeAck? {
+      if (dartInvoke == null && channelRef == null) return null // engine absent
       val latch = CountDownLatch(1)
       val acked = AtomicBoolean(false)
-      val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
-      val seam = dartInvoke
-      if (seam != null) {
-        seam(
-          "reportOutcome", message,
-          { acked.set(true); latch.countDown() },
-          { acked.set(false); latch.countDown() },
-        )
-        return OutcomeAck(latch, acked)
-      }
-      val channel = channelRef ?: return null
-      mainHandler.post {
-        channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
-          override fun success(result: Any?) {
-            // Acked: the Dart ledger recorded the outcome (fix: the old latch
-            // counted down on send, not on acknowledgement).
-            acked.set(true)
-            latch.countDown()
-          }
-          override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-            // Not acknowledged (ledger write failed): leave uncounted so the
-            // worker retries/replays rather than reporting success.
-          }
-          override fun notImplemented() {
-            // Not acknowledged: leave uncounted so the worker retries.
-          }
-        })
-      }
+      invokeDart(
+        "reportOutcome",
+        mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch),
+        onSuccess = { acked.set(true); latch.countDown() },
+        onFailure = { acked.set(false); latch.countDown() }, // rejection counts down -> immediate retry, no stall
+      )
       return OutcomeAck(latch, acked)
     }
 
