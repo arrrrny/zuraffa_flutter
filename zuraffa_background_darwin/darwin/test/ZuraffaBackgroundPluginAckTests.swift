@@ -78,7 +78,9 @@ final class ZuraffaBackgroundPluginAckTests: XCTestCase {
 
     // Drive the real method from a background queue — the wakeup-handler
     // context — and let the fix's DispatchQueue.main.async carry the invoke.
-    plugin.reportOutcomeAcked("task-1", .completed, 1) { _ in }
+    DispatchQueue.global().async {
+      plugin.reportOutcomeAcked("task-1", .completed, 1) { _ in }
+    }
 
     waitForExpectations(timeout: 5)
   }
