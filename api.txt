@@ -2967,7 +2967,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     register (method: void Function<I extends ZorphyIntentBase>({required I Function(Map<String, Object?>) decode, required String intentName}))
     rehydrate (method: Result<ZorphyIntentBase, AppFailure> Function(String, Map<String, Object?>))
   ZfaIntentShortcuts (class<C extends ZfaController<Object, ZorphyIntentBase, Object>> extends StatelessWidget, final):
-    new (const constructor: ZfaIntentShortcuts<C> Function({required Map<ShortcutActivator, ZorphyIntentBase Function()> bindings, required Widget child, ZfaContext? context, Key? key}))
+    new (const constructor: ZfaIntentShortcuts<C> Function({bool autofocus = false, required Map<ShortcutActivator, ZorphyIntentBase Function()> bindings, required Widget child, ZfaContext? context, Key? key}))
+    autofocus (getter: bool)
     bindings (getter: Map<ShortcutActivator, ZorphyIntentBase Function()>)
     child (getter: Widget)
     context (getter: ZfaContext?)
