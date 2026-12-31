@@ -94,8 +94,13 @@ void main() {
       final builder = ZfaBootstrapBuilder();
       module.configure(builder);
       await module.start(ctx);
+      // dispose() stays non-destructive: module.stop() detaches the channel
+      // handler without invoking cancelAll, so stop() adds no method calls and
+      // the live registration (registerPeriodic) is untouched.
+      final callsBeforeStop = List<MethodCall>.of(calls);
       await module.stop();
-      expect(calls.last.method, 'cancelAll');
+      expect(calls.length, callsBeforeStop.length);
+      expect(calls.last.method, 'registerPeriodic');
 
       // Also test MissingPluginException behavior via ZfaBackground.create wrapper
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

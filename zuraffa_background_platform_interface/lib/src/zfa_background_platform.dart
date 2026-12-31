@@ -14,9 +14,11 @@ import 'package:zuraffa_core/runtime.dart';
 /// removes the OS-side wakeups. A schedule is keyed by [BackgroundScheduleDesc.id]
 /// — the `ZfaBackgroundSchedule.id` — never by task name.
 abstract interface class ZfaBackgroundPlatform implements ZfaPlatformPort {
-  /// Releases the platform seam: cancels the method-channel handler and any
-  /// OS registration. Idempotent and safe after a partial setup, per the
-  /// [ZfaPlatformPort] lifecycle contract.
+  /// Releases the platform seam: detaches the method-channel handler (and any
+  /// listeners/handles) without cancelling durable OS registrations. Idempotent
+  /// and safe after a partial setup, per the [ZfaPlatformPort] lifecycle
+  /// contract. A caller that intends to erase registrations must call
+  /// [cancelAll] explicitly.
   @override
   Future<void> dispose();
 

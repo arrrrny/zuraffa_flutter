@@ -20,15 +20,16 @@ BackgroundScheduleDesc _desc(String id) => BackgroundScheduleDesc(
   backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
 );
 
-/// A channel whose `cancelAll` throws an [Error]; every other method succeeds.
-/// Captures the incoming handler so detachment can be asserted (fix #140 F3).
-class _ThrowingCancelAllChannel extends MethodChannel {
-  _ThrowingCancelAllChannel(super.name);
+/// A channel that records outgoing calls and captures the incoming handler;
+/// every invocation succeeds.
+class _RecordingChannel extends MethodChannel {
+  _RecordingChannel(super.name);
+  final calls = <MethodCall>[];
   Future<Object?> Function(MethodCall)? incomingHandler;
 
   @override
   Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
-    if (method == 'cancelAll') throw Error();
+    calls.add(MethodCall(method, arguments));
     return null;
   }
 
@@ -80,11 +81,6 @@ class _GatedOverlapChannel extends MethodChannel {
       incomingHandler = handler;
 }
 
-/// A channel that gates the first `cancel`/`cancelAll` on a completer and then
-/// fails it with an [Error]; every other method (registrations) succeeds. Holds
-/// the native call open so a newer registration can bump an id's epoch after
-/// cancel/cancelAll tombstoned it but before the call fails — the overlap
-/// window where an unconditional rollback would clobber the newer epoch.
 class _GatedFailChannel extends MethodChannel {
   _GatedFailChannel(super.name);
   Future<Object?> Function(MethodCall)? incomingHandler;
@@ -145,38 +141,28 @@ class _GatedFailBothChannel extends MethodChannel {
 
 /// A channel that succeeds every invocation and records outgoing calls, so the
 /// persistence/dispose behaviour can be asserted on the fix boundary.
-class _RecordingChannel extends MethodChannel {
-  _RecordingChannel(super.name);
-
-  final calls = <MethodCall>[];
-  Future<Object?> Function(MethodCall)? incomingHandler;
-
-  @override
-  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
-    calls.add(MethodCall(method, arguments));
-    return null;
-  }
-
-  @override
-  void setMethodCallHandler(Future<Object?> Function(MethodCall)? handler) =>
-      incomingHandler = handler;
-}
 
 void main() {
-  test(
-    'dispose detaches the handler when cancelAll throws an Error (F3)',
-    () async {
-      final channel = _ThrowingCancelAllChannel('zuraffa_background_f3');
-      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-      await platform.initialize(); // installs the handler
-      expect(channel.incomingHandler, isNotNull);
+  test('dispose detaches the handler, sends no method calls (never cancelAll), '
+      'and is idempotent (F3)', () async {
+    final channel = _RecordingChannel('zuraffa_background_f3');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    await platform.initialize(); // installs the handler
+    expect(channel.incomingHandler, isNotNull);
 
-      // The Error still propagates (not suppressed) ...
-      await expectLater(platform.dispose(), throwsA(isA<Error>()));
-      // ... but the handler is detached in the `finally` (the F3 fix).
-      expect(channel.incomingHandler, isNull);
-    },
-  );
+    await platform.dispose();
+    // The handler is detached...
+    expect(channel.incomingHandler, isNull);
+    // ...and dispose sends ZERO method calls — specifically never 'cancelAll',
+    // so durable OS registrations survive a teardown/hot-restart/module stop.
+    expect(channel.calls, isEmpty);
+    expect(channel.calls.map((c) => c.method), isNot(contains('cancelAll')));
+
+    // Idempotent: a second dispose is a no-op that still sends nothing.
+    await platform.dispose();
+    expect(channel.incomingHandler, isNull);
+    expect(channel.calls, isEmpty);
+  });
 
   test(
     'a failed register restores the epoch so late reports are accepted (F4)',
@@ -230,6 +216,158 @@ void main() {
     },
   );
 
+  group('#184 epoch persistence atomicity and dispose idempotence', () {
+    test(
+      'epoch save is atomic: an atomic replace does not write through a '
+      'symlinked epochs file (fix #184)',
+      skip: Platform.isWindows ? 'rename-over-symlink is POSIX' : null,
+      () async {
+        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
+        addTearDown(() => dir.delete(recursive: true));
+        final target = File('${dir.path}/target.json')
+          ..writeAsStringSync('{"t1": 1}');
+        // The epochs path is a symlink to the target. A direct (non-atomic)
+        // write would follow the link and mutate the target; an atomic replace
+        // must leave the target untouched and replace the path itself.
+        Link('${dir.path}/zuraffa_background_epochs.json')
+            .createSync(target.path);
+
+        final channel = _RecordingChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(
+          channel: channel,
+          appDataDirectory: dir.path,
+        );
+        await platform.initialize(); // loads {t1: 1} through the symlink
+        await platform.registerPeriodic(_desc('t1')); // bumps to 2, saves
+
+        final targetJson =
+            jsonDecode(target.readAsStringSync()) as Map<String, Object?>;
+        expect(
+          targetJson['t1'],
+          1,
+          reason:
+              'atomic replace must not write through the symlink '
+              '(a direct write would have updated the target to 2)',
+        );
+        final pathJson = jsonDecode(
+          File('${dir.path}/zuraffa_background_epochs.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        expect(
+          pathJson['t1'],
+          2,
+          reason: 'the epochs path must carry the new epoch after the replace',
+        );
+        final leftovers = (await dir.list().toList())
+            .where((e) => e.path.endsWith('.tmp'))
+            .toList();
+        expect(
+          leftovers,
+          isEmpty,
+          reason: 'no temp file should linger after a clean save',
+        );
+      },
+    );
+
+    test('a second dispose() is a no-op and does not re-invoke cancelAll (fix #184; '
+        'cancelAll removed by #158)', () async {
+      final channel = _RecordingChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      await platform.initialize();
+      await platform.registerOneOff(_desc('t1'));
+
+      await platform.dispose();
+      await platform.dispose(); // must be a no-op, not a second cancelAll
+
+      expect(
+        channel.calls.where((c) => c.method == 'cancelAll').length,
+        0,
+        reason:
+            'dispose() does not cancelAll (fix #158) and is idempotent: '
+            'two calls send no cancelAll',
+      );
+    });
+
+    test(
+      'a failed atomic epoch replace cleans up the temp and keeps the prior '
+      'state (fix #184)',
+      skip: Platform.isWindows ? 'rename-over-directory is POSIX' : null,
+      () async {
+        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
+        addTearDown(() => dir.delete(recursive: true));
+        // Make the destination a directory so the rename-over fails after the
+        // temp has been written; the fixed implementation must delete the temp.
+        final epochsPath = '${dir.path}/zuraffa_background_epochs.json';
+        Directory(epochsPath).createSync();
+
+        final channel = _RecordingChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(
+          channel: channel,
+          appDataDirectory: dir.path,
+        );
+        await platform.initialize(); // nothing durable to load (path is a dir)
+        await platform.registerPeriodic(
+          _desc('t1'),
+        ); // temp written, rename fails
+
+        final leftovers = (await dir.list().toList())
+            .where((e) => e.path.endsWith('.tmp'))
+            .toList();
+        expect(
+          leftovers,
+          isEmpty,
+          reason: 'a failed replace must not leave a temp file behind',
+        );
+        expect(
+          Directory(epochsPath).existsSync(),
+          isTrue,
+          reason: 'the prior destination must be left untouched',
+        );
+      },
+    );
+  });
+  test('a throwing onRunWork is contained, reported, and answers checkpointedForForeground (#179)', () async {
+    final channel = _ScriptedChannel('zuraffa_background_179');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    await platform.initialize(); // installs the handler
+
+    final reported = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) => reported.add(details);
+    addTearDown(() => FlutterError.onError = previous);
+
+    platform.onRunWork = (id, taskName) async => throw ArgumentError('boom');
+
+    final result = await channel.incomingHandler!(
+      MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
+    );
+
+    expect(result, BackgroundRunOutcomeWire.checkpointedForForeground.index);
+    expect(reported, hasLength(1));
+    expect(reported.single.exception, isA<ArgumentError>());
+  });
+
+  test(
+    'a successful onRunWork still returns its outcome (#179 guard)',
+    () async {
+      final channel = _ScriptedChannel('zuraffa_background_179_ok');
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      await platform.initialize();
+
+      platform.onRunWork = (id, taskName) async =>
+          BackgroundRunOutcomeWire.completed.index;
+
+      final result = await channel.incomingHandler!(
+        MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
+      );
+      expect(result, BackgroundRunOutcomeWire.completed.index);
+    },
+  );
   test(
     'a failed overlapping cancel does not clobber the newer registration epoch',
     () async {
@@ -326,154 +464,4 @@ void main() {
     );
     expect(accepted, [ZfaBackgroundRunOutcome.completed]);
   });
-
-  group('#184 epoch persistence atomicity and dispose idempotence', () {
-    test(
-      'epoch save is atomic: an atomic replace does not write through a '
-      'symlinked epochs file (fix #184)',
-      skip: Platform.isWindows ? 'rename-over-symlink is POSIX' : null,
-      () async {
-        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
-        addTearDown(() => dir.delete(recursive: true));
-        final target = File('${dir.path}/target.json')
-          ..writeAsStringSync('{"t1": 1}');
-        // The epochs path is a symlink to the target. A direct (non-atomic)
-        // write would follow the link and mutate the target; an atomic replace
-        // must leave the target untouched and replace the path itself.
-        Link('${dir.path}/zuraffa_background_epochs.json')
-            .createSync(target.path);
-
-        final channel = _RecordingChannel(
-          MethodChannelZfaBackgroundPlatform.channelName,
-        );
-        final platform = MethodChannelZfaBackgroundPlatform(
-          channel: channel,
-          appDataDirectory: dir.path,
-        );
-        await platform.initialize(); // loads {t1: 1} through the symlink
-        await platform.registerPeriodic(_desc('t1')); // bumps to 2, saves
-
-        final targetJson =
-            jsonDecode(target.readAsStringSync()) as Map<String, Object?>;
-        expect(
-          targetJson['t1'],
-          1,
-          reason:
-              'atomic replace must not write through the symlink '
-              '(a direct write would have updated the target to 2)',
-        );
-        final pathJson = jsonDecode(
-          File('${dir.path}/zuraffa_background_epochs.json').readAsStringSync(),
-        ) as Map<String, Object?>;
-        expect(
-          pathJson['t1'],
-          2,
-          reason: 'the epochs path must carry the new epoch after the replace',
-        );
-        final leftovers = (await dir.list().toList())
-            .where((e) => e.path.endsWith('.tmp'))
-            .toList();
-        expect(
-          leftovers,
-          isEmpty,
-          reason: 'no temp file should linger after a clean save',
-        );
-      },
-    );
-
-    test('a second dispose() is a no-op and does not re-invoke cancelAll (fix #184)', () async {
-      final channel = _RecordingChannel(
-        MethodChannelZfaBackgroundPlatform.channelName,
-      );
-      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-      await platform.initialize();
-      await platform.registerOneOff(_desc('t1'));
-
-      await platform.dispose();
-      await platform.dispose(); // must be a no-op, not a second cancelAll
-
-      expect(
-        channel.calls.where((c) => c.method == 'cancelAll').length,
-        1,
-        reason: 'dispose() is idempotent: two calls must cancel exactly once',
-      );
-    });
-
-    test(
-      'a failed atomic epoch replace cleans up the temp and keeps the prior '
-      'state (fix #184)',
-      skip: Platform.isWindows ? 'rename-over-directory is POSIX' : null,
-      () async {
-        final dir = await Directory.systemTemp.createTemp('zuraffa_epochs_');
-        addTearDown(() => dir.delete(recursive: true));
-        // Make the destination a directory so the rename-over fails after the
-        // temp has been written; the fixed implementation must delete the temp.
-        final epochsPath = '${dir.path}/zuraffa_background_epochs.json';
-        Directory(epochsPath).createSync();
-
-        final channel = _RecordingChannel(
-          MethodChannelZfaBackgroundPlatform.channelName,
-        );
-        final platform = MethodChannelZfaBackgroundPlatform(
-          channel: channel,
-          appDataDirectory: dir.path,
-        );
-        await platform.initialize(); // nothing durable to load (path is a dir)
-        await platform.registerPeriodic(
-          _desc('t1'),
-        ); // temp written, rename fails
-
-        final leftovers = (await dir.list().toList())
-            .where((e) => e.path.endsWith('.tmp'))
-            .toList();
-        expect(
-          leftovers,
-          isEmpty,
-          reason: 'a failed replace must not leave a temp file behind',
-        );
-        expect(
-          Directory(epochsPath).existsSync(),
-          isTrue,
-          reason: 'the prior destination must be left untouched',
-        );
-      },
-    );
-  });
-  test('a throwing onRunWork is contained, reported, and answers checkpointedForForeground (#179)', () async {
-    final channel = _ScriptedChannel('zuraffa_background_179');
-    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-    await platform.initialize(); // installs the handler
-
-    final reported = <FlutterErrorDetails>[];
-    final previous = FlutterError.onError;
-    FlutterError.onError = (details) => reported.add(details);
-    addTearDown(() => FlutterError.onError = previous);
-
-    platform.onRunWork = (id, taskName) async => throw ArgumentError('boom');
-
-    final result = await channel.incomingHandler!(
-      MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
-    );
-
-    expect(result, BackgroundRunOutcomeWire.checkpointedForForeground.index);
-    expect(reported, hasLength(1));
-    expect(reported.single.exception, isA<ArgumentError>());
-  });
-
-  test(
-    'a successful onRunWork still returns its outcome (#179 guard)',
-    () async {
-      final channel = _ScriptedChannel('zuraffa_background_179_ok');
-      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-      await platform.initialize();
-
-      platform.onRunWork = (id, taskName) async =>
-          BackgroundRunOutcomeWire.completed.index;
-
-      final result = await channel.incomingHandler!(
-        MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
-      );
-      expect(result, BackgroundRunOutcomeWire.completed.index);
-    },
-  );
 }

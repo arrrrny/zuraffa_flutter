@@ -101,6 +101,49 @@ void main() {
     });
   });
 
+  group('dispose is non-destructive to durable schedules', () {
+    test(
+      'dispose sends no cancelAll and leaves the epoch file intact',
+      () async {
+        final channel = _MockMethodChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(
+          channel: channel,
+          appDataDirectory: tempDir.path,
+        );
+        await platform.initialize();
+        await platform.registerPeriodic(_desc('t1'));
+
+        // The epoch the live OS registration was placed with, before teardown.
+        final epochBefore =
+            (channel.calls
+                        .firstWhere((c) => c.method == 'registerPeriodic')
+                        .arguments!
+                    as Map<String, Object?>)['epoch']
+                as int;
+
+        await platform.dispose();
+
+        // dispose() releases the Dart/channel seam only — it must not erase
+        // the durable OS wakeup...
+        expect(
+          channel.calls.map((c) => c.method),
+          isNot(contains('cancelAll')),
+        );
+        // ...and the epoch file the restart-restore path reads must still
+        // carry the live registration's epoch.
+        final epochsFile = File(
+          '${tempDir.path}/zuraffa_background_epochs.json',
+        );
+        expect(epochsFile.existsSync(), true);
+        final epochs =
+            jsonDecode(epochsFile.readAsStringSync()) as Map<String, Object?>;
+        expect(epochs['t1'], epochBefore);
+      },
+    );
+  });
+
   group('MethodChannelZfaBackgroundPlatform incoming outcomes', () {
     test('a native reportOutcome invokes the ledger callback with the typed outcome', () async {
       final channel = _MockMethodChannel(
