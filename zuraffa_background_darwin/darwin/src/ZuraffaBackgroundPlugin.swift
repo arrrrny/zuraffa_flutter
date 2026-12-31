@@ -31,7 +31,7 @@ import UIKit
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
 public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
-  private var channel: FlutterMethodChannel?
+  internal var channel: FlutterMethodChannel?
   private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
   // id -> the live OS request/handle (observed by the Darwin test suite).
   internal var periodicTasks: [String: Any] = [:]
@@ -46,7 +46,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var taskEpoch: [String: Int] = [:]
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
-  private enum Outcome: Int32 {
+  internal enum Outcome: Int32 {
     case completed = 0
     case checkpointedForForeground = 1
     case requiresUserAuth = 2
@@ -182,17 +182,35 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Ack-aware outcome reporting (fix #6): invokes the channel with a result
-  /// callback and reports whether the Dart ledger acknowledged the write, so
-  /// the caller completes the wakeup only after the ledger recorded it and can
-  /// retry when it did not. The Dart side acks (success) after recording and
-  /// errors (non-ack) if the ledger write threw; a stale report is acked but
-  /// not recorded. Non-ack => the caller retries/defers rather than completing
-  /// as success.
-  private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
+  /// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+  /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
+  /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
+  /// Dart side did not implement `reportOutcome` — treating that sentinel as
+  /// an ack would drop failed checkpoints and complete a wakeup as success.
+  /// Internal pure so the Darwin test suite pins the exact predicate (the
+  /// file's convention: internal pure helpers are test seams).
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
+  /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
+  /// result callback on the MAIN queue — Flutter's platform-channel threading
+  /// contract; the wakeup handlers run on the OS/task queue — and reports
+  /// whether the Dart ledger acknowledged the write, so the caller completes
+  /// the wakeup only after the ledger recorded it and can retry when it did
+  /// not. The Dart side acks (success) after recording and errors (non-ack)
+  /// if the ledger write threw; a stale report is acked but not recorded. A
+  /// non-ack (including `FlutterMethodNotImplemented`) => the caller
+  /// retries/defers rather than completing as success.
+  internal func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
     guard let channel else { completion(false); return }
-    channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
-      completion(!(result is NSError))
+    // Main-queue dispatch: Flutter's platform-channel threading contract
+    // (fix #182 — the wakeup handlers run off-main; invoking the channel off
+    // main violates the contract). Mirrors the existing `reportOutcome` dispatch.
+    DispatchQueue.main.async {
+      self.channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
+        completion(Self.isAckedResult(result))
+      }
     }
   }
 
