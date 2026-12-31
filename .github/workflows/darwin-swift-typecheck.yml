@@ -131,8 +131,10 @@ jobs:
           # alone keeps Swift's host macOS target. arm64 matches the selected
           # non-simulator device slice on the Apple-Silicon runner; 13.0 is the
           # podspec's iOS deployment minimum. The #174 regression test
-          # (ZuraffaBackgroundPluginRegistrationGateTests) is compiled here too
-          # so the UNREGISTERED_ID gate is typechecked on the real iOS slice.
+          # (ZuraffaBackgroundPluginRegistrationGateTests) and the #182/#221 ack
+          # regression test (ZuraffaBackgroundPluginAckTests) are compiled here too
+          # so the UNREGISTERED_ID gate and the ack/dispatch paths are typechecked
+          # on the real iOS slice.
           # XCTest's assertions are C macros — function-like macros are not
           # importable by swiftc, so typechecking the real XCTest framework
           # (via -F "$XCTEST_DIR") fails with "macro 'XCTAssertNotNil'
@@ -153,4 +155,5 @@ jobs:
             -I "$XCT_STUB_DIR" \
             -target arm64-apple-ios13.0 \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
-            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
+            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift \
+            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginAckTests.swift

@@ -8,8 +8,9 @@
 // test against it; the signatures mirror XCTest's so the real test body
 // typechecks unchanged. Bodies are inert (fatalError) — typecheck only.
 //
-// Surface covered: XCTestCase plus the six assertions used by
-// ZuraffaBackgroundPluginRegistrationGateTests.swift.
+// Surface covered: XCTestCase plus the assertions used by the background-plugin
+// tests (XCTAssertNotNil/Nil/True/False/Equal/ThrowsError) — enough to typecheck
+// both the #174 gate test and the #182/#221 ack test.
 
 open class XCTestCase {
   public init() {}
@@ -34,6 +35,15 @@ public func XCTAssertNil<T>(
 }
 
 public func XCTAssertTrue(
+  _ expression: @autoclosure () throws -> Bool,
+  _ message: @autoclosure () -> String = "",
+  file: StaticString = #file,
+  line: UInt = #line
+) {
+  fatalError("CI XCTest stub — typecheck only, never executed")
+}
+
+public func XCTAssertFalse(
   _ expression: @autoclosure () throws -> Bool,
   _ message: @autoclosure () -> String = "",
   file: StaticString = #file,
