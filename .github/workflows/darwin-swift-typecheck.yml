@@ -125,17 +125,32 @@ jobs:
       - name: Typecheck iOS
         run: |
           set -euo pipefail
-          # Device slice: the plugin's #if os(iOS) implementation (BGTaskScheduler,
-          # requiresUnmetered) on the real non-simulator arm64 / 13.0 (podspec
-          # minimum) slice — the c059a73 gate. The #174 XCTest suite is NOT
-          # typechecked here or anywhere: XCTest's assertions (XCTAssertNotNil,
-          # XCTAssertEqual, ...) are C macros in XCTestAssertions.h and
-          # swiftc -typecheck does not expand function-like C macros ("function
-          # like macros not supported" — proven on both the device and simulator
-          # slices, runs 52996482058 / 52996488892 / 53004749874). The test stays
-          # in the repo and runs on a real simulator in the issue's Verify step;
-          # the gate typechecks the shipping plugin, which compiles clean.
+          # -F takes the directory CONTAINING Flutter.framework, and an explicit
+          # device -target so the #if os(iOS) implementation (BGTaskScheduler,
+          # requiresUnmetered) is actually compiled — `xcrun --sdk iphoneos`
+          # alone keeps Swift's host macOS target. arm64 matches the selected
+          # non-simulator device slice on the Apple-Silicon runner; 13.0 is the
+          # podspec's iOS deployment minimum. The #174 regression test
+          # (ZuraffaBackgroundPluginRegistrationGateTests) is compiled here too
+          # so the UNREGISTERED_ID gate is typechecked on the real iOS slice.
+          # XCTest's assertions are C macros — function-like macros are not
+          # importable by swiftc, so typechecking the real XCTest framework
+          # (via -F "$XCTEST_DIR") fails with "macro 'XCTAssertNotNil'
+          # unavailable: function like macros not supported" and the job stays
+          # red. Instead build the CI-only stub tools/ci/XCTestStub.swift as a
+          # module named XCTest and typecheck the real #174 gate test against
+          # it (its signatures mirror XCTest's). The real framework dir is
+          # intentionally NOT on the search path so `import XCTest` resolves
+          # to the stub.
+          XCT_STUB_DIR="$(mktemp -d)"
+          xcrun --sdk iphoneos swiftc -emit-module \
+            -module-name XCTest \
+            -emit-module-path "$XCT_STUB_DIR/XCTest.swiftmodule" \
+            -target arm64-apple-ios13.0 \
+            tools/ci/XCTestStub.swift
           xcrun --sdk iphoneos swiftc -typecheck \
             -F "${{ steps.fw.outputs.ios_fw_dir }}" \
+            -I "$XCT_STUB_DIR" \
             -target arm64-apple-ios13.0 \
-            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
+            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
+            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
