@@ -3,6 +3,9 @@ import Foundation
 
 #if os(iOS)
 import UIKit
+import Flutter
+#else
+import FlutterMacOS
 #endif
 
 /// Darwin coverage of the OS scheduling paths: place periodic/one-off,
@@ -70,6 +73,31 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
     XCTAssertEqual(expirationOutcome.rawValue, 1)
     XCTAssertEqual(deferOutcome.rawValue, 1)
   }
+
+  #if os(iOS)
+  func testFailedScheduleDoesNotRecordEpoch() {
+    // fix #178: the epoch is recorded only after the OS placement succeeds.
+    // Before the fix, `handle` wrote `taskEpoch[id]` before submit, so a
+    // rejected submit poisoned the epoch of the still-live prior registration.
+    // A schedule the OS rejects (an empty identifier is rejected by
+    // BGTaskScheduler.submit with errorInvalidIdentifier on iOS) must leave the
+    // epoch unrecorded. iOS-only: the macOS NSBackgroundActivityScheduler path
+    // never rejects a submit, so the ordering is observable through the iOS
+    // submit path; the fix itself is platform-independent.
+    let plugin = ZuraffaBackgroundPlugin()
+    var result: Any?
+    plugin.handle(
+      FlutterMethodCall(method: "registerPeriodic", arguments: [
+        "id": "", "taskName": "t", "epoch": NSNumber(value: 7),
+      ] as [String: Any]),
+      result: { result = $0 }
+    )
+    let error = result as? FlutterError
+    XCTAssertNotNil(error, "a rejected schedule must surface SCHEDULE_FAILED")
+    XCTAssertEqual(error?.code, "SCHEDULE_FAILED")
+    XCTAssertNil(plugin.taskEpoch[""], "a failed schedule must not record the epoch")
+  }
+  #endif
 
   /// The completion path must be single-winner: `tryFinish()` acquires the lock
   /// once and returns `true` for exactly one caller across concurrent

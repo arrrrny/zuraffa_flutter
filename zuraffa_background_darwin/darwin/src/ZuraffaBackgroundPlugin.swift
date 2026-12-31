@@ -44,7 +44,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   internal var registeredHandlers: Set<String> = []
   // id -> the registration epoch the live work reports with (mcp:88); a stale
   // report from a superseded/cancelled registration is rejected by Dart.
-  private var taskEpoch: [String: Int] = [:]
+  // Internal so the Darwin test suite can assert it (like periodicTasks/taskMeta).
+  internal var taskEpoch: [String: Int] = [:]
   // id -> the channel of the Flutter engine whose ledger owns the id (PR #202
   // review): the handler registry stays shared, but a later register(with:)
   // on another engine must not redirect an earlier engine's wakeups — every
@@ -148,7 +149,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
-        taskEpoch[id] = epoch
         #if os(iOS)
         // Issue #174 gate: never register lazily post-launch — an id whose
         // handler was not registered pre-launch fails closed with
@@ -163,6 +163,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         try schedulePeriodicDarwin(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresCharging: requiresCharging, backoff: backoff)
         #endif
+        // Recorded only after the OS placement succeeds: a rejected submit must
+        // not poison the epoch of the still-live prior registration (fix #178).
+        taskEpoch[id] = epoch
         result(nil)
       } catch {
         result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
@@ -177,7 +180,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let requiresCharging = args["requiresCharging"] as? Bool ?? false
         let backoff = (args["backoffPolicy"] as? NSNumber)?.intValue ?? 0
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
-        taskEpoch[id] = epoch
         let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
         #if os(iOS)
         // Issue #174 gate: same fail-closed UNREGISTERED_ID as registerPeriodic.
@@ -189,6 +191,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         try scheduleOneOffDarwin(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresCharging: requiresCharging, backoff: backoff)
         #endif
+        // Recorded only after the OS placement succeeds: a rejected submit must
+        // not poison the epoch of the still-live prior registration (fix #178).
+        taskEpoch[id] = epoch
         result(nil)
       } catch {
         result(FlutterError(code: "SCHEDULE_FAILED", message: error.localizedDescription, details: nil))
