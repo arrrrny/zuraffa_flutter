@@ -60,13 +60,20 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       }
       val channel = channelRef ?: return onFailure()
       mainHandler.post {
-        channel.invokeMethod(method, args, object : MethodChannel.Result {
-          override fun success(result: Any?) {
-            onSuccess((result as? Number)?.toInt() ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
-          }
-          override fun error(code: String, msg: String?, d: Any?) { onFailure() }
-          override fun notImplemented() { onFailure() }
-        })
+        try {
+          channel.invokeMethod(method, args, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+              onSuccess((result as? Number)?.toInt() ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+            }
+            override fun error(code: String, msg: String?, d: Any?) { onFailure() }
+            override fun notImplemented() { onFailure() }
+          })
+        } catch (error: Exception) {
+          // A synchronous throw from the channel would otherwise escape the
+          // posted Runnable and crash the main looper: count down and park
+          // instead (fix: the old runWorkOnMain had this guard).
+          onFailure()
+        }
       }
     }
 
@@ -83,7 +90,9 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       return try {
         workHandler?.invoke(taskId, taskName)
           ?: runWorkOnMain(taskId, taskName)
-          ?: return null // 5s pending reply (or no engine): requeue, never a park
+          ?: return null // engine absent (or the channel detached between the
+                        // two reads above): requeue, never a park. A 5s timeout
+                        // parks in runWorkOnMain above and never reaches here.
       } catch (error: Exception) {
         // The Dart entrypoint is not installed (scheduling-only usage) or the
         // engine tore down mid-flight: park rather than loop.
