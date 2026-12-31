@@ -110,10 +110,12 @@ void main() {
         await platform.registerPeriodic(_desc('t1'));
 
         // The epoch the live OS registration was placed with, before teardown.
-        final epochBefore = (channel.calls
-                    .firstWhere((c) => c.method == 'registerPeriodic')
-                    .arguments! as Map<String, Object?>)['epoch']
-            as int;
+        final epochBefore =
+            (channel.calls
+                        .firstWhere((c) => c.method == 'registerPeriodic')
+                        .arguments!
+                    as Map<String, Object?>)['epoch']
+                as int;
 
         await platform.dispose();
 
@@ -125,8 +127,9 @@ void main() {
         );
         // ...and the epoch file the restart-restore path reads must still
         // carry the live registration's epoch.
-        final epochsFile =
-            File('${tempDir.path}/zuraffa_background_epochs.json');
+        final epochsFile = File(
+          '${tempDir.path}/zuraffa_background_epochs.json',
+        );
         expect(epochsFile.existsSync(), true);
         final epochs =
             jsonDecode(epochsFile.readAsStringSync()) as Map<String, Object?>;

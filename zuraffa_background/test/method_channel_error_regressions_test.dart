@@ -79,29 +79,26 @@ class _GatedOverlapChannel extends MethodChannel {
 }
 
 void main() {
-  test(
-    'dispose detaches the handler, sends no method calls (never cancelAll), '
-    'and is idempotent (F3)',
-    () async {
-      final channel = _RecordingChannel('zuraffa_background_f3');
-      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-      await platform.initialize(); // installs the handler
-      expect(channel.incomingHandler, isNotNull);
+  test('dispose detaches the handler, sends no method calls (never cancelAll), '
+      'and is idempotent (F3)', () async {
+    final channel = _RecordingChannel('zuraffa_background_f3');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    await platform.initialize(); // installs the handler
+    expect(channel.incomingHandler, isNotNull);
 
-      await platform.dispose();
-      // The handler is detached...
-      expect(channel.incomingHandler, isNull);
-      // ...and dispose sends ZERO method calls — specifically never 'cancelAll',
-      // so durable OS registrations survive a teardown/hot-restart/module stop.
-      expect(channel.calls, isEmpty);
-      expect(channel.calls.map((c) => c.method), isNot(contains('cancelAll')));
+    await platform.dispose();
+    // The handler is detached...
+    expect(channel.incomingHandler, isNull);
+    // ...and dispose sends ZERO method calls — specifically never 'cancelAll',
+    // so durable OS registrations survive a teardown/hot-restart/module stop.
+    expect(channel.calls, isEmpty);
+    expect(channel.calls.map((c) => c.method), isNot(contains('cancelAll')));
 
-      // Idempotent: a second dispose is a no-op that still sends nothing.
-      await platform.dispose();
-      expect(channel.incomingHandler, isNull);
-      expect(channel.calls, isEmpty);
-    },
-  );
+    // Idempotent: a second dispose is a no-op that still sends nothing.
+    await platform.dispose();
+    expect(channel.incomingHandler, isNull);
+    expect(channel.calls, isEmpty);
+  });
 
   test(
     'a failed register restores the epoch so late reports are accepted (F4)',
