@@ -43,7 +43,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var registeredHandlers: Set<String> = []
   // id -> the registration epoch the live work reports with (mcp:88); a stale
   // report from a superseded/cancelled registration is rejected by Dart.
-  private var taskEpoch: [String: Int] = [:]
+  // Internal so the Darwin test suite can assert it (like periodicTasks/taskMeta).
+  internal var taskEpoch: [String: Int] = [:]
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
   private enum Outcome: Int32 {
