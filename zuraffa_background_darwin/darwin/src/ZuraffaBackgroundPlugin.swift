@@ -227,7 +227,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// The Dart acknowledgement predicate (fix #182; restored after #206's
+/// The Dart acknowledgement predicate (fix #182; restored after #206's
   /// rewrite dropped the definition but kept this call): the channel acks only
   /// a non-error result that is not the method-not-implemented sentinel — a
   /// FlutterError, an NSError, or FlutterMethodNotImplemented means "not
