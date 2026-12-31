@@ -40,7 +40,7 @@ internal class BackgroundWorker(
     // latch counted down on send, so the worker reported success even when the
     // Dart ledger never recorded the outcome).
     val epoch = inputData.getInt("epoch", 0)
-    val latch = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
+    val ack = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
       ?: run {
         android.util.Log.w(
           BackgroundWorkScheduler.TAG,
@@ -48,7 +48,7 @@ internal class BackgroundWorker(
         )
         return Result.retry()
       }
-    if (!latch.await(5, TimeUnit.SECONDS)) {
+    if (!ack.latch.await(5, TimeUnit.SECONDS)) {
       // No Dart acknowledgement: the checkpoint was not recorded, so requeue
       // for replay rather than consume the wakeup as a successful park.
       android.util.Log.w(
@@ -57,6 +57,9 @@ internal class BackgroundWorker(
       )
       return Result.retry()
     }
+    // commit 1: acked is deliberately NOT checked yet (the immediate-retry-on
+    // rejection fix lands with the green); the latch-only await keeps the
+    // production channel path behavior-neutral here.
     return when (outcome) {
       BackgroundWorkScheduler.OUTCOME_COMPLETED -> Result.success()
       BackgroundWorkScheduler.OUTCOME_FAILED_RETRYABLE -> Result.retry()

@@ -11,6 +11,7 @@ import androidx.work.Operation
 import androidx.work.WorkManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The Android method-channel entry point. Dart places/removes wakeups through
@@ -39,6 +40,40 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     @Volatile
     var workHandler: ((taskId: String, taskName: String) -> Int)? = null
 
+    /// Engine-less unit-test seam (see BackgroundWorkerTest): when set,
+    /// [invokeDart] answers method calls through this callback instead of the
+    /// method channel, so Robolectric tests can drive success / error /
+    /// no-reply (timeout) without a live FlutterEngine reply path. Defaults to
+    /// null (production: the real channel).
+    var dartInvoke: ((method: String, args: Map<*, *>, onSuccess: (Int) -> Unit, onFailure: () -> Unit) -> Unit)? = null
+
+    private fun invokeDart(
+      method: String,
+      args: Map<*, *>,
+      onSuccess: (Int) -> Unit,
+      onFailure: () -> Unit,
+    ) {
+      val seam = dartInvoke
+      if (seam != null) {
+        seam(method, args, onSuccess, onFailure)
+        return
+      }
+      val channel = channelRef ?: return onFailure()
+      mainHandler.post {
+        channel.invokeMethod(method, args, object : MethodChannel.Result {
+          override fun success(result: Any?) {
+            onSuccess((result as? Number)?.toInt() ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
+          }
+          override fun error(code: String, msg: String?, d: Any?) { onFailure() }
+          override fun notImplemented() { onFailure() }
+        })
+      }
+    }
+
+    /// Ack handle for [reportOutcome]: the latch the worker awaits and whether
+    /// the Dart side acknowledged (vs rejected) the outcome.
+    internal class OutcomeAck(val latch: CountDownLatch, val acked: AtomicBoolean)
+
     /// Resolves a wakeup's outcome: the native hook when set, else the Dart
     /// entrypoint, else park. Returns null only when there is no Flutter
     /// engine attached (cold start) so the worker can requeue instead of
@@ -62,51 +97,51 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// generic `invokeMethod<Int>` does not compile and the no-result overload
     /// does not return the Dart reply).
     private fun runWorkOnMain(taskId: String, taskName: String): Int? {
-      val channel = channelRef ?: return null
+      if (dartInvoke == null && channelRef == null) return null // engine absent
       val outcome = java.util.concurrent.atomic.AtomicInteger(-1)
       val latch = CountDownLatch(1)
-      mainHandler.post {
-        try {
-          channel.invokeMethod(
-            "runWork",
-            mapOf("id" to taskId, "taskName" to taskName),
-            object : MethodChannel.Result {
-              override fun success(result: Any?) {
-                outcome.set((result as? Number)?.toInt() ?: BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
-                latch.countDown()
-              }
-              override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
-                latch.countDown()
-              }
-              override fun notImplemented() {
-                outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
-                latch.countDown()
-              }
-            },
-          )
-        } catch (e: Exception) {
-          outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND)
-          latch.countDown()
-        }
-      }
+      invokeDart(
+        "runWork",
+        mapOf("id" to taskId, "taskName" to taskName),
+        onSuccess = { outcome.set(it); latch.countDown() },
+        onFailure = { outcome.set(BackgroundWorkScheduler.OUTCOME_CHECKPOINTED_FOREGROUND); latch.countDown() },
+      )
+      // Current semantics: a timeout parks nothing yet and returns null so the
+      // caller requeues; the park-on-timeout (no duplicate retry) fix lands
+      // with the green.
       return if (latch.await(5, TimeUnit.SECONDS)) outcome.get() else null
     }
 
     /// Reports an outcome on the Android main thread (MethodChannel requires
-    /// the UI thread) and returns a latch so the worker can await delivery
-    /// before returning its WorkManager result. Null when no engine is
-    /// attached (fix: the nullable channel call must not be a recorded
-    /// outcome).
-    internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): CountDownLatch? {
-      val channel = channelRef ?: return null
+    /// the UI thread) and returns an ack handle so the worker can await delivery
+    /// and know whether the Dart side acknowledged before returning its
+    /// WorkManager result. Null when no engine is attached (fix: the nullable
+    /// channel call must not be a recorded outcome).
+    ///
+    /// The seam branch counts the latch down and records `acked` on both ack and
+    /// rejection; the production channel branch keeps current semantics here
+    /// (success counts down, rejection does not) until the acked check and
+    /// count-down-on-error land with the green.
+    internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): OutcomeAck? {
       val latch = CountDownLatch(1)
+      val acked = AtomicBoolean(false)
       val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
+      val seam = dartInvoke
+      if (seam != null) {
+        seam(
+          "reportOutcome", message,
+          { acked.set(true); latch.countDown() },
+          { acked.set(false); latch.countDown() },
+        )
+        return OutcomeAck(latch, acked)
+      }
+      val channel = channelRef ?: return null
       mainHandler.post {
         channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
           override fun success(result: Any?) {
             // Acked: the Dart ledger recorded the outcome (fix: the old latch
             // counted down on send, not on acknowledgement).
+            acked.set(true)
             latch.countDown()
           }
           override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
@@ -118,7 +153,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
           }
         })
       }
-      return latch
+      return OutcomeAck(latch, acked)
     }
 
     /// A single daemon thread for observing WorkManager Operations without
