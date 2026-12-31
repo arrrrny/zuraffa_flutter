@@ -17,7 +17,7 @@ dependencies:
     path: ../../zuraffa_background_android
   zuraffa_background_darwin:
     path: ../../zuraffa_background_darwin
-  zuraffa_core: ^8.0.0-dev.66
+  zuraffa_core: ^8.0.0-dev.70
 
 dev_dependencies:
   flutter_test:
