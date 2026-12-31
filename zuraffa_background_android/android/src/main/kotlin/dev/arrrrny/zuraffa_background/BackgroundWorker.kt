@@ -54,18 +54,17 @@ internal class BackgroundWorker(
         )
         return Result.retry()
       }
-    if (!ack.latch.await(5, TimeUnit.SECONDS)) {
-      // No Dart acknowledgement: the checkpoint was not recorded, so requeue
-      // for replay rather than consume the wakeup as a successful park.
+    if (!ack.latch.await(5, TimeUnit.SECONDS) || !ack.acked.get()) {
+      // Not acked: the checkpoint was not recorded, so requeue for replay
+      // rather than consume the wakeup as a successful park. The latch is
+      // counted down immediately on an error/notImplemented/dead-channel reply,
+      // so this returns at once instead of stalling the full 5 seconds (fix:
+      // issue 163); the timeout remains as the backstop for a reply that never
+      // arrives at all.
       android.util.Log.w(
         BackgroundWorkScheduler.TAG,
         "no Dart acknowledgement for wakeup $id outcome $outcome; requeueing",
       )
-      return Result.retry()
-    }
-    if (!ack.acked.get()) {
-      // Dart rejected the ledger write: requeue immediately (no 5s stall).
-      android.util.Log.w(BackgroundWorkScheduler.TAG, "Dart rejected outcome $outcome for wakeup $id; requeueing")
       return Result.retry()
     }
     return when (outcome) {

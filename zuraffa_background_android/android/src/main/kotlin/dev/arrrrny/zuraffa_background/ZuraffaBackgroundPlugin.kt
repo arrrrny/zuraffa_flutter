@@ -24,6 +24,29 @@ import java.util.concurrent.atomic.AtomicBoolean
  * burning the retry budget. Outcomes are delivered on the Android main thread
  * and the WorkManager Operation is observed before the channel answers.
  */
+
+/**
+ * The acknowledgement handle for one reportOutcome delivery. The old latch
+ * doubled as both the completion signal and the ack signal, so an error or
+ * a missing implementation never counted it down and the worker blocked the
+ * full 5-second await timeout instead of returning retry() immediately.
+ * Splitting them lets the worker tell "delivered but not acked" (retry now)
+ * from "no reply at all" (retry after the timeout as a backstop).
+ */
+internal class OutcomeAck(
+  val latch: CountDownLatch = CountDownLatch(1),
+  val acked: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false),
+)
+
+/// Applies one terminal reply to [ack]: success acks, every other terminal
+/// path (error, notImplemented, dead channel) counts the latch down without
+/// acking so the worker requeues instead of consuming the wakeup. The single
+/// path keeps the complete/ack signals consistent (fix: issue 163).
+internal fun applyReportOutcomeAck(ack: OutcomeAck, acked: Boolean) {
+  if (acked) ack.acked.set(true)
+  ack.latch.countDown()
+}
+
 class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private lateinit var channel: MethodChannel
   private lateinit var scheduler: BackgroundWorkScheduler
@@ -99,10 +122,6 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
       }
     }
-
-    /// Ack handle for [reportOutcome]: the latch the worker awaits and whether
-    /// the Dart side acknowledged (vs rejected) the outcome.
-    internal class OutcomeAck(val latch: CountDownLatch, val acked: AtomicBoolean)
 
     /// Resolves a wakeup's outcome: the native hook when set, else the Dart
     /// entrypoint, else park. Returns null only when there is no Flutter
@@ -197,26 +216,40 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     /// Reports an outcome on the Android main thread (MethodChannel requires
-    /// the UI thread) and returns an ack handle so the worker can await delivery
-    /// and know whether the Dart side acknowledged before returning its
-    /// WorkManager result. Null when no engine is attached (fix: the nullable
-    /// channel call must not be a recorded outcome).
-    ///
-    /// The latch is counted down on BOTH ack and rejection and `acked` records
-    /// which: the worker retries immediately on rejection (no 5s stall) and maps
-    /// the outcome on ack (fix). A total timeout (no reply in 5s) leaves the
-    /// latch uncounted so the worker replays.
+/// the UI thread) and returns an [OutcomeAck] the worker awaits. The latch
+    /// is counted down on EVERY terminal reply (success, error, notImplemented,
+    /// messenger exception) so the worker never blocks the full 5 seconds; the
+    /// acked flag is true only on success. Null when no engine is attached (fix:
+    /// the nullable channel call must not be a recorded outcome).
     internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): OutcomeAck? {
-      if (dartInvoke == null && channelRef == null) return null // engine absent
-      val latch = CountDownLatch(1)
-      val acked = AtomicBoolean(false)
-      invokeDart(
-        "reportOutcome",
-        mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch),
-        onSuccess = { acked.set(true); latch.countDown() },
-        onFailure = { acked.set(false); latch.countDown() }, // rejection counts down -> immediate retry, no stall
-      )
-      return OutcomeAck(latch, acked)
+      val channel = channelRef ?: return null
+      val ack = OutcomeAck()
+      val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
+      mainHandler.post {
+        try {
+          channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+              // Acked: the Dart ledger recorded the outcome.
+              applyReportOutcomeAck(ack, acked = true)
+            }
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+              // Not acknowledged (ledger write failed): count down so the worker
+              // does not block, acked stays false so it retries/replays.
+              applyReportOutcomeAck(ack, acked = false)
+            }
+            override fun notImplemented() {
+              // Not acknowledged: count down so the worker does not block,
+              // acked stays false so the worker retries.
+              applyReportOutcomeAck(ack, acked = false)
+            }
+          })
+        } catch (_: Exception) {
+          // The channel died mid-flight (engine torn down): unblock the worker
+          // without an ack so it requeues instead of blocking the full timeout.
+          applyReportOutcomeAck(ack, acked = false)
+        }
+      }
+      return ack
     }
 
     /// A single daemon thread for observing WorkManager Operations without
@@ -290,7 +323,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             id = id,
             epoch = epoch,
             taskName = requiredString(args, "taskName"),
-            intervalMs = intervalMs,
+intervalMs = intervalMs,
             initialDelayMs = initialDelayMs,
             requiresNetwork = requiresNetwork,
             requiresUnmetered = requiresUnmetered,
