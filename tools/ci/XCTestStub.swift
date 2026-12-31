@@ -13,6 +13,8 @@
 // XCTestExpectation/expectation/waitForExpectations) — enough to typecheck
 // both the #174 gate test and the #182/#221 ack test.
 
+import Foundation
+
 open class XCTestCase {
   public init() {}
 }
