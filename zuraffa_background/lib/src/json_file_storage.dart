@@ -32,6 +32,11 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
       // The document is gone (never written, or removed between reads): start
       // clean rather than crash the scheduler.
       return <String, Object?>{};
+    } on FileSystemException {
+      // Unreadable document (permission or I/O error): start clean rather than
+      // crash the scheduler; the OS registrations remain authoritative for
+      // wakeups and the next schedule re-persists a valid document.
+      return <String, Object?>{};
     } on FormatException {
       // Corrupt or hand-edited document: start clean rather than crash the
       // scheduler; the OS registrations remain authoritative for wakeups and
