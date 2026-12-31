@@ -5,6 +5,7 @@ package:zuraffa_background/zuraffa_background.dart:
   JsonFileBackgroundStorage (class extends Object implements BackgroundStorage):
     new (constructor: JsonFileBackgroundStorage Function(String))
     read (method: Map<String, Object?> Function())
+    readOrNull (method: Map<String, Object?>? Function())
     write (method: void Function(Map<String, Object?>))
   MethodChannelZfaBackgroundPlatform (class extends Object implements ZfaBackgroundPlatform):
     channelName (static const getter: String = 'zuraffa_background')
@@ -110,25 +111,25 @@ package:zuraffa_background_platform_interface/src/background_storage.dart ({path
 package:zuraffa_background_platform_interface/src/zfa_background_platform.dart ({path: ../zuraffa_background_platform_interface}):
   BackgroundScheduleDesc (referenced)
   ZfaBackgroundPlatform (referenced)
-package:zuraffa_core/src/durable/background/zfa_background_run_outcome.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/durable/background/zfa_background_run_outcome.dart (8.0.0-dev.72):
   ZfaBackgroundRunOutcome (see above)
-package:zuraffa_core/src/durable/background/zfa_background_schedule.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/durable/background/zfa_background_schedule.dart (8.0.0-dev.72):
   ZfaBackgroundBackoffPolicy (referenced)
   ZfaBackgroundSchedule (see above)
   ZfaBackgroundScheduleCopyWith (referenced)
   ZfaBackgroundScheduleLenses (referenced)
-package:zuraffa_core/src/durable/background/zfa_background_scheduler_port.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/durable/background/zfa_background_scheduler_port.dart (8.0.0-dev.72):
   ZfaBackgroundCheckpointLedger (referenced)
   ZfaBackgroundSchedulerPort (referenced)
   ZfaBackgroundSchedulerSubject (see above)
-package:zuraffa_core/src/durable/module/zfa_module.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/durable/module/zfa_module.dart (8.0.0-dev.72):
   ZfaBootstrapBuilder (referenced)
   ZfaModule (referenced)
-package:zuraffa_core/src/durable/store/zfa_type_registry.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/durable/store/zfa_type_registry.dart (8.0.0-dev.72):
   ZfaTypeRegistry (referenced)
-package:zuraffa_core/src/runtime/context/zfa_context.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/runtime/context/zfa_context.dart (8.0.0-dev.72):
   ZfaContext (referenced)
-package:zuraffa_core/src/runtime/failure/app_failure.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/runtime/failure/app_failure.dart (8.0.0-dev.72):
   AppFailure (referenced)
-package:zuraffa_core/src/runtime/failure/result.dart (^8.0.0-dev.68):
+package:zuraffa_core/src/runtime/failure/result.dart (8.0.0-dev.72):
   Result (referenced)
