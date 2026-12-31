@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
@@ -65,9 +63,28 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     return value;
   }
 
-  /// Deep equality for JSON-ish maps (`Map` `==` is identity).
-  static bool _sameJson(Object? a, Object? b) =>
-      const JsonEncoder().convert(a) == const JsonEncoder().convert(b);
+  /// Structural equality for JSON-ish values: order-independent over `Map` and
+  /// `List`, so a registration read back from disk with identical content in a
+  /// different key order still compares equal (fix #161 — the rollback guard
+  /// must not skip a rollback over an encoder's key order).
+  static bool _sameJson(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_sameJson(a[key], b[key])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameJson(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
 
   Map<String, Object?> _registrations(Map<String, Object?> document) =>
       _copyIdMap(document, 'registrations');
@@ -115,18 +132,60 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         'backoffPolicy': schedule.backoffPolicy.index,
       };
 
-  static ZfaBackgroundSchedule _scheduleFromJson(Map<String, Object?> json) =>
-      ZfaBackgroundSchedule(
-        id: json['id']! as String,
-        taskName: json['taskName']! as String,
-        interval: Duration(milliseconds: json['intervalMs']! as int),
-        initialDelay: Duration(milliseconds: json['initialDelayMs']! as int),
-        requiresNetwork: json['requiresNetwork']! as bool,
-        requiresUnmetered: json['requiresUnmetered']! as bool,
-        requiresCharging: json['requiresCharging']! as bool,
-        backoffPolicy:
-            ZfaBackgroundBackoffPolicy.values[json['backoffPolicy']! as int],
+  static ZfaBackgroundSchedule _scheduleFromJson(Map<String, Object?> json) {
+    final backoffIndex = _requireInt(json, 'backoffPolicy');
+    if (backoffIndex < 0 ||
+        backoffIndex >= ZfaBackgroundBackoffPolicy.values.length) {
+      throw FormatException(
+        'field "backoffPolicy" must be an index in '
+        '0..${ZfaBackgroundBackoffPolicy.values.length - 1}, '
+        'got $backoffIndex',
       );
+    }
+    return ZfaBackgroundSchedule(
+      id: _requireString(json, 'id'),
+      taskName: _requireString(json, 'taskName'),
+      interval: Duration(milliseconds: _requireInt(json, 'intervalMs')),
+      initialDelay: Duration(milliseconds: _requireInt(json, 'initialDelayMs')),
+      requiresNetwork: _requireBool(json, 'requiresNetwork'),
+      requiresUnmetered: _requireBool(json, 'requiresUnmetered'),
+      requiresCharging: _requireBool(json, 'requiresCharging'),
+      backoffPolicy: ZfaBackgroundBackoffPolicy.values[backoffIndex],
+    );
+  }
+
+  static String _requireString(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! String) {
+      throw FormatException(
+        'field "$key" must be a String, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static int _requireInt(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! int) {
+      throw FormatException(
+        'field "$key" must be an int, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static bool _requireBool(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! bool) {
+      throw FormatException(
+        'field "$key" must be a bool, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
 
   BackgroundScheduleDesc _desc(ZfaBackgroundSchedule schedule) =>
       BackgroundScheduleDesc(
@@ -337,7 +396,11 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       final registrations = _registrations(document);
       final schedules =
           registrations.values
-              .map((json) => _scheduleFromJson(json as Map<String, Object?>))
+              .map(
+                (json) => _scheduleFromJson(
+                  _requireMapEntry(json, 'registrations entry'),
+                ),
+              )
               .toList()
             ..sort((left, right) => left.id.compareTo(right.id));
       return Ok<List<ZfaBackgroundSchedule>, AppFailure>(
@@ -424,12 +487,22 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
   static int _attemptsOf(Map<String, Object?> ledger, String taskId) {
     final entry = ledger[taskId];
     if (entry is! Map<String, Object?>) return 0;
-    return (entry['attempts'] as int?) ?? 0;
+    final raw = entry['attempts'];
+    if (raw == null) return 0;
+    if (raw is int) return raw;
+    throw FormatException(
+      'field "attempts" must be an int, got ${raw.runtimeType}',
+    );
   }
 
   static bool _parkedOf(Map<String, Object?> ledger, String taskId) {
     final entry = ledger[taskId];
     if (entry is! Map<String, Object?>) return false;
-    return (entry['parked'] as bool?) ?? false;
+    final raw = entry['parked'];
+    if (raw == null) return false;
+    if (raw is bool) return raw;
+    throw FormatException(
+      'field "parked" must be a bool, got ${raw.runtimeType}',
+    );
   }
 }
