@@ -34,8 +34,10 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 
 This package re-exports `zuraffa_core/zuraffa_core.dart`. The retired `zuraffa`
 umbrella package is not needed and should not be added: everything the facade
-provides — the Layer 3 bridges, the Navigator 2.0 router seam, and the testing
-barrel — is reachable from the single facade import above.
+provides — the Layer 3 bridges and the Navigator 2.0 router seam — is reachable
+from the single facade import above. The testing barrel is a separate entry
+point (`package:zuraffa_flutter/zuraffa_flutter_testing.dart`); the helpers it
+exports are not re-exported by the main barrel.
 
 ---
 
@@ -54,18 +56,18 @@ for the subtree it mounts. Grouped by responsibility:
 | `ControlledWidget<C>` | Exposes a `ZfaController` through `of` / `dispatch` and rebuilds on its state changes; `.create` owns the controller, `.value` borrows one |
 | `ZfaScope<T>` | A minimal typed `InheritedWidget` (`of` / `maybeOf`) with no `provider` or `get_it` dependency |
 | `ZfaSignalBuilder<T>` | Subscribes to a `ZfaSignal` or `ZfaComputed` and rebuilds only the subtree its builder returns |
-| `ZfaStoreQueryBuilder` | Derives a `ZfaSignal` from a store query and rebuilds when the underlying state changes |
-| `ZfaComputeBuilder` | Rebuilds when a computed derivation's inputs change, without a manual signal subscription |
+| `ZfaStoreQueryBuilder` | Subscribes to `ZfaStoreAdapter.watch` and hands the builder an `AsyncSlice<List<T>>` of the matching entities |
+| `ZfaComputeBuilder` | Runs `work` with `input` on a `ZfaComputePool` and rebuilds the builder with the resulting `AsyncSnapshot` |
 
 ### Runtime / Resilience
 
 | Widget | Purpose |
 | --- | --- |
 | `ZuraffaAppRunner` | Boots the app: awaits `bootstrap`, mounts the `ZfaContainer` scope, then the router seam or builder (the file also exports `ZfaXrayUiRegistrar`, the neutral X-Ray UI attach point) |
-| `ZfaAppLifecycleBridge` | Hooks the Flutter lifecycle (resume / pause / detach) and forwards lifecycle events to the core |
+| `ZfaAppLifecycleBridge` | Calls `onPause` for paused/detached and handles exit requests; it does not forward resume events to core, so consumers needing resume handling implement it separately |
 | `ZfaAppVersionGate` | Gates the UI on the app's current version against a minimum supported version |
 | `ZfaConnectivityBanner` | Observes connectivity changes and surfaces a banner/builder while offline |
-| `ZfaFlightRecorderTrigger` | Records a flight-recorder sample when a trigger condition fires |
+| `ZfaFlightRecorderTrigger` | Hooks `FlutterError.onError` while mounted and records each Flutter error as a failure; it has no configurable trigger condition |
 | `ZfaReactionListener` | Listens for core reactions and runs a callback / side effect in response |
 | `FlutterUncaughtErrorBridge` | Funnels `FlutterError.onError` and `PlatformDispatcher.onError` into `AppFailure` while mounted, restoring both on teardown |
 | `ZfaFeatureFlagBuilder` | Resolves a feature flag and rebuilds its builder when the flag value changes |
@@ -82,7 +84,7 @@ for the subtree it mounts. Grouped by responsibility:
 
 | Widget | Purpose |
 | --- | --- |
-| `ZfaFormField` | A form field that exposes its `ZfaViolationScope` to descendants |
+| `ZfaFormField` | A form field that resolves the nearest ancestor `ZfaViolationScope` for its field; it does not expose a scope to descendants, and a missing scope can leave the field without a violation |
 | `ZfaIntentShortcuts` | Registers intent shortcuts and dispatches them through the core intent layer |
 | `ZfaPlatformMenuBar` | A declarative platform menu bar (`ZfaMenuEntry` entries, optional submenus) |
 | `ZfaWindowScope` | Scopes window / desktop context for the subtree |
@@ -130,8 +132,9 @@ from the main barrel `lib/zuraffa_flutter.dart`:
 - `ZfaRouterDelegate` — the `RouterDelegate` that builds and restores the
   navigation stack; it mixes in `ChangeNotifier` so `Router` follows it.
 - `ZfaDestination` — a single navigation destination (a page / route binding).
-- `ZfaTabShellNavigator` — a tab shell navigator composing multiple
-  `ZfaDestination` shells under one `Navigator`.
+- `ZfaTabShellNavigator` — a tab shell navigator that accepts `ZfaTabDestination`
+  entries and builds a separate `Navigator` per tab (one back stack each), not
+  multiple `ZfaDestination` shells under one `Navigator`.
 - `ZfaDeepLinkBuffer` — buffers deep-link route information and replays it once
   the router is mounted.
 
@@ -147,11 +150,13 @@ import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 entry point (generated, not hand-edited). It exports the testing helpers under
 `lib/src/testing/`:
 
-- `hydrate_facet` — hydrates a facade instance for tests
-- `zfa_e2e_driver` — end-to-end driver
-- `zfa_flutter_xray_driver` — X-Ray driver
-- `zfa_vm_service_e2e_driver` — VM-service end-to-end driver
-- `zfa_widget_e2e_driver` — widget end-to-end driver
+- `HydrateFacet` — builds a durable facet-refresh task (persisted, retried,
+  resumable by the task runner); it is not a facade-instance helper — await it
+  via `ZfaE2eDriver.waitForTaskIdle(taskName: 'HydrateFacet')`
+- `ZfaE2eDriver` — end-to-end driver interface
+- `ZfaFlutterXrayDriver` — X-Ray driver
+- `ZfaVmServiceE2eDriver` — VM-service end-to-end driver
+- `ZfaWidgetE2eDriver` — widget end-to-end driver
 
 ```dart
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
