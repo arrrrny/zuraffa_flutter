@@ -369,6 +369,39 @@ void main() {
       expect(storage.read(), <String, Object?>{});
     });
 
+    test('20 rapid back-to-back writes leave no temp files and the last reads back', () async {
+      final storage = JsonFileBackgroundStorage(tempDir.path);
+      for (var i = 0; i < 20; i++) {
+        storage.write(<String, Object?>{'seq': i, 'payload': 'x' * 64});
+      }
+      expect(storage.read(), {'seq': 19, 'payload': 'x' * 64});
+      expect(
+        tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+        isEmpty,
+        reason: 'no leftover .tmp files after rapid writes',
+      );
+    });
+
+    test(
+      'a write whose rename fails removes the temp file and rethrows',
+      () async {
+        // _file.path is an existing directory, so the final renameSync over it
+        // cannot succeed: the temp must still be cleaned up and the original
+        // failure rethrown.
+        Directory('${tempDir.path}/zuraffa_background.json').createSync();
+        final storage = JsonFileBackgroundStorage(tempDir.path);
+        expect(
+          () => storage.write(<String, Object?>{'a': 1}),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(
+          tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+          isEmpty,
+          reason: 'the failed write left a temp file behind',
+        );
+      },
+    );
+
     test(
       'read() returns empty instead of throwing when the document exists but is '
       'unreadable (FileSystemException)',
@@ -387,6 +420,189 @@ void main() {
           <String, Object?>{},
           reason: 'an existing-but-unreadable document must not throw',
         );
+      },
+    );
+  });
+
+  group('malformed _handleCall payloads throw PlatformException(BAD_ARGS) without invoking handlers', () {
+    test(
+      'reportOutcome with non-map arguments throws BAD_ARGS, no onRunOutcome',
+      () async {
+        final channel = _MockMethodChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+        var invoked = 0;
+        platform.onRunOutcome = (id, outcome) => invoked++;
+        await platform.initialize();
+
+        await expectLater(
+          channel.incomingHandler!(MethodCall('reportOutcome', 'not-a-map')),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+          ),
+        );
+        expect(invoked, 0);
+      },
+    );
+
+    test('reportOutcome missing id throws BAD_ARGS, no onRunOutcome', () async {
+      final channel = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      var invoked = 0;
+      platform.onRunOutcome = (id, outcome) => invoked++;
+      await platform.initialize();
+
+      await expectLater(
+        channel.incomingHandler!(MethodCall('reportOutcome', {'outcome': 0})),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+        ),
+      );
+      expect(invoked, 0);
+    });
+
+    test(
+      'reportOutcome out-of-range outcome throws BAD_ARGS, no onRunOutcome',
+      () async {
+        final channel = _MockMethodChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+        var invoked = 0;
+        platform.onRunOutcome = (id, outcome) => invoked++;
+        await platform.initialize();
+
+        await expectLater(
+          channel.incomingHandler!(
+            MethodCall('reportOutcome', {'id': 't1', 'outcome': -1}),
+          ),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+          ),
+        );
+        await expectLater(
+          channel.incomingHandler!(
+            MethodCall('reportOutcome', {'id': 't1', 'outcome': 999}),
+          ),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+          ),
+        );
+        expect(invoked, 0);
+      },
+    );
+
+    test('runWork missing taskName throws BAD_ARGS, no onRunWork', () async {
+      final channel = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      var invoked = 0;
+      platform.onRunWork = (id, name) => invoked++;
+      await platform.initialize();
+
+      await expectLater(
+        channel.incomingHandler!(MethodCall('runWork', {'id': 't1'})),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+        ),
+      );
+      expect(invoked, 0);
+    });
+
+    test(
+      'runWork with non-map arguments throws BAD_ARGS, no onRunWork',
+      () async {
+        final channel = _MockMethodChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+        var invoked = 0;
+        platform.onRunWork = (id, name) => invoked++;
+        await platform.initialize();
+
+        await expectLater(
+          channel.incomingHandler!(MethodCall('runWork', ['not', 'a', 'map'])),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'BAD_ARGS'),
+          ),
+        );
+        expect(invoked, 0);
+      },
+    );
+
+    test('a valid reportOutcome invokes onRunOutcome (control)', () async {
+      final channel = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      final seen = <String>[];
+      platform.onRunOutcome = (id, outcome) => seen.add('$id/${outcome.name}');
+      await platform.initialize();
+
+      await channel.incomingHandler!(
+        MethodCall('reportOutcome', {'id': 't1', 'outcome': 0}), // completed
+      );
+      expect(seen, ['t1/completed']);
+    });
+
+    test('a valid runWork invokes onRunWork (control)', () async {
+      final channel = _MockMethodChannel(
+        MethodChannelZfaBackgroundPlatform.channelName,
+      );
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      final seen = <String>[];
+      platform.onRunWork = (id, name) {
+        seen.add('$id/$name');
+        return 0;
+      };
+      await platform.initialize();
+
+      await channel.incomingHandler!(
+        MethodCall('runWork', {'id': 't1', 'taskName': 'sync-outbox'}),
+      );
+      expect(seen, ['t1/sync-outbox']);
+    });
+  });
+
+  group('epoch file atomicity (temp+rename leaves zero orphan .tmp)', () {
+    test(
+      'scheduling leaves zero orphan .tmp files and a valid epochs file',
+      () async {
+        final channel = _MockMethodChannel(
+          MethodChannelZfaBackgroundPlatform.channelName,
+        );
+        final subject = await ZfaBackground.create(
+          appDataDirectory: tempDir.path,
+          channel: channel,
+        );
+        for (var i = 0; i < 3; i++) {
+          await subject.schedulePeriodic(
+            ZfaBackgroundSchedule(
+              id: 't$i',
+              taskName: 'sync-outbox',
+              interval: const Duration(minutes: 15),
+            ),
+            ZfaContext.root(),
+          );
+        }
+
+        final tmpFiles = tempDir
+            .listSync()
+            .where((f) => f.path.endsWith('.tmp'))
+            .toList();
+        expect(tmpFiles, isEmpty, reason: 'no orphan .tmp after scheduling');
+
+        final epochsFile = File(
+          '${tempDir.path}/zuraffa_background_epochs.json',
+        );
+        expect(epochsFile.existsSync(), true);
+        final decoded =
+            jsonDecode(epochsFile.readAsStringSync()) as Map<String, Object?>;
+        expect(decoded.keys.toSet(), {'t0', 't1', 't2'});
       },
     );
   });

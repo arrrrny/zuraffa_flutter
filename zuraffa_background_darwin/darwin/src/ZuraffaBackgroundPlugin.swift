@@ -31,7 +31,7 @@ import UIKit
 /// the registry/ledger; this target places/removes the OS registration and
 /// reports outcomes.
 public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
-  private var channel: FlutterMethodChannel?
+  internal var channel: FlutterMethodChannel?
   private var workHandler: ((_ taskId: String, _ taskName: String) -> Int)?
   // id -> the live OS request/handle (observed by the Darwin test suite).
   internal var periodicTasks: [String: Any] = [:]
@@ -222,19 +222,23 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Ack-aware outcome reporting (fix #6): invokes the channel with a result
-  /// callback and reports whether the Dart ledger acknowledged the write, so
-  /// the caller completes the wakeup only after the ledger recorded it and can
-  /// retry when it did not. The Dart side acks (success) after recording and
-  /// errors (non-ack) if the ledger write threw; a stale report is acked but
-  /// not recorded. Non-ack => the caller retries/defers rather than completing
-  /// as success.
-  private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
-// Main-queue dispatch: Flutter's platform-channel threading contract.
+  /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
+  /// result callback on the MAIN queue — Flutter's platform-channel threading
+  /// contract; the wakeup handlers run on the OS/task queue — and reports
+  /// whether the Dart ledger acknowledged the write, so the caller completes
+  /// the wakeup only after the ledger recorded it and can retry when it did
+  /// not. The Dart side acks (success) after recording and errors (non-ack)
+  /// if the ledger write threw; a stale report is acked but not recorded. A
+  /// non-ack (including `FlutterMethodNotImplemented`) => the caller
+  /// retries/defers rather than completing as success.
+  internal func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
+    // Main-queue dispatch: Flutter's platform-channel threading contract
+    // (fix #182 — the wakeup handlers run off-main; invoking the channel off
+    // main violates the contract). Mirrors the existing `reportOutcome` dispatch.
     DispatchQueue.main.async {
       guard let target = routingChannel(for: taskId) else { completion(false); return }
       target.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
-        completion(!(result is NSError))
+        completion(Self.isAckedResult(result))
       }
     }
   }

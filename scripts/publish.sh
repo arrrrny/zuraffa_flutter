@@ -116,6 +116,12 @@ trap cleanup EXIT
 # ---------------------------------------------------------------
 echo "== version sync =="
 sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.yaml.bak
+# The facade depends on `zuraffa_core` through a RANGE floor; bump the floor
+# too. A release that leaves the old floor in place fails the Step 3a pin check
+# and ships a tree that cannot resolve the new core.
+sed -i.bak -E "s|^(  zuraffa_core: '>=)[0-9A-Za-z.-]+( <9\.0\.0')|\1$VERSION\2|" pubspec.yaml && rm -f pubspec.yaml.bak
+grep -qF "  zuraffa_core: '>=$VERSION <9.0.0'" pubspec.yaml \
+    || { echo "publish: root zuraffa_core floor rewrite failed: expected '>=$VERSION <9.0.0'" >&2; exit 1; }
 # The facade now depends on `zuraffa_core` directly (issue #1959), so the
 # emitted pubspec carries the kernel range pin; the emitter owns that line.
 # Also bump the federated background packages and their zuraffa_core pins so a
@@ -127,15 +133,22 @@ for pkg in zuraffa_background zuraffa_background_android zuraffa_background_darw
     sed -i.bak -E "s/^version: .*/version: $VERSION/" "$f" && rm -f "$f.bak"
     # Only packages that declare zuraffa_core carry a pin; android/darwin do not.
     if grep -qE "^  zuraffa_core:" "$f"; then
-        # Replace the whole constraint (caret- or range-prefixed) with the exact
-        # version, and fail loudly if the rewrite did not land.
-        sed -i.bak -E "s|^(  zuraffa_core: ).*$|\1$VERSION|" "$f" && rm -f "$f.bak"
-        grep -qxF "  zuraffa_core: $VERSION" "$f" \
+        # Preserve the caret when the pin has one and update the version; fail
+        # loudly if the rewrite did not land.
+        sed -i.bak -E "s|^(  zuraffa_core: \^?)[0-9A-Za-z.-]+|\1$VERSION|" "$f" && rm -f "$f.bak"
+        grep -qE "^  zuraffa_core: \^?${VERSION}$" "$f" \
             || { echo "publish: pin rewrite failed in $f: zuraffa_core is not $VERSION" >&2; exit 1; }
     else
         echo "publish: $pkg declares no zuraffa_core dependency, no pin to rewrite"
     fi
 done
+# The verification harness, the darwin podspec and the android build.gradle
+# carry the release version too — a release that misses them ships a
+# mixed-version tree (fix: the version sync covered only the root pubspec and
+# the federated packages; the mono-version policy requires all of them).
+sed -i.bak -E "s/^version: .*/version: $VERSION/" verification/pubspec.yaml && rm -f verification/pubspec.yaml.bak
+sed -i.bak -E "s|^([[:space:]]*s\.version = ')[^']*(')|\1$VERSION\2|" zuraffa_background_darwin/darwin/zuraffa_background_darwin.podspec && rm -f zuraffa_background_darwin/darwin/zuraffa_background_darwin.podspec.bak
+sed -i.bak -E "s|^([[:space:]]*version = \")[^\"]*(\")|\1$VERSION\2|" zuraffa_background_android/android/build.gradle && rm -f zuraffa_background_android/android/build.gradle.bak
 sed -i.bak -E "s|(zuraffa_flutter: \^)[0-9A-Za-z.-]+|\1$VERSION|" README.md && rm -f README.md.bak
 if ! grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md; then
     DATE="$(date +%Y-%m-%d)"
@@ -148,9 +161,11 @@ fi
 # the clone, and again on verification/ inside CI): a rewritten pin that the
 # locks do not resolve fails the gate AFTER the refs exist. Resolve now, before
 # the commit, so a bad pin dies here with nothing to clean up.
-echo "== resolve (root + verification) =="
+echo "== resolve (workspace) =="
+# verification declares `resolution: workspace`; the root resolves the whole
+# workspace, so a separate `cd verification && flutter pub get` is redundant
+# (there is no verification/pubspec.lock).
 flutter pub get
-(cd verification && flutter pub get)
 git --no-pager diff --stat
 
 # ---------------------------------------------------------------
@@ -187,11 +202,29 @@ grep -qE "zuraffa_flutter: \^$VERSION" README.md \
     || { echo "publish: version-sync failed: README's install snippet is not ^$VERSION" >&2; exit 1; }
 grep -qE "^## \[?$VERSION\]?($| )" CHANGELOG.md \
     || { echo "publish: version-sync failed: CHANGELOG has no $VERSION entry" >&2; exit 1; }
-echo "version-sync: OK (pubspec, zuraffa_core pin, README, CHANGELOG all read $VERSION)"
+# The federated background packages, the verification harness, the darwin
+# podspec and the android build.gradle must all read $VERSION too — a release
+# that misses one ships a mixed-version tree (fix: the version sync covered
+# only the root pubspec; the mono-version policy requires every package).
+for pkg in zuraffa_background zuraffa_background_android zuraffa_background_darwin zuraffa_background_platform_interface; do
+    grep -qE "^version: ${VERSION}$" "$pkg/pubspec.yaml" \
+        || { echo "publish: version-sync failed: $pkg/pubspec.yaml does not read $VERSION" >&2; exit 1; }
+    if grep -qE "^  zuraffa_core:" "$pkg/pubspec.yaml"; then
+        grep -qE "^  zuraffa_core: \^?${VERSION}$" "$pkg/pubspec.yaml" \
+            || { echo "publish: version-sync failed: $pkg/pubspec.yaml's zuraffa_core pin is not $VERSION" >&2; exit 1; }
+    fi
+done
+grep -qE "^version: ${VERSION}$" verification/pubspec.yaml \
+    || { echo "publish: version-sync failed: verification/pubspec.yaml does not read $VERSION" >&2; exit 1; }
+grep -qE "^[[:space:]]*s\.version = '${VERSION}'$" zuraffa_background_darwin/darwin/zuraffa_background_darwin.podspec \
+    || { echo "publish: version-sync failed: zuraffa_background_darwin.podspec does not read $VERSION" >&2; exit 1; }
+grep -qE "^[[:space:]]*version = \"${VERSION}\"$" zuraffa_background_android/android/build.gradle \
+    || { echo "publish: version-sync failed: zuraffa_background_android/android/build.gradle does not read $VERSION" >&2; exit 1; }
+echo "version-sync: OK (pubspec, zuraffa_core pins, background packages, verification, podspec, build.gradle, README, CHANGELOG all read $VERSION)"
 
 # Step 3b: format gate FIRST, with no package resolution in the clone.
 echo "== format (unresolved, as CI sees it) =="
-dart format --output=none --set-exit-if-changed lib verification
+dart format --output=none --set-exit-if-changed lib test verification zuraffa_background zuraffa_background_platform_interface zuraffa_background_android zuraffa_background_darwin
 
 # Step 3c: enforce the committed lockfile.
 # flutter 3.50's root `--enforce-lockfile` cascades into the gitignored
