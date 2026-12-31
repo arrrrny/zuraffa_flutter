@@ -10,6 +10,14 @@
 //
 // Hand-written regression test (not codegen output): fails on the pre-fix
 // generated widgets, passes on the fixed ones.
+//
+// Isolation (per the CodeRabbit finding on this PR): each host holds its
+// bridge widget instance constant, so the mutation pump's parent rebuild skips
+// the bridge element and the bridge's only update path is its effect callback.
+// A test that rebuilt the bridge through the parent could still pass with the
+// deferral dropped — the parent re-ran the bridge build and re-read current
+// state — so the deferral is now what the assertion proves: drop it and the
+// bridge stays stale and this test fails.
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,64 +71,99 @@ class _GateMutator extends StatelessWidget {
   }
 }
 
-class _ConnectivityHost extends StatelessWidget {
+class _ConnectivityHost extends StatefulWidget {
   final ZfaConnectivityService service;
   final bool mutate;
   const _ConnectivityHost({required this.service, required this.mutate});
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: Column(
-      children: [
-        if (mutate) _ConnectivityMutator(service: service),
-        ZfaConnectivityBanner(service: service),
-      ],
-    ),
-  );
+  State<_ConnectivityHost> createState() => _ConnectivityHostState();
 }
 
-class _FlagHost extends StatelessWidget {
+class _ConnectivityHostState extends State<_ConnectivityHost> {
+  // Held identical across the mutation pump so the parent's rebuild skips the
+  // bridge element: only the bridge's effect callback can update it.
+  late final ZfaConnectivityBanner _banner = ZfaConnectivityBanner(
+    service: widget.service,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          if (widget.mutate) _ConnectivityMutator(service: widget.service),
+          _banner,
+        ],
+      ),
+    );
+  }
+}
+
+class _FlagHost extends StatefulWidget {
   final FeatureFlagService service;
   final bool mutate;
   const _FlagHost({required this.service, required this.mutate});
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: Column(
-      children: [
-        if (mutate) _FlagMutator(service: service),
-        ZfaFeatureFlagBuilder(
-          service: service,
-          flag: 'feature_x',
-          orElse: false,
-          builder: (context, value) => Text('flag=$value'),
-        ),
-      ],
-    ),
-  );
+  State<_FlagHost> createState() => _FlagHostState();
 }
 
-class _GateHost extends StatelessWidget {
+class _FlagHostState extends State<_FlagHost> {
+  // Held identical across the mutation pump so the parent's rebuild skips the
+  // bridge element: only the bridge's effect callback can update it.
+  late final ZfaFeatureFlagBuilder _builder = ZfaFeatureFlagBuilder(
+    service: widget.service,
+    flag: 'feature_x',
+    orElse: false,
+    builder: (context, value) => Text('flag=$value'),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          if (widget.mutate) _FlagMutator(service: widget.service),
+          _builder,
+        ],
+      ),
+    );
+  }
+}
+
+class _GateHost extends StatefulWidget {
   final AppVersionGateService gate;
   final bool mutate;
   const _GateHost({required this.gate, required this.mutate});
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: Column(
-      children: [
-        if (mutate) _GateMutator(gate: gate),
-        ZfaAppVersionGate(
-          gate: gate,
-          child: const Text('allowed'),
-          blocked: (context, status) => const Text('blocked'),
-        ),
-      ],
-    ),
+  State<_GateHost> createState() => _GateHostState();
+}
+
+class _GateHostState extends State<_GateHost> {
+  // Held identical across the mutation pump so the parent's rebuild skips the
+  // bridge element: only the bridge's effect callback can update it.
+  late final ZfaAppVersionGate _gate = ZfaAppVersionGate(
+    gate: widget.gate,
+    child: const Text('allowed'),
+    blocked: (context, status) => const Text('blocked'),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          if (widget.mutate) _GateMutator(gate: widget.gate),
+          _gate,
+        ],
+      ),
+    );
+  }
 }
 
 void main() {
