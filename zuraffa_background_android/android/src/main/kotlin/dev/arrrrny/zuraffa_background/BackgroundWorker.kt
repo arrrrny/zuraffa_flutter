@@ -11,11 +11,12 @@ import java.util.concurrent.TimeUnit
  * zik_zak's `DwsBackgroundGraph`) and reports the outcome back to Dart over the
  * method channel so the adapter's checkpoint ledger records it.
  *
- * When no work hook is installed (the plugin is used for scheduling only), the
- * wakeup reports `checkpointedForForeground`: the task is parked with its
- * checkpoint intact and no retry burned, so the foreground tier resumes it. A
- * background wakeup that the app has not hooked work for must not burn the
- * retry budget.
+ * When no work hook is installed but a Flutter engine is attached (the plugin
+ * is used for scheduling only), the wakeup reports `checkpointedForForeground`:
+ * the task is parked with its checkpoint intact and no retry burned, so the
+ * foreground tier resumes it. With no engine and no work hook,
+ * `resolveOutcome` returns null and the worker requeues instead, consuming the
+ * retry budget so the wakeup replays once an engine is available.
  */
 internal class BackgroundWorker(
   context: Context,

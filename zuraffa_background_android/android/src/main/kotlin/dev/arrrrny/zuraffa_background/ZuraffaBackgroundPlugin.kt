@@ -19,9 +19,12 @@ import java.util.concurrent.TimeUnit
  *
  * The work hook (`workHandler`) is an optional native fast path; when unset
  * the Dart `runWork` entrypoint runs the app's work (fix: a reachable work
- * hook). With neither, the wakeup parks for the foreground tier without
- * burning the retry budget. Outcomes are delivered on the Android main thread
- * and the WorkManager Operation is observed before the channel answers.
+ * hook). With neither an engine nor a hook, `resolveOutcome` returns null and
+ * the worker requeues, consuming the retry budget so the wakeup replays once
+ * an engine is available; with an engine and no hook, the wakeup parks for
+ * the foreground tier without burning the retry budget. Outcomes are delivered
+ * on the Android main thread and the WorkManager Operation is observed before
+ * the channel answers.
  */
 class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private lateinit var channel: MethodChannel
@@ -35,7 +38,9 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// The integration hook: runs the background work for a wakeup and answers
     /// a BackgroundRunOutcomeWire index. Set by the application. When unset,
     /// the Dart `runWork` entrypoint runs the app's work (fix: reachable work
-    /// hook); with neither, the wakeup parks for the foreground tier.
+    /// hook); with neither an engine nor a hook, `resolveOutcome` returns null
+    /// and the worker requeues (consuming the retry budget) so the wakeup
+    /// replays once an engine is available.
     @Volatile
     var workHandler: ((taskId: String, taskName: String) -> Int)? = null
 
