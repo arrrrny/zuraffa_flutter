@@ -1,6 +1,7 @@
 import 'package:test/test.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
 import 'package:zuraffa_core/durable.dart';
+import 'package:zuraffa_core/runtime.dart';
 
 /// An in-memory platform that succeeds, so the adapter's ledger path is what
 /// the assertions exercise.
@@ -28,6 +29,33 @@ class _MemoryStorage implements BackgroundStorage {
 
   @override
   Map<String, Object?> read() => _doc;
+
+  @override
+  Map<String, Object?>? readOrNull() => _doc;
+
+  @override
+  void write(Map<String, Object?> document) => _doc = document;
+}
+
+/// A storage whose reads fail on demand (unreadable/corrupt document), so the
+/// adapter's mutation gate can be exercised in isolation. Its [read] still
+/// mimics the old swallowing behavior (empty map) — the adapter must use
+/// [readOrNull] to see the failure and refuse to write.
+class _FailingReadStorage implements BackgroundStorage {
+  _FailingReadStorage(this._doc);
+
+  Map<String, Object?> _doc;
+  bool failReads = false;
+
+  /// The backing document, independent of the read failure mode — the test
+  /// inspects this to prove the adapter did not rewrite it.
+  Map<String, Object?> backing() => _doc;
+
+  @override
+  Map<String, Object?> read() => failReads ? <String, Object?>{} : _doc;
+
+  @override
+  Map<String, Object?>? readOrNull() => failReads ? null : _doc;
 
   @override
   void write(Map<String, Object?> document) => _doc = document;
@@ -80,4 +108,116 @@ void main() {
       expect(subject.isParkedForForeground('t1'), isFalse);
     });
   });
+
+  group(
+    'a failed read must not erase the document (issue #220, adapter gate)',
+    () {
+      late _FailingReadStorage storage;
+      late BackgroundSchedulerAdapter subject;
+      final context = ZfaContext.root();
+
+      setUp(() {
+        storage = _FailingReadStorage(<String, Object?>{
+          'registrations': <String, Object?>{
+            'keep': <String, Object?>{'id': 'keep', 'taskName': 'keep_task'},
+          },
+          'ledger': <String, Object?>{},
+        });
+        subject = BackgroundSchedulerAdapter(
+          platform: _OkPlatform(),
+          storage: storage,
+        );
+      });
+
+      test(
+        'scheduleOneOff after a failed read returns Err and keeps the document',
+        () async {
+          storage.failReads = true;
+          final result = await subject.scheduleOneOff(
+            const ZfaBackgroundSchedule(
+              id: 'new',
+              taskName: 'new_task',
+              interval: Duration(minutes: 1),
+            ),
+            context,
+          );
+          expect(result.isErr, isTrue);
+          final registrations =
+              storage.backing()['registrations'] as Map<String, Object?>;
+          expect(registrations.containsKey('keep'), isTrue);
+          expect(
+            registrations.containsKey('new'),
+            isFalse,
+            reason: 'nothing may be written after a failed read',
+          );
+        },
+      );
+
+      test(
+        'cancel after a failed read returns Err and keeps the document',
+        () async {
+          storage.failReads = true;
+          final result = await subject.cancel('keep', context);
+          expect(result.isErr, isTrue);
+          final registrations =
+              storage.backing()['registrations'] as Map<String, Object?>;
+          expect(registrations.containsKey('keep'), isTrue);
+        },
+      );
+
+      test('saveCheckpoint after a failed read skips the write', () {
+        storage.failReads = true;
+        subject.saveCheckpoint('keep', {'step': 1});
+        final ledger = storage.backing()['ledger'] as Map<String, Object?>;
+        expect(
+          ledger.containsKey('keep'),
+          isFalse,
+          reason:
+              'a checkpoint write derived from a failed read must not '
+              'erase the document',
+        );
+        expect(
+          (storage.backing()['registrations'] as Map<String, Object?>)
+              .containsKey('keep'),
+          isTrue,
+        );
+      });
+
+      test('recordRunOutcome after a failed read skips the write', () {
+        storage.failReads = true;
+        subject.recordRunOutcome(
+          'keep',
+          ZfaBackgroundRunOutcome.failedRetryable,
+        );
+        final ledger = storage.backing()['ledger'] as Map<String, Object?>;
+        expect(ledger.containsKey('keep'), isFalse);
+        expect(
+          (storage.backing()['registrations'] as Map<String, Object?>)
+              .containsKey('keep'),
+          isTrue,
+        );
+      });
+
+      test('when reads succeed the gate does not block: a schedule writes and '
+          'keeps the existing registration', () async {
+        final result = await subject.scheduleOneOff(
+          const ZfaBackgroundSchedule(
+            id: 'new',
+            taskName: 'new_task',
+            interval: Duration(minutes: 1),
+          ),
+          context,
+        );
+        expect(result.isOk, isTrue);
+        final registrations =
+            storage.backing()['registrations'] as Map<String, Object?>;
+        expect(registrations.containsKey('new'), isTrue);
+        expect(
+          registrations.containsKey('keep'),
+          isTrue,
+          reason: 'a successful read-modify-write must preserve existing data',
+        );
+      });
+    },
+  );
 }

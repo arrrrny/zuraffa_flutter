@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_background/zuraffa_background.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
-import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
 /// Direct 1:1 mirrored unit tests for the handwritten
@@ -82,21 +81,20 @@ void main() {
     });
   });
 
-  group('a failed read must not erase the existing document (issue #220)',
-      () {
+  group('a failed read must not erase the existing document (issue #220)', () {
     late Directory dir;
     late JsonFileBackgroundStorage storage;
     late BackgroundSchedulerAdapter adapter;
     final context = ZfaContext.root();
 
     /// The document file the storage owns, and a one-off schedule to place.
-    File _docFile() =>
+    File docFile() =>
         File('${dir.path}${Platform.pathSeparator}zuraffa_background.json');
-    ZfaBackgroundSchedule _schedule(String id) => ZfaBackgroundSchedule(
-          id: id,
-          taskName: 'task_$id',
-          interval: const Duration(minutes: 1),
-        );
+    ZfaBackgroundSchedule schedule(String id) => ZfaBackgroundSchedule(
+      id: id,
+      taskName: 'task_$id',
+      interval: const Duration(minutes: 1),
+    );
 
     setUp(() async {
       dir = await Directory.systemTemp.createTemp('zuraffa_220_');
@@ -112,31 +110,36 @@ void main() {
     });
 
     /// Places one schedule so the document exists and holds a registration.
-    Future<void> _seed() async {
-      final result = await adapter.scheduleOneOff(_schedule('seed'), context);
+    Future<void> seed() async {
+      final result = await adapter.scheduleOneOff(schedule('seed'), context);
       expect(result.isOk, isTrue, reason: 'the seed schedule must succeed');
     }
 
-    test('a corrupt document: scheduling returns Err and does not rewrite it',
-        () async {
-      await _seed();
-      final before = await _docFile().readAsStringSync();
+    test(
+      'a corrupt document: scheduling returns Err and does not rewrite it',
+      () async {
+        await seed();
 
-      _docFile().writeAsStringSync('{ this is not valid json');
+        docFile().writeAsStringSync('{ this is not valid json');
+        final tampered = docFile().readAsStringSync();
 
-      final result = await adapter.scheduleOneOff(_schedule('second'), context);
+        final result = await adapter.scheduleOneOff(
+          schedule('second'),
+          context,
+        );
 
-      expect(
-        result.isErr,
-        isTrue,
-        reason: 'a failed read must not silently reset the document',
-      );
-      expect(
-        await _docFile().readAsStringSync(),
-        before,
-        reason: 'the document must not be rewritten from a failed read',
-      );
-    });
+        expect(
+          result.isErr,
+          isTrue,
+          reason: 'a failed read must not silently reset the document',
+        );
+        expect(
+          docFile().readAsStringSync(),
+          tampered,
+          reason: 'the document must not be rewritten from a failed read',
+        );
+      },
+    );
 
     test('an unreadable (permissions) document: scheduling returns Err and '
         'does not rewrite it', () async {
@@ -144,53 +147,56 @@ void main() {
       // simulated there — skip rather than ship a false red/green.
       if (Process.runSync('id', ['-u']).stdout.trim() == '0') return;
 
-      await _seed();
-      final before = await _docFile().readAsStringSync();
+      await seed();
+      final before = docFile().readAsStringSync();
 
-      await Process.run('chmod', ['000', _docFile().path]);
+      await Process.run('chmod', ['000', docFile().path]);
 
-      final result = await adapter.scheduleOneOff(_schedule('second'), context);
+      final result = await adapter.scheduleOneOff(schedule('second'), context);
 
       expect(result.isErr, isTrue);
       // Restore readability and prove the bytes were not replaced.
-      await Process.run('chmod', ['600', _docFile().path]);
-      expect(await _docFile().readAsStringSync(), before);
+      await Process.run('chmod', ['600', docFile().path]);
+      expect(docFile().readAsStringSync(), before);
     });
 
-    test('a corrupt document: cancelling returns Err and does not rewrite it',
-        () async {
-      await _seed();
-      final before = await _docFile().readAsStringSync();
+    test(
+      'a corrupt document: cancelling returns Err and does not rewrite it',
+      () async {
+        await seed();
 
-      _docFile().writeAsStringSync('{ this is not valid json');
+        docFile().writeAsStringSync('{ this is not valid json');
+        final tampered = docFile().readAsStringSync();
 
-      final result = await adapter.cancel('seed', context);
+        final result = await adapter.cancel('seed', context);
 
-      expect(result.isErr, isTrue);
-      expect(await _docFile().readAsStringSync(), before);
-    });
+        expect(result.isErr, isTrue);
+        expect(docFile().readAsStringSync(), tampered);
+      },
+    );
 
     test('a corrupt document: saveCheckpoint does not rewrite it', () async {
-      await _seed();
-      final before = await _docFile().readAsStringSync();
+      await seed();
 
-      _docFile().writeAsStringSync('{ this is not valid json');
+      docFile().writeAsStringSync('{ this is not valid json');
+      final tampered = docFile().readAsStringSync();
 
       adapter.saveCheckpoint('seed', {'step': 1});
 
       expect(
-        await _docFile().readAsStringSync(),
-        before,
-        reason: 'a checkpoint write derived from a failed read must not '
+        docFile().readAsStringSync(),
+        tampered,
+        reason:
+            'a checkpoint write derived from a failed read must not '
             'erase the document',
       );
     });
 
     test('an absent document (never written) still schedules — absent is not '
         'a failed read', () async {
-      final result = await adapter.scheduleOneOff(_schedule('fresh'), context);
+      final result = await adapter.scheduleOneOff(schedule('fresh'), context);
       expect(result.isOk, isTrue);
-      expect(await _docFile().exists(), isTrue);
+      expect(await docFile().exists(), isTrue);
     });
   });
 }

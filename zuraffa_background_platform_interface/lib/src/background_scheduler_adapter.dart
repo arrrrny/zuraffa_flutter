@@ -42,6 +42,15 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   Map<String, Object?> _load() => _copyMap(_storage.read());
 
+  /// Reads the durable document, or null when the read failed (unreadable or
+  /// corrupt). A mutation must never write over a document it could not read:
+  /// the write would erase the existing registrations/checkpoint. An absent
+  /// document reads as an empty map (not null) and stays mutable.
+  Map<String, Object?>? _loadOrNull() {
+    final document = _storage.readOrNull();
+    return document == null ? null : _copyMap(document);
+  }
+
   void _save(Map<String, Object?> document) =>
       _storage.write(_copyMap(document));
 
@@ -253,7 +262,19 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     final Map<String, Object?> registrations;
     final Map<String, Object?>? previous;
     try {
-      document = _load();
+      final loaded = _loadOrNull();
+      if (loaded == null) {
+        // The read failed (unreadable/corrupt document): writing here would
+        // erase the existing registrations/checkpoint. Fail closed instead.
+        return Err<void, AppFailure>(
+          AppFailure.unexpected(
+            message:
+                'background storage unreadable; refusing to overwrite '
+                'the existing document',
+          ),
+        );
+      }
+      document = loaded;
       registrations = _registrations(document);
       // Keep the previous descriptor so a failed replacement restores it
       // instead of dropping the id (fix: restore the previous registration).
@@ -284,19 +305,25 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       // descriptor when the id existed, remove it only when this call created
       // it, and skip the rollback when the id now holds a newer registration.
       try {
-        final fresh = _load();
-        final freshRegistrations = _registrations(fresh);
-        if (_sameJson(
-          freshRegistrations[schedule.id],
-          _scheduleToJson(schedule),
-        )) {
-          if (previous != null) {
-            freshRegistrations[schedule.id] = previous;
-          } else {
-            freshRegistrations.remove(schedule.id);
+        final fresh = _loadOrNull();
+        if (fresh == null) {
+          // Cannot restore safely over a failed read; skipping the rollback
+          // keeps the existing document intact. The placement error is still
+          // reported below.
+        } else {
+          final freshRegistrations = _registrations(fresh);
+          if (_sameJson(
+            freshRegistrations[schedule.id],
+            _scheduleToJson(schedule),
+          )) {
+            if (previous != null) {
+              freshRegistrations[schedule.id] = previous;
+            } else {
+              freshRegistrations.remove(schedule.id);
+            }
+            fresh['registrations'] = freshRegistrations;
+            _save(fresh);
           }
-          fresh['registrations'] = freshRegistrations;
-          _save(fresh);
         }
       } on Object {
         // Placement already failed; a failed rollback must not mask it.
@@ -325,7 +352,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       );
     }
     try {
-      final document = _load();
+      final document = _loadOrNull();
+      if (document == null) {
+        // The read failed: writing here would erase the document. Fail closed.
+        return Err<void, AppFailure>(
+          AppFailure.unexpected(
+            message:
+                'background storage unreadable; refusing to overwrite '
+                'the existing document',
+          ),
+        );
+      }
       final registrations = _registrations(document);
       registrations.remove(taskId);
       document['registrations'] = registrations;
@@ -341,7 +378,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       // cancelling an unknown id is clean — so a persistent failure keeps the
       // Err contract and self-heals on the caller's retry.
       try {
-        final retryDocument = _load();
+        final retryDocument = _loadOrNull();
+        if (retryDocument == null) {
+          // The retry read failed: do not rewrite the document over it.
+          return Err<void, AppFailure>(
+            AppFailure.unexpected(
+              message:
+                  'background storage unreadable; refusing to overwrite '
+                  'the existing document',
+            ),
+          );
+        }
         final retryRegistrations = _registrations(retryDocument);
         retryRegistrations.remove(taskId);
         retryDocument['registrations'] = retryRegistrations;
@@ -422,7 +469,13 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   @override
   void saveCheckpoint(String taskId, Map<String, Object?> payload) {
-    final document = _load();
+    final loaded = _loadOrNull();
+    if (loaded == null) {
+      // The read failed: writing would erase the existing document. Skip the
+      // checkpoint write (fail closed) rather than replace the whole document.
+      return;
+    }
+    final document = loaded;
     final ledger = _ledger(document);
     // Deep snapshot: nested maps/lists are copied so a caller mutating the
     // payload afterwards cannot change what the ledger holds.
@@ -455,7 +508,13 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   @override
   void recordRunOutcome(String taskId, ZfaBackgroundRunOutcome outcome) {
-    final document = _load();
+    final loaded = _loadOrNull();
+    if (loaded == null) {
+      // The read failed: writing would erase the existing document. Skip the
+      // ledger write (fail closed) rather than replace the whole document.
+      return;
+    }
+    final document = loaded;
     final ledger = _ledger(document);
     final entry = <String, Object?>{
       'checkpoint': _ledgerCheckpoint(ledger, taskId),

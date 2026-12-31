@@ -26,6 +26,8 @@ class _ThrowingErrorStorage implements BackgroundStorage {
   @override
   Map<String, Object?> read() => throw Error();
   @override
+  Map<String, Object?>? readOrNull() => null; // a throwing read is a failure
+  @override
   void write(Map<String, Object?> document) => throw Error();
 }
 
@@ -38,6 +40,10 @@ class _WrongShapeStorage implements BackgroundStorage {
     'registrations': <String, Object?>{'t1': 7},
     'ledger': <String, Object?>{},
   };
+
+  @override
+  Map<String, Object?>? readOrNull() => read(); // readable, merely malformed
+
   @override
   void write(Map<String, Object?> document) {}
 }
@@ -59,6 +65,9 @@ class _RemovalBlipStorage implements BackgroundStorage {
     ),
     'ledger': Map<String, Object?>.of(_doc['ledger'] as Map<String, Object?>),
   };
+
+  @override
+  Map<String, Object?>? readOrNull() => read();
 
   @override
   void write(Map<String, Object?> document) {
@@ -116,6 +125,9 @@ class _ReversedKeyOrderStorage implements BackgroundStorage {
     'ledger': Map<String, Object?>.of(_doc['ledger'] as Map<String, Object?>),
   };
 
+  @override
+  Map<String, Object?>? readOrNull() => read();
+
   static Object? _reversedEntryKeys(Object? value) {
     if (value is Map<String, Object?>) {
       return <String, Object?>{
@@ -151,6 +163,9 @@ class _MemoryStorage implements BackgroundStorage {
   Map<String, Object?> read() => _doc;
 
   @override
+  Map<String, Object?>? readOrNull() => read();
+
+  @override
   void write(Map<String, Object?> document) => _doc = document;
 }
 
@@ -162,6 +177,9 @@ class _FixedDocumentStorage implements BackgroundStorage {
 
   @override
   Map<String, Object?> read() => _document;
+
+  @override
+  Map<String, Object?>? readOrNull() => read();
 
   @override
   void write(Map<String, Object?> document) {}

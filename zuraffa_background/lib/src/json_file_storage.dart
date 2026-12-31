@@ -22,26 +22,36 @@ class JsonFileBackgroundStorage implements BackgroundStorage {
   static int _nextTempSeq = 0;
 
   @override
-  Map<String, Object?> read() {
+  Map<String, Object?> read() => readOrNull() ?? <String, Object?>{};
+
+  /// Reads the document, distinguishing a failed read from an absent one.
+  ///
+  /// Returns the document when it could be read — an absent document reads as
+  /// an empty map, which is a legitimate empty document — and null when the
+  /// read failed: the file is unreadable (permission or I/O error) or corrupt
+  /// (not valid JSON). [read] stays non-throwing and maps a failed read and an
+  /// absent document both to an empty map for callers that only need the
+  /// value; callers that must not lose data use [readOrNull] and refuse to
+  /// write when it returns null, because writing a document derived from a
+  /// failed read would erase the existing registrations/checkpoint.
+  @override
+  Map<String, Object?>? readOrNull() {
     try {
       final decoded = jsonDecode(_file.readAsStringSync());
       return decoded is Map
           ? decoded.cast<String, Object?>()
           : <String, Object?>{};
     } on PathNotFoundException {
-      // The document is gone (never written, or removed between reads): start
-      // clean rather than crash the scheduler.
+      // The document is gone (never written, or removed between reads): a
+      // clean empty document — readable, not a failure.
       return <String, Object?>{};
     } on FileSystemException {
-      // Unreadable document (permission or I/O error): start clean rather than
-      // crash the scheduler; the OS registrations remain authoritative for
-      // wakeups and the next schedule re-persists a valid document.
-      return <String, Object?>{};
+      // Unreadable document (permission or I/O error): a FAILED read, not an
+      // absent one.
+      return null;
     } on FormatException {
-      // Corrupt or hand-edited document: start clean rather than crash the
-      // scheduler; the OS registrations remain authoritative for wakeups and
-      // the next schedule re-persists a valid document.
-      return <String, Object?>{};
+      // Corrupt or hand-edited document: a FAILED read, not an absent one.
+      return null;
     }
   }
 
