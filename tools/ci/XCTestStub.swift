@@ -11,8 +11,8 @@
 // Surface covered: XCTestCase plus the six assertions used by
 // ZuraffaBackgroundPluginRegistrationGateTests.swift.
 
-public class XCTestCase {
-  public init() {}
+open class XCTestCase {
+  open init() {}
 }
 
 public func XCTAssertNotNil<T>(
