@@ -227,6 +227,17 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+  /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
+  /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
+  /// Dart side did not implement `reportOutcome` — treating that sentinel as
+  /// an ack would drop failed checkpoints and complete a wakeup as success.
+  /// Internal pure so the Darwin test suite pins the exact predicate (the
+  /// file's convention: internal pure helpers are test seams).
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
   /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
   /// result callback on the MAIN queue — Flutter's platform-channel threading
   /// contract; the wakeup handlers run on the OS/task queue — and reports
