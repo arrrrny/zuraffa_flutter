@@ -237,41 +237,50 @@ void main() {
 
     setUp(() {
       storage = _MemoryStorage();
-      subject = BackgroundSchedulerAdapter(platform: _OkPlatform(), storage: storage);
+      subject = BackgroundSchedulerAdapter(
+        platform: _OkPlatform(),
+        storage: storage,
+      );
     });
 
     Map<String, Object?> registration(String id) =>
         (storage.document()['registrations'] as Map<String, Object?>)[id]
             as Map<String, Object?>;
 
-    test('a periodic round-trips every desc field through register/listScheduled',
-        () async {
-      const schedule = ZfaBackgroundSchedule(
-        id: 'periodic-1',
-        taskName: 'sync',
-        interval: Duration(minutes: 7),
-        initialDelay: Duration(seconds: 30),
-        requiresNetwork: true,
-        requiresUnmetered: true,
-        requiresCharging: true,
-        backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
-      );
-      expect((await subject.schedulePeriodic(schedule, context)).isOk, isTrue);
+    test(
+      'a periodic round-trips every desc field through register/listScheduled',
+      () async {
+        const schedule = ZfaBackgroundSchedule(
+          id: 'periodic-1',
+          taskName: 'sync',
+          interval: Duration(minutes: 7),
+          initialDelay: Duration(seconds: 30),
+          requiresNetwork: true,
+          requiresUnmetered: true,
+          requiresCharging: true,
+          backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
+        );
+        expect(
+          (await subject.schedulePeriodic(schedule, context)).isOk,
+          isTrue,
+        );
 
-      final listed = await subject.listScheduled(context);
-      expect(listed.isOk, isTrue);
-      final found = listed.valueOrNull!.singleWhere((s) => s.id == 'periodic-1');
-      expect(found.taskName, 'sync');
-      expect(found.interval, schedule.interval);
-      expect(found.initialDelay, schedule.initialDelay);
-      expect(found.requiresNetwork, isTrue);
-      expect(found.requiresUnmetered, isTrue);
-      expect(found.requiresCharging, isTrue);
-      expect(found.backoffPolicy, schedule.backoffPolicy);
-    });
+        final listed = await subject.listScheduled(context);
+        expect(listed.isOk, isTrue);
+        final found = listed.valueOrNull!.singleWhere(
+          (s) => s.id == 'periodic-1',
+        );
+        expect(found.taskName, 'sync');
+        expect(found.interval, schedule.interval);
+        expect(found.initialDelay, schedule.initialDelay);
+        expect(found.requiresNetwork, isTrue);
+        expect(found.requiresUnmetered, isTrue);
+        expect(found.requiresCharging, isTrue);
+        expect(found.backoffPolicy, schedule.backoffPolicy);
+      },
+    );
 
-    test('the durable registration is exactly the BackgroundScheduleDesc wire form',
-        () async {
+    test('the durable registration is exactly the BackgroundScheduleDesc wire form', () async {
       const schedule = ZfaBackgroundSchedule(
         id: 'wire-1',
         taskName: 'upload',
@@ -301,8 +310,7 @@ void main() {
       );
     });
 
-    test('listScheduled rejects a doc the desc codec rejects (backoffPolicy out of range)',
-        () async {
+    test('listScheduled rejects a doc the desc codec rejects (backoffPolicy out of range)', () async {
       storage.write(<String, Object?>{
         'registrations': <String, Object?>{
           'bad': <String, Object?>{

@@ -38,7 +38,9 @@ void main() {
       .readAsStringSync();
 
   /// The one-off expiration closure: the LAST `task.expirationHandler = {`
-  /// (handleProcessing, the one-off-capable path) up to its `self.runWork(`.
+  /// — now the shared `runAndComplete`'s handler (issue #192 dedup), which
+  /// serves both the periodic park and the one-off resubmit-and-fail — up to
+  /// its `self.runWork(`.
   String oneOffExpirationClosure() {
     final start = swift.lastIndexOf('task.expirationHandler = {');
     expect(start, isNonNegative, reason: 'an expiration handler must exist');
@@ -51,12 +53,19 @@ void main() {
     return swift.substring(start, end);
   }
 
-  /// The work-completion tail of handleProcessing: from the one-off-capable
-  /// `self.runWork(` (after handlePeriodic's) to the iOS `cancel(`, so the
-  /// first `setTaskCompleted(success: false)` in it is the work path's own.
+  /// The shared run-and-complete block (issue #192): `runAndComplete` holds
+  /// the gate, expiration handler, work completion and one-off resubmit for
+  /// all four Darwin handlers. Returns its work-completion region from the
+  /// `self.runWork(` call to the first `private func cancel(`, so the helper
+  /// calls it must make and the resubmit-before-false ordering are pinned on
+  /// the shared body.
   String oneOffWorkCompletionTail() {
-    final start = swift.indexOf('private func handleProcessing(');
-    expect(start, isNonNegative, reason: 'handleProcessing must exist');
+    final start = swift.indexOf('private func runAndComplete<T: BGTask>(');
+    expect(
+      start,
+      isNonNegative,
+      reason: 'runAndComplete must exist (issue #192 dedup)',
+    );
     final runWork = swift.indexOf(
       'self.runWork(id: id, taskName: meta.taskName) { outcome in',
       start,
@@ -64,7 +73,7 @@ void main() {
     expect(
       runWork,
       greaterThan(start),
-      reason: 'handleProcessing must run work through runWork',
+      reason: 'runAndComplete must run work through runWork',
     );
     final end = swift.indexOf('private func cancel(', runWork);
     expect(
@@ -268,20 +277,60 @@ void main() {
     );
   });
 
-  test('review (outside diff): the macOS one-off completion uses the shared success rule', () {
+  test('review (outside diff): the macOS schedule shares the #221 success rule via scheduleDarwin', () {
     // The macOS one-off defers a parked/requires-auth outcome instead of
-    // finishing it, matching the iOS rule (outside diff line 734).
+    // finishing it, matching the iOS rule — through the shared scheduleDarwin
+    // helper (issue #192 dedup), not a duplicated one-off body.
     expect(
       swift,
       contains(
-        'Self.completesSuccess(isPeriodic: false, outcome: outcome, acked: acked)',
+        'Self.completesSuccess(isPeriodic: isPeriodic, outcome: outcome, acked: acked)',
       ),
-      reason: 'the macOS one-off must defer via the shared success rule, not finish parked outcomes',
+      reason: 'the shared macOS completion must use the shared success rule',
     );
     expect(
       swift,
-      contains('completion(success ? .finished : .deferred)'),
-      reason: 'the macOS one-off completion must follow the computed success',
+      contains('completion(isPeriodic || success ? .finished : .deferred)'),
+      reason: 'a periodic finishes on ack; a one-off finishes only on computed success (parked defers)',
+    );
+  });
+
+  test('issue #192: all four handlers delegate to the shared helpers (no duplicated bodies)', () {
+    // iOS: both wakeup handlers run through runAndComplete.
+    expect(
+      swift,
+      contains(
+        'runAndComplete(task: task, id: id, meta: meta, fireEpoch: fireEpoch)',
+      ),
+      reason:
+          'handlePeriodic and handleProcessing must delegate to runAndComplete',
+    );
+    // macOS: both schedule handlers delegate to scheduleDarwin.
+    expect(
+      swift,
+      contains(
+        'try scheduleDarwin(id: id, taskName: taskName, intervalMs: intervalMs, initialDelayMs: initialDelayMs, repeats: true, isPeriodic: true)',
+      ),
+      reason:
+          'schedulePeriodicDarwin must delegate to scheduleDarwin (periodic)',
+    );
+    expect(
+      swift,
+      contains(
+        'try scheduleDarwin(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, repeats: false, isPeriodic: false)',
+      ),
+      reason: 'scheduleOneOffDarwin must delegate to scheduleDarwin (one-off)',
+    );
+    // The extracted helpers exist with the issue's names.
+    expect(
+      swift,
+      contains('private func runAndComplete<T: BGTask>('),
+      reason: 'runAndComplete(task:id:meta:fireEpoch:) must exist',
+    );
+    expect(
+      swift,
+      contains('private func scheduleDarwin('),
+      reason: 'scheduleDarwin(...) must exist',
     );
   });
 

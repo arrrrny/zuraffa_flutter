@@ -548,30 +548,27 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func handlePeriodic(task: BGAppRefreshTask, id: String) {
-    guard let meta = taskMeta[id] else {
-      // Cold launch before the app re-registered the id: retain the delivered
-      // task and run it once the meta is restored instead of completing it
-      // false (PR #202 review).
-      retainPeriodic(task: task, id: id)
-      return
-    }
-    guard meta.isPeriodic else {
-      task.setTaskCompleted(success: false)
-      return
-    }
-    let fireEpoch = taskEpoch[id] ?? 0
-    // Re-schedule the next occurrence FIRST so a crash mid-work does not lose
-    // the cadence; the interval is read fresh from the runtime meta (fix: do
-    // not retain the first registration's interval). Submitted WITHOUT a prior
-    // cancel: submit replaces a same-id request, so a rejected submit leaves
-    // the prior registration intact (no cancel-then-submit window that could
-    // lose the existing request on a rejected submit).
-    let next = BGAppRefreshTaskRequest(identifier: id)
-    next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+  /// Runs one wakeup exactly once and completes it through the atomic gate,
+  /// shared by all four Darwin handlers (#192 dedup): the expiration handler
+  /// and the work completion race, and only the first wins, so a wakeup can
+  /// never report twice or complete twice. The ledger ack gates the completion;
+  /// a one-off that did not complete success is resubmitted with its stored
+  /// constraints before completing false (#221) and a completed one-off
+  /// cancels its pending resubmit when it still owns the registration. The
+  /// periodic park keeps the checkpoint and burns no retry. `reschedule`
+  /// submits the next periodic occurrence (a no-op for a one-off) and runs
+  /// BEFORE the gate so a crash mid-work cannot lose the cadence; a rejected
+  /// reschedule reports failedRetryable and completes false without running
+  /// work, leaving no recorded request the OS did not accept.
+  private func runAndComplete<T: BGTask>(
+    task: T,
+    id: String,
+    meta: (taskName: String, intervalMs: Int, isPeriodic: Bool),
+    fireEpoch: Int,
+    reschedule: () throws -> Void,
+  ) {
     do {
-      try BGTaskScheduler.shared.submit(next)
-      periodicTasks[id] = next
+      try reschedule()
     } catch {
       // Submission rejected: do not record a request the OS did not accept
       // (it would show as scheduled with no accepted request). Report
@@ -583,71 +580,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       task.setTaskCompleted(success: false)
       return
     }
-
-    // Run and report ONCE: the expirationHandler and the work completion race
-    // and both funnel through the atomic gate — only the first wins, so a
-    // wakeup can never report twice or complete twice (fix: tryFinish is the
-    // single arbiter; the old code separated the finished read from the finish
-    // write and could double-report). runWork is invoked directly (no obsolete
-    // begin-handler API, which does not exist on BGTask); the task is completed
-    // by whichever path wins the gate.
-    let gate = CompletionGate()
-    task.expirationHandler = { [weak self, weak task] in
-      guard let self, let task else { return }
-      guard gate.tryFinish() else { return }
-      self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
-      task.setTaskCompleted(success: true)
-    }
-    self.runWork(id: id, taskName: meta.taskName) { outcome in
-      guard gate.tryFinish() else { return }
-      self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
-        if acked {
-          task.setTaskCompleted(success: success)
-        } else {
-          // Ledger not acknowledged (write failed): fail the task so the OS
-          // retries it rather than completing as success (fix #6).
-          task.setTaskCompleted(success: false)
-        }
-      }
-    }
-  }
-
-  private func handleProcessing(task: BGProcessingTask, id: String) {
-    guard let meta = taskMeta[id] else {
-      // Cold launch before the app re-registered the id: retain (PR #202 review).
-      retainProcessing(task: task, id: id)
-      return
-    }
-    let fireEpoch = taskEpoch[id] ?? 0
-    // A periodic processing task (network/charging constrained) must reschedule
-    // its next occurrence with the preserved constraints and the current
-    // interval before running work, so the cadence survives (fix: the old guard
-    // rejected every periodic processing task and it completed unfinished).
-    // Submitted WITHOUT a prior cancel: submit replaces a same-id request, so a
-    // rejected submit leaves the prior registration intact (no cancel window).
-    if meta.isPeriodic, let stored = periodicTasks[id] as? BGProcessingTaskRequest {
-      let next = BGProcessingTaskRequest(identifier: id)
-      next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
-      next.requiresExternalPower = stored.requiresExternalPower
-      next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
-      do {
-        try BGTaskScheduler.shared.submit(next)
-        periodicTasks[id] = next
-      } catch {
-        // Submission rejected: do not record an unscheduled registration.
-        // Report failedRetryable so the Dart adapter re-places the wakeup
-        // (recovery); the current occurrence is retried, not silently dropped.
-        periodicTasks[id] = nil
-        taskMeta[id] = nil
-        self.reportOutcome(id, .failedRetryable, fireEpoch)
-        task.setTaskCompleted(success: false)
-        return
-      }
-    }
-    // Run and report ONCE through the atomic gate — exactly one of
-    // expirationHandler / work completion reports and completes the task (fix:
-    // tryFinish is the single arbiter; the old code could double-report).
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
       guard let self, let task else { return }
@@ -674,12 +606,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     self.runWork(id: id, taskName: meta.taskName) { outcome in
       guard gate.tryFinish() else { return }
       self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-        // #221: a one-off completes success only when the work ran (.completed)
-        // and the ledger acked; a parked/requires-auth one-off, or an unacked
-        // one, is a failure resubmitted with its stored constraints before
-        // completing false — never consumed as success. Periodic keeps its park
-        // semantics (next occurrence pre-scheduled; no resubmit needed) and is
-        // unacked-failed as before (fix #6).
         let success = Self.completesSuccess(isPeriodic: meta.isPeriodic, outcome: outcome, acked: acked)
         if success {
           // A one-off that completed success must not leave a pending resubmit
@@ -700,9 +626,69 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
             // re-placement (the Dart adapter does not re-place on it).
             self.resubmitOneOff(id: id, fireEpoch: fireEpoch, outcome: outcome)
           }
+          // Not success: complete false. A one-off was resubmitted above when
+          // it can be; a periodic keeps its pre-scheduled cadence. An unacked
+          // outcome (ledger write failed) lands here and fails the task so the
+          // OS retries rather than completing as success (fix #6).
           task.setTaskCompleted(success: false)
         }
       }
+    }
+  }
+
+  private func handlePeriodic(task: BGAppRefreshTask, id: String) {
+    guard let meta = taskMeta[id] else {
+      // Cold launch before the app re-registered the id: retain the delivered
+      // task and run it once the meta is restored instead of completing it
+      // false (PR #202 review).
+      retainPeriodic(task: task, id: id)
+      return
+    }
+    guard meta.isPeriodic else {
+      // A refresh request delivered for a non-periodic id: fail closed without
+      // running work or rescheduling (the shared path assumes a periodic next
+      // occurrence).
+      task.setTaskCompleted(success: false)
+      return
+    }
+    let fireEpoch = taskEpoch[id] ?? 0
+    runAndComplete(task: task, id: id, meta: meta, fireEpoch: fireEpoch) {
+      // Re-schedule the next occurrence FIRST so a crash mid-work does not lose
+      // the cadence; the interval is read fresh from the runtime meta (fix: do
+      // not retain the first registration's interval). Submitted WITHOUT a
+      // prior cancel: submit replaces a same-id request, so a rejected submit
+      // leaves the prior registration intact (no cancel-then-submit window
+      // that could lose the existing request on a rejected submit).
+      let next = BGAppRefreshTaskRequest(identifier: id)
+      next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
+    }
+  }
+
+  private func handleProcessing(task: BGProcessingTask, id: String) {
+    guard let meta = taskMeta[id] else {
+      // Cold launch before the app re-registered the id: retain (PR #202 review).
+      retainProcessing(task: task, id: id)
+      return
+    }
+    let fireEpoch = taskEpoch[id] ?? 0
+    runAndComplete(task: task, id: id, meta: meta, fireEpoch: fireEpoch) {
+      // A periodic processing task (network/charging constrained) must
+      // reschedule its next occurrence with the preserved constraints and the
+      // current interval before running work, so the cadence survives (fix: the
+      // old guard rejected every periodic processing task and it completed
+      // unfinished). A one-off has no next occurrence: no reschedule.
+      // Submitted WITHOUT a prior cancel: submit replaces a same-id request, so
+      // a rejected submit leaves the prior registration intact (no cancel
+      // window).
+      guard meta.isPeriodic, let stored = periodicTasks[id] as? BGProcessingTaskRequest else { return }
+      let next = BGProcessingTaskRequest(identifier: id)
+      next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
+      next.requiresExternalPower = stored.requiresExternalPower
+      next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
+      try BGTaskScheduler.shared.submit(next)
+      periodicTasks[id] = next
     }
   }
 
@@ -750,12 +736,38 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func schedulePeriodicDarwin(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    try scheduleDarwin(id: id, taskName: taskName, intervalMs: intervalMs, initialDelayMs: initialDelayMs, repeats: true, isPeriodic: true)
+  }
+
+  private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    try scheduleDarwin(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, repeats: false, isPeriodic: false)
+  }
+
+  /// Schedules one macOS wakeup — the single body the two former
+  /// schedulePeriodicDarwin/scheduleOneOffDarwin handlers shared (#192 dedup):
+  /// replaces any prior scheduler for the id (so it cannot fire after the new
+  /// one takes over — the old code leaked the previous NSBackgroundActivityScheduler
+  /// and could double-fire), places it, and runs the shared completion: defer
+  /// cleanly when the scheduler defers, otherwise read the LIVE meta/epoch, run
+  /// the work, and finish/defer through the shared acked rule — a one-off
+  /// completes success only when the work ran and the ledger acked (a
+  /// parked/requires-auth outcome defers, #221 parity), a periodic keeps its
+  /// cadence and finishes once the ledger acked. (The former duplicate bodies
+  /// are gone; the two wrappers above only pick repeats/isPeriodic/intervalMs.)
+  private func scheduleDarwin(
+    id: String,
+    taskName: String,
+    intervalMs: Int,
+    initialDelayMs: Int,
+    repeats: Bool,
+    isPeriodic: Bool,
+  ) throws {
     // Replace by id: invalidate any prior scheduler so it cannot fire after the
     // new one takes over (fix: the old code leaked the previous
     // NSBackgroundActivityScheduler and could double-fire).
     (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
-    let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: true, initialDelayMs: initialDelayMs)
-    setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
+    let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: repeats, initialDelayMs: initialDelayMs)
+    setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: isPeriodic)
     scheduler.schedule { [weak self, weak scheduler] completion in
       guard let self, let scheduler else {
         completion(.deferred)
@@ -774,47 +786,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       self.runWork(id: id, taskName: taskName) { outcome in
         self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
           if acked {
-            completion(.finished)
-          } else {
-            self.reportOutcome(id, .failedRetryable, fireEpoch)
-            completion(.deferred)
-          }
-        }
-      }
-    }
-  }
-
-  private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
-    // Replace by id: invalidate any prior scheduler so it cannot fire after the
-    // new one takes over (fix: the old code leaked the previous
-    // NSBackgroundActivityScheduler).
-    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
-    let scheduler = activityScheduler(id: id, intervalMs: 0, repeats: false, initialDelayMs: initialDelayMs)
-    setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: 0, isPeriodic: false)
-    scheduler.schedule { [weak self, weak scheduler] completion in
-      guard let self, let scheduler else {
-        completion(.deferred)
-        return
-      }
-      if scheduler.shouldDefer {
-        self.reportOutcome(id, .checkpointedForForeground, self.taskEpoch[id] ?? 0)
-        completion(.deferred)
-        return
-      }
-      // Read the LIVE meta/epoch when firing, not the captured first
-      // registration's (fix: stale taskName/fireEpoch).
-      let taskName = self.taskMeta[id]?.taskName ?? taskName
-      let fireEpoch = self.taskEpoch[id] ?? 0
-      self.runWork(id: id, taskName: taskName) { outcome in
-        self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
-          if acked {
             // #221 parity (review finding: apply the shared success rule on
             // macOS too, outside diff line 734): a one-off completes success
             // only when the work ran and the ledger acked; a parked /
             // requires-auth outcome defers instead of finishing, so the wakeup
-            // is retried rather than consumed as success.
-            let success = Self.completesSuccess(isPeriodic: false, outcome: outcome, acked: acked)
-            completion(success ? .finished : .deferred)
+            // is retried rather than consumed as success. A periodic keeps its
+            // cadence and finishes once the ledger acked.
+            let success = Self.completesSuccess(isPeriodic: isPeriodic, outcome: outcome, acked: acked)
+            completion(isPeriodic || success ? .finished : .deferred)
           } else {
             self.reportOutcome(id, .failedRetryable, fireEpoch)
             completion(.deferred)
