@@ -42,6 +42,10 @@ import java.util.concurrent.atomic.AtomicReference
 class BackgroundWorkerTest {
   private lateinit var context: Context
 
+  /** Every `reportOutcome` call's outcome code, for the ordering assertion
+   *  (fix: an out-of-range outcome must never reach the Dart seam). */
+  private val reportOutcomeCalls = mutableListOf<Int>()
+
   private fun inputData(id: String, epoch: Int = 0): Data = Data.Builder()
     .putString(BackgroundWorkScheduler.KEY_ID, id)
     .putString(BackgroundWorkScheduler.KEY_TASK_NAME, "sync")
@@ -66,7 +70,12 @@ class BackgroundWorkerTest {
    *  null=no reply -> 5s timeout) and the runWork reply (null=no reply -> 5s
    *  timeout, else the outcome index). */
   private fun setDart(reportOutcomeAck: Boolean? = true, runWorkReply: Int? = null) {
-    ZuraffaBackgroundPlugin.dartInvoke = { method, _args, onSuccess, onFailure ->
+    ZuraffaBackgroundPlugin.dartInvoke = { method, args, onSuccess, onFailure ->
+      if (method == "reportOutcome") {
+        // Record the reported outcome code so a test can assert the ordering
+        // (fix: an out-of-range outcome must never reach reportOutcome).
+        reportOutcomeCalls.add((args["outcome"] as? Int) ?: -1)
+      }
       when (method) {
         "reportOutcome" -> when (reportOutcomeAck) {
           true -> onSuccess(0)
@@ -84,6 +93,7 @@ class BackgroundWorkerTest {
 
   @Before
   fun setUp() {
+    reportOutcomeCalls.clear()
     context = RuntimeEnvironment.getApplication()
     // Non-null channel so resolveOutcome does not take the engine-absent path;
     // the dartInvoke seam answers every call, so the channel itself is unused.
@@ -158,6 +168,12 @@ class BackgroundWorkerTest {
     // Fixed: bounds-checked before reporting -> failure. Unfixed: falls through
     // to the parked `else -> success`.
     assertEquals("failure", kind)
+    // Fix (CodeRabbit): the final result alone would still pass if the bounds
+    // check moved after reportOutcome — assert nothing was reported instead.
+    assertTrue(
+      "reportOutcome must not be called for an out-of-range outcome, got $reportOutcomeCalls",
+      reportOutcomeCalls.isEmpty(),
+    )
   }
 
   // ---- negative controls: the fix must not regress these ----

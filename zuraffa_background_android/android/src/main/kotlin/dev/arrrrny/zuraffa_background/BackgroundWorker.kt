@@ -24,7 +24,8 @@ internal class BackgroundWorker(
   override fun doWork(): Result {
     val id = inputData.getString(BackgroundWorkScheduler.KEY_ID) ?: return Result.failure()
     val taskName = inputData.getString(BackgroundWorkScheduler.KEY_TASK_NAME) ?: id
-    val outcome = ZuraffaBackgroundPlugin.resolveOutcome(id, taskName)
+    val epoch = inputData.getInt("epoch", 0)
+    val outcome = ZuraffaBackgroundPlugin.resolveOutcome(id, taskName, epoch)
       ?: run {
         // No Flutter engine attached (cold start): the outcome cannot be
         // recorded in the Dart ledger, so do not consume the wakeup as a
@@ -45,7 +46,6 @@ internal class BackgroundWorker(
     // acknowledgement before returning the WorkManager result (fix: the old
     // latch counted down on send, so the worker reported success even when the
     // Dart ledger never recorded the outcome).
-    val epoch = inputData.getInt("epoch", 0)
     val ack = ZuraffaBackgroundPlugin.reportOutcome(id, outcome, epoch)
       ?: run {
         android.util.Log.w(
