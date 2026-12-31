@@ -27,6 +27,9 @@ class _MemoryStorage implements BackgroundStorage {
     'ledger': <String, Object?>{},
   };
 
+  /// The stored document, for assertions on the durable wire form.
+  Map<String, Object?> document() => _doc;
+
   @override
   Map<String, Object?> read() => _doc;
 
@@ -226,4 +229,99 @@ void main() {
       });
     },
   );
+
+  group('schedule codec reuse through BackgroundScheduleDesc (issue #192)', () {
+    late _MemoryStorage storage;
+    late BackgroundSchedulerAdapter subject;
+    final context = ZfaContext.root();
+
+    setUp(() {
+      storage = _MemoryStorage();
+      subject = BackgroundSchedulerAdapter(platform: _OkPlatform(), storage: storage);
+    });
+
+    Map<String, Object?> registration(String id) =>
+        (storage.document()['registrations'] as Map<String, Object?>)[id]
+            as Map<String, Object?>;
+
+    test('a periodic round-trips every desc field through register/listScheduled',
+        () async {
+      const schedule = ZfaBackgroundSchedule(
+        id: 'periodic-1',
+        taskName: 'sync',
+        interval: Duration(minutes: 7),
+        initialDelay: Duration(seconds: 30),
+        requiresNetwork: true,
+        requiresUnmetered: true,
+        requiresCharging: true,
+        backoffPolicy: ZfaBackgroundBackoffPolicy.exponential,
+      );
+      expect((await subject.schedulePeriodic(schedule, context)).isOk, isTrue);
+
+      final listed = await subject.listScheduled(context);
+      expect(listed.isOk, isTrue);
+      final found = listed.valueOrNull!.singleWhere((s) => s.id == 'periodic-1');
+      expect(found.taskName, 'sync');
+      expect(found.interval, schedule.interval);
+      expect(found.initialDelay, schedule.initialDelay);
+      expect(found.requiresNetwork, isTrue);
+      expect(found.requiresUnmetered, isTrue);
+      expect(found.requiresCharging, isTrue);
+      expect(found.backoffPolicy, schedule.backoffPolicy);
+    });
+
+    test('the durable registration is exactly the BackgroundScheduleDesc wire form',
+        () async {
+      const schedule = ZfaBackgroundSchedule(
+        id: 'wire-1',
+        taskName: 'upload',
+        interval: Duration(minutes: 2),
+        initialDelay: Duration(seconds: 5),
+        requiresNetwork: true,
+        requiresUnmetered: false,
+        requiresCharging: false,
+        backoffPolicy: ZfaBackgroundBackoffPolicy.linear,
+      );
+      await subject.schedulePeriodic(schedule, context);
+      // The adapter must serialize through BackgroundScheduleDesc.toMap(): the
+      // durable document equals the desc wire form field for field, with no
+      // field dropped or renamed by a dedup.
+      expect(
+        registration('wire-1'),
+        BackgroundScheduleDesc(
+          id: 'wire-1',
+          taskName: 'upload',
+          interval: Duration(minutes: 2),
+          initialDelay: Duration(seconds: 5),
+          requiresNetwork: true,
+          requiresUnmetered: false,
+          requiresCharging: false,
+          backoffPolicy: ZfaBackgroundBackoffPolicy.linear,
+        ).toMap(),
+      );
+    });
+
+    test('listScheduled rejects a doc the desc codec rejects (backoffPolicy out of range)',
+        () async {
+      storage.write(<String, Object?>{
+        'registrations': <String, Object?>{
+          'bad': <String, Object?>{
+            'id': 'bad',
+            'taskName': 'bad_task',
+            'intervalMs': 60000,
+            'initialDelayMs': 0,
+            'requiresNetwork': false,
+            'requiresUnmetered': false,
+            'requiresCharging': false,
+            'backoffPolicy': 99,
+          },
+        },
+        'ledger': <String, Object?>{},
+      });
+      // Same rejection the old in-adapter codec produced, now coming from
+      // BackgroundScheduleDesc.fromMap — still an Err on the port, never a raw
+      // TypeError/RangeError (error_containment parity).
+      expect((await subject.listScheduled(context)).isErr, isTrue);
+    });
+  });
 }
