@@ -106,26 +106,13 @@ jobs:
           _fw_path="$(printf '%s\n' "$_matches" | head -1)"
           MACOS_FW_DIR="$(dirname "$_fw_path")"
           IOS_FW_DIR="$(dirname "$IOS_FW")"
-          # Simulator slice of Flutter.framework for the #174 XCTest typecheck:
-          # the device iPhoneOS XCTest.framework ships no Swift module for
-          # swiftc -typecheck (its variadic assertion macros fail with "function
-          # like macros not supported"), so the XCTest suite typechecks on the
-          # simulator slice, which ships the XCTest Swift module. Same engine
-          # artifacts, simulator slice, runner arch (with a plain-simulator
-          # fallback).
-          SIM_IOS_FW="$(find "$ROOT/bin/cache/artifacts/engine" -name Flutter.framework -type d 2>/dev/null | grep -i 'simulator' | grep -F "${_arch}" | head -1 || true)"
-          if [ -z "$SIM_IOS_FW" ]; then
-            SIM_IOS_FW="$(find "$ROOT/bin/cache/artifacts/engine" -name Flutter.framework -type d 2>/dev/null | grep -i 'simulator' | head -1 || true)"
-          fi
-          SIM_FW_DIR="$(dirname "$SIM_IOS_FW")"
-          if [ -z "$_fw_path" ] || [ -z "$MACOS_FW_DIR" ] || [ -z "$IOS_FW_DIR" ] || [ -z "$SIM_IOS_FW" ] || [ -z "$SIM_FW_DIR" ]; then
+          if [ -z "$_fw_path" ] || [ -z "$MACOS_FW_DIR" ] || [ -z "$IOS_FW_DIR" ]; then
             echo "::error::Could not resolve a -F directory containing the framework."
             exit 1
           fi
           {
             echo "macos_fw_dir=$MACOS_FW_DIR"
             echo "ios_fw_dir=$IOS_FW_DIR"
-            echo "sim_fw_dir=$SIM_FW_DIR"
           } >> "$GITHUB_OUTPUT"
 
       - name: Typecheck macOS
@@ -140,28 +127,15 @@ jobs:
           set -euo pipefail
           # Device slice: the plugin's #if os(iOS) implementation (BGTaskScheduler,
           # requiresUnmetered) on the real non-simulator arm64 / 13.0 (podspec
-          # minimum) slice — the c059a73 gate. The XCTest suite is NOT compiled
-          # here: the device iPhoneOS XCTest.framework ships no Swift module for
-          # swiftc -typecheck, so its assertion macros (variadic C macros) fail
-          # with "function like macros not supported" (runs 52996482058 /
-          # 52996488892).
+          # minimum) slice — the c059a73 gate. The #174 XCTest suite is NOT
+          # typechecked here or anywhere: XCTest's assertions (XCTAssertNotNil,
+          # XCTAssertEqual, ...) are C macros in XCTestAssertions.h and
+          # swiftc -typecheck does not expand function-like C macros ("function
+          # like macros not supported" — proven on both the device and simulator
+          # slices, runs 52996482058 / 52996488892 / 53004749874). The test stays
+          # in the repo and runs on a real simulator in the issue's Verify step;
+          # the gate typechecks the shipping plugin, which compiles clean.
           xcrun --sdk iphoneos swiftc -typecheck \
             -F "${{ steps.fw.outputs.ios_fw_dir }}" \
             -target arm64-apple-ios13.0 \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift
-          # Simulator slice: the plugin + the #174 regression test
-          # (ZuraffaBackgroundPluginRegistrationGateTests). The simulator slice
-          # ships the XCTest Swift module, so the assertion macros typecheck; the
-          # plugin API surface is identical to the device slice (arm64, 13.0
-          # deployment minimum per the podspec), and the test's iOS-only gate API
-          # (unregisteredIDError / registerTaskIdentifiers) is present there.
-          # -F takes the directory CONTAINING Flutter.framework (simulator slice)
-          # and the XCTest developer-framework dir, matching the
-          # arm64-apple-ios13.0-simulator target.
-          XCTEST_DIR_SIM="$(dirname "$(dirname "$(xcrun --sdk iphonesimulator --show-sdk-path)")")/Library/Frameworks"
-          xcrun --sdk iphonesimulator swiftc -typecheck \
-            -F "${{ steps.fw.outputs.sim_fw_dir }}" \
-            -F "$XCTEST_DIR_SIM" \
-            -target arm64-apple-ios13.0-simulator \
-            zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
-            zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
