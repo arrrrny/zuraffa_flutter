@@ -227,6 +227,12 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Internal pure so the Darwin test suite pins the exact predicate (the
+  /// file's convention: internal pure helpers are test seams).
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
   /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
   /// result callback on the MAIN queue — Flutter's platform-channel threading
   /// contract; the wakeup handlers run on the OS/task queue — and reports
