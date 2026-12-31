@@ -687,8 +687,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
           // completion cancels the pending request) — and only when this wakeup
           // still owns the registration, so a superseded one cannot cancel a
           // newer re-registration. A periodic keeps its cadence.
-          if !meta.isPeriodic, taskEpoch[id] == fireEpoch {
-            cancel(id: id)
+          if !meta.isPeriodic, self.taskEpoch[id] == fireEpoch {
+            self.cancel(id: id)
           }
           task.setTaskCompleted(success: true)
         } else {
