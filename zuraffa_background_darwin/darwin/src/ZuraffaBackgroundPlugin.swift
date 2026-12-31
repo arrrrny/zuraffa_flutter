@@ -38,9 +38,10 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   // id -> the runtime schedule the handlers resolve (never the first
   // registration's capture, so a replacement is honored on the next fire).
   internal var taskMeta: [String: (taskName: String, intervalMs: Int, isPeriodic: Bool)] = [:]
-  // Identifiers whose handler is registered; a second registration for the same
-  // identifier terminates the app, so it happens once per id.
-  private var registeredHandlers: Set<String> = []
+  // Identifiers whose handler is registered — by the pre-launch hook only
+  // (issue #174); a second registration for the same identifier terminates
+  // the app, so it happens once per id, before launch.
+  internal var registeredHandlers: Set<String> = []
   // id -> the registration epoch the live work reports with (mcp:88); a stale
   // report from a superseded/cancelled registration is rejected by Dart.
   private var taskEpoch: [String: Int] = [:]
@@ -89,8 +90,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     taskMeta[id] = nil
   }
 
+  /// The single plugin instance the channel and the pre-launch hook share
+  /// (issue #174): the hook must populate the same handler registry the
+  /// channel consults, or post-launch scheduling would miss it.
+  private static let shared = ZuraffaBackgroundPlugin()
+
   public static func register(with registrar: FlutterPluginRegistrar) {
-    let plugin = ZuraffaBackgroundPlugin()
+    let plugin = shared
     // Construct the channel from the registrar's binary messenger and register a
     // forwarding closure (fix: FlutterMethodCallHandler is a callback type, not
     // a protocol, so it cannot be a conformance; setMethodCallHandler takes a
@@ -126,6 +132,10 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         let epoch = (args["epoch"] as? NSNumber)?.intValue ?? 0
         taskEpoch[id] = epoch
         #if os(iOS)
+        // Issue #174 gate: never register lazily post-launch — an id whose
+        // handler was not registered pre-launch fails closed with
+        // UNREGISTERED_ID instead of making iOS terminate the app.
+        if let error = unregisteredIDError(for: id) { return result(error) }
         try schedulePeriodic(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresNetwork: requiresNetwork,
           requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging,
@@ -151,6 +161,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         taskEpoch[id] = epoch
         let requiresUnmetered = args["requiresUnmetered"] as? Bool ?? false
         #if os(iOS)
+        // Issue #174 gate: same fail-closed UNREGISTERED_ID as registerPeriodic.
+        if let error = unregisteredIDError(for: id) { return result(error) }
         try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
         #elseif os(macOS)
@@ -251,8 +263,10 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// Registers the id's handler ONCE (a second registration for the same
   /// identifier terminates the app) with a type-erased handler that dispatches
   /// on the scheduled task type, so a one-off never depends on a prior
-  /// periodic registration (fix: missing one-off handler / re-register).
-  private func ensureHandlerRegistered(for id: String) throws {
+  /// periodic registration. Pre-launch hook path only (issue #174): the channel
+  /// never registers lazily — scheduling an unregistered id fails closed with
+  /// UNREGISTERED_ID instead.
+  private func registerHandler(for id: String) throws {
     guard registeredHandlers.insert(id).inserted else { return }
     try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
       guard let self else { return }
@@ -264,8 +278,50 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Pre-launch registration hook (issue #174): call from
+  /// `AppDelegate.didFinishLaunchingWithOptions` BEFORE it returns, e.g.
+  ///   ZuraffaBackgroundPlugin.registerTaskIdentifiers(["com.example.fetch"])
+  /// Registers each id's BGTaskScheduler handler while the app is still
+  /// launching. An id missing from Info.plist's
+  /// BGTaskSchedulerPermittedIdentifiers is rejected (thrown) — registering or
+  /// scheduling it after launch would make iOS terminate the app.
+  public static func registerTaskIdentifiers(_ ids: [String]) throws {
+    try shared.registerTaskIdentifiers(ids)
+  }
+
+  /// Instance form the static hook delegates to (and the tests drive); the
+  /// plugin's real registry is the source of truth.
+  internal func registerTaskIdentifiers(_ ids: [String]) throws {
+    let permitted = permittedIdentifiers()
+    let rejected = ids.filter { !permitted.contains($0) }
+    guard rejected.isEmpty else {
+      throw NSError(domain: "zuraffa_background", code: 2, userInfo: [NSLocalizedDescriptionKey: "not permitted in Info.plist BGTaskSchedulerPermittedIdentifiers: \(rejected.joined(separator: ", "))"])
+    }
+    for id in ids { try registerHandler(for: id) }
+  }
+
+  /// Info.plist BGTaskSchedulerPermittedIdentifiers, cached after first read.
+  private func permittedIdentifiers() -> Set<String> {
+    if let cached = _permittedIdentifiers { return cached }
+    let ids = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? []
+    _permittedIdentifiers = Set(ids)
+    return _permittedIdentifiers!
+  }
+
+  private var _permittedIdentifiers: Set<String>?
+
+  /// The issue #174 gate: nil when the id's handler was registered pre-launch,
+  /// else the typed UNREGISTERED_ID FlutterError. The channel returns it (instead
+  /// of lazily calling BGTaskScheduler.register, which terminates the app) when
+  /// Dart schedules an unregistered identifier after launch.
+  internal func unregisteredIDError(for id: String) -> FlutterError? {
+    guard !registeredHandlers.contains(id) else { return nil }
+    return FlutterError(code: "UNREGISTERED_ID", message: "Task id \"\(id)\" was not registered before launch: call ZuraffaBackgroundPlugin.registerTaskIdentifiers([\(id)]) from AppDelegate.didFinishLaunchingWithOptions and list the id in Info.plist BGTaskSchedulerPermittedIdentifiers before scheduling.", details: nil)
+  }
+
   private func schedulePeriodic(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
-    try ensureHandlerRegistered(for: id)
+    // Precondition (issue #174 gate): the id's handler was registered
+    // pre-launch; the channel enforces it and returns UNREGISTERED_ID otherwise.
     let request = makeRequest(id: id, taskName: taskName, intervalMs: intervalMs, initialDelayMs: initialDelayMs, oneOff: false, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
     // Submit under the same id; BGTaskScheduler.submit replaces an existing
     // request with the same identifier, so a rejected submit leaves the prior
@@ -277,7 +333,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
-    try ensureHandlerRegistered(for: id)
+    // Precondition (issue #174 gate): the id's handler was registered
+    // pre-launch; the channel enforces it and returns UNREGISTERED_ID otherwise.
     let request = makeRequest(id: id, taskName: taskName, intervalMs: 0, initialDelayMs: initialDelayMs, oneOff: true, requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
     // Submit under the same id; BGTaskScheduler.submit replaces an existing
     // request with the same identifier, so a rejected submit leaves the prior
