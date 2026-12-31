@@ -45,6 +45,11 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   // id -> the registration epoch the live work reports with (mcp:88); a stale
   // report from a superseded/cancelled registration is rejected by Dart.
   private var taskEpoch: [String: Int] = [:]
+  // id -> the channel of the Flutter engine whose ledger owns the id (PR #202
+  // review): the handler registry stays shared, but a later register(with:)
+  // on another engine must not redirect an earlier engine's wakeups — every
+  // native-to-Dart call routes through the owning engine's channel.
+  private var idChannels: [String: FlutterMethodChannel] = [:]
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
   private enum Outcome: Int32 {
@@ -108,13 +113,17 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 #endif
     let channel = FlutterMethodChannel(name: "zuraffa_background", binaryMessenger: messenger)
     plugin.channel = channel
-    channel.setMethodCallHandler { call, result in plugin.handle(call, result: result) }
+    channel.setMethodCallHandler { call, result in plugin.handle(call, result: result, channel: channel) }
   }
 
   // MARK: - Method channel (Dart -> native)
 
-  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult, channel: FlutterMethodChannel? = nil) {
     let args = call.arguments as? [String: Any]
+    // PR #202 review: the channel that received the call is the engine whose
+    // ledger is scheduling; bind each id to it so a later register(with:) on
+    // another engine cannot redirect this engine's wakeups.
+    let boundChannel = channel ?? self.channel
     switch call.method {
     case "initialize":
       result(nil)
@@ -136,6 +145,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         // handler was not registered pre-launch fails closed with
         // UNREGISTERED_ID instead of making iOS terminate the app.
         if let error = unregisteredIDError(for: id) { return result(error) }
+        if let boundChannel = boundChannel { idChannels[id] = boundChannel }
         try schedulePeriodic(id: id, taskName: taskName, intervalMs: intervalMs,
           initialDelayMs: initialDelayMs, requiresNetwork: requiresNetwork,
           requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging,
@@ -163,6 +173,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         #if os(iOS)
         // Issue #174 gate: same fail-closed UNREGISTERED_ID as registerPeriodic.
         if let error = unregisteredIDError(for: id) { return result(error) }
+        if let boundChannel = boundChannel { idChannels[id] = boundChannel }
         try scheduleOneOff(id: id, taskName: taskName, initialDelayMs: initialDelayMs,
           requiresNetwork: requiresNetwork, requiresUnmetered: requiresUnmetered, requiresCharging: requiresCharging, backoff: backoff)
         #elseif os(macOS)
@@ -187,10 +198,18 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Outcome reporting and work (native -> Dart, and the work entrypoint)
 
+  /// The channel of the engine whose ledger owns `id` (PR #202 review): the
+  /// shared plugin instance keeps the handler registry shared, but a later
+  /// `register(with:)` on another engine must not redirect this id's wakeups.
+  private func routingChannel(for id: String) -> FlutterMethodChannel? {
+    idChannels[id] ?? self.channel
+  }
+
   private func reportOutcome(_ taskId: String, _ code: Outcome, _ epoch: Int) {
+    let target = routingChannel(for: taskId)
     // Main-queue dispatch: Flutter's platform-channel threading contract.
     DispatchQueue.main.async {
-      self.channel?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch])
+      target?.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch])
     }
   }
 
@@ -202,8 +221,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// not recorded. Non-ack => the caller retries/defers rather than completing
   /// as success.
   private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
-    guard let channel else { completion(false); return }
-    channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
+    guard let target = routingChannel(for: taskId) else { completion(false); return }
+    target.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
       completion(!(result is NSError))
     }
   }
@@ -217,14 +236,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       completion(Outcome(rawValue: Int32(handler(id, taskName))) ?? .checkpointedForForeground)
       return
     }
-    guard let channel else {
+    guard let target = routingChannel(for: id) else {
       completion(.checkpointedForForeground)
       return
     }
     // The channel invocation runs on the main queue (Flutter's platform-channel
     // threading contract); the synchronous native workHandler above stays off it.
     DispatchQueue.main.async {
-      channel.invokeMethod("runWork", arguments: ["id": id, "taskName": taskName]) { result in
+      target.invokeMethod("runWork", arguments: ["id": id, "taskName": taskName]) { result in
         if let code = result as? Int, let outcome = Outcome(rawValue: Int32(code)) {
           completion(outcome)
         } else {
@@ -280,7 +299,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   /// Pre-launch registration hook (issue #174): call from
   /// `AppDelegate.didFinishLaunchingWithOptions` BEFORE it returns, e.g.
-  ///   ZuraffaBackgroundPlugin.registerTaskIdentifiers(["com.example.fetch"])
+  ///   do {
+  ///     try ZuraffaBackgroundPlugin.registerTaskIdentifiers(["com.example.fetch"])
+  ///   } catch {
+  ///     // didFinishLaunchingWithOptions cannot propagate the error: log it and
+  ///     // continue — a rejected id fails closed later (UNREGISTERED_ID)
+  ///     // instead of terminating the app.
+  ///   }
   /// Registers each id's BGTaskScheduler handler while the app is still
   /// launching. An id missing from Info.plist's
   /// BGTaskSchedulerPermittedIdentifiers is rejected (thrown) — registering or
@@ -330,6 +355,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // registered once (re-registering terminates the app).
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
+    // The id is now known to Dart: run any task retained from a cold launch.
+    flushRetained(id: id)
   }
 
   private func scheduleOneOff(id: String, taskName: String, initialDelayMs: Int, requiresNetwork: Bool, requiresUnmetered: Bool, requiresCharging: Bool, backoff: Int) throws {
@@ -343,10 +370,54 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // registered once (re-registering terminates the app).
     try BGTaskScheduler.shared.submit(request)
     setScheduled(id: id, request: request, taskName: taskName, intervalMs: 0, isPeriodic: false)
+    flushRetained(id: id)
+  }
+
+  // Delivered tasks whose id has no runtime meta yet (cold launch before the
+  // app re-registered the id): retained and run once the meta is restored, so
+  // a request that survived process termination still executes after relaunch
+  // (PR #202 review). Each expires on its own if the meta never arrives.
+  private var retainedPeriodicTasks: [String: BGAppRefreshTask] = [:]
+  private var retainedProcessingTasks: [String: BGProcessingTask] = [:]
+
+  private func retainPeriodic(task: BGAppRefreshTask, id: String) {
+    task.expirationHandler = { [weak self] delivered in
+      guard let self else { return }
+      self.retainedPeriodicTasks[id] = nil
+      delivered.setTaskCompleted(success: false)
+    }
+    self.retainedPeriodicTasks[id] = task
+  }
+
+  private func retainProcessing(task: BGProcessingTask, id: String) {
+    task.expirationHandler = { [weak self] delivered in
+      guard let self else { return }
+      self.retainedProcessingTasks[id] = nil
+      delivered.setTaskCompleted(success: false)
+    }
+    self.retainedProcessingTasks[id] = task
+  }
+
+  /// Run what was retained for `id` once the app re-registered it: the same
+  /// path a live fire takes, including the next-occurrence resubmission.
+  private func flushRetained(id: String) {
+    if let task = self.retainedPeriodicTasks.removeValue(forKey: id) {
+      handlePeriodic(task: task, id: id)
+    }
+    if let task = self.retainedProcessingTasks.removeValue(forKey: id) {
+      handleProcessing(task: task, id: id)
+    }
   }
 
   private func handlePeriodic(task: BGAppRefreshTask, id: String) {
-    guard let meta = taskMeta[id], meta.isPeriodic else {
+    guard let meta = taskMeta[id] else {
+      // Cold launch before the app re-registered the id: retain the delivered
+      // task and run it once the meta is restored instead of completing it
+      // false (PR #202 review).
+      retainPeriodic(task: task, id: id)
+      return
+    }
+    guard meta.isPeriodic else {
       task.setTaskCompleted(success: false)
       return
     }
@@ -403,7 +474,8 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   private func handleProcessing(task: BGProcessingTask, id: String) {
     guard let meta = taskMeta[id] else {
-      task.setTaskCompleted(success: false)
+      // Cold launch before the app re-registered the id: retain (PR #202 review).
+      retainProcessing(task: task, id: id)
       return
     }
     let fireEpoch = taskEpoch[id] ?? 0
@@ -461,6 +533,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
     clearScheduled(id: id)
     taskEpoch[id] = nil
+    // A cancelled id must not run a task retained from a cold launch.
+    retainedPeriodicTasks[id] = nil
+    retainedProcessingTasks[id] = nil
   }
 
   private func cancelAll() {
@@ -468,6 +543,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     periodicTasks.removeAll()
     taskMeta.removeAll()
     taskEpoch.removeAll()
+    // A cancelled-all id must not run a task retained from a cold launch.
+    retainedPeriodicTasks.removeAll()
+    retainedProcessingTasks.removeAll()
   }
   #endif
 
