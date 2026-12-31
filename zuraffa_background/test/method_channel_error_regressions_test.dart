@@ -101,6 +101,45 @@ class _GatedFailChannel extends MethodChannel {
       incomingHandler = handler;
 }
 
+/// A channel that holds the first `cancel` (A, tombstone 2) and a later
+/// register (B, epoch 3 — which captures A's tombstone as its previous) open
+/// on separate gates, then fails both: A first (its guard skips because B owns
+/// epoch 3), then B (which must restore the last ACCEPTED epoch 1, not the
+/// tombstone 2). Models the #207 finding-3 overlap: a failed cancel followed
+/// by a failed replacement register must not drop the live registration's
+/// outcomes.
+class _GatedFailBothChannel extends MethodChannel {
+  _GatedFailBothChannel(super.name);
+  Future<Object?> Function(MethodCall)? incomingHandler;
+  final Completer<void> releaseCancel = Completer<void>();
+  final Completer<void> releaseRegister = Completer<void>();
+  final Completer<void> cancelEntered = Completer<void>();
+  final Completer<void> registerEntered = Completer<void>();
+
+  @override
+  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
+    if (method == 'cancel') {
+      cancelEntered.complete();
+      await releaseCancel.future;
+      throw Error(); // A fails after B bumped past its tombstone
+    }
+    if (method == 'registerOneOff') {
+      final epoch = (arguments as Map)['epoch'] as int;
+      if (epoch == 3) {
+        registerEntered.complete();
+        await releaseRegister.future; // B holds, capturing tombstone 2
+        throw Error(); // B fails
+      }
+      return null; // epoch 1 (the live registration) succeeds
+    }
+    return null;
+  }
+
+  @override
+  void setMethodCallHandler(Future<Object?> Function(MethodCall)? handler) =>
+      incomingHandler = handler;
+}
+
 void main() {
   test(
     'dispose detaches the handler when cancelAll throws an Error (F3)',
@@ -225,5 +264,44 @@ void main() {
       MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 2}),
     );
     expect(accepted, ['X']);
+  });
+
+  test('a failed cancel then failed register restores the last accepted epoch, not the tombstone (#207)', () async {
+    final channel = _GatedFailBothChannel('zuraffa_bg_cancel_register_overlap');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    final accepted = <ZfaBackgroundRunOutcome>[];
+    platform.onRunOutcome = (id, outcome) => accepted.add(outcome);
+    await platform.initialize();
+
+    await platform.registerOneOff(_desc('X')); // epoch 1 lands (live, accepted)
+    final cancelFuture = platform.cancel('X'); // tombstone 2, gated (A)
+    await channel.cancelEntered.future; // A in flight; epoch X == 2
+    final registerFuture = platform.registerOneOff(
+      _desc('X'),
+    ); // epoch 3, gated (B), captures previous 2
+    await channel.registerEntered.future; // B in flight; epoch X == 3
+
+    channel.releaseCancel
+        .complete(); // A fails first; guard skips (B owns epoch 3)
+    await expectLater(cancelFuture, throwsA(isA<Error>()));
+    channel.releaseRegister
+        .complete(); // B fails; restores to accepted epoch 1, not tombstone 2
+    await expectLater(registerFuture, throwsA(isA<Error>()));
+
+    // The live epoch-1 registration must still be accepted; the tombstone 2
+    // and the failed register's epoch 3 are dropped. Using distinct wire
+    // outcomes per report reveals which epoch survived: only epoch 1's
+    // outcome may arrive. The old restore-to-previous would leave epoch 2
+    // current and drop epoch 1 (this test fails on the old code).
+    await channel.incomingHandler!(
+      MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 1}),
+    );
+    await channel.incomingHandler!(
+      MethodCall('reportOutcome', {'id': 'X', 'outcome': 1, 'epoch': 2}),
+    );
+    await channel.incomingHandler!(
+      MethodCall('reportOutcome', {'id': 'X', 'outcome': 2, 'epoch': 3}),
+    );
+    expect(accepted, [ZfaBackgroundRunOutcome.completed]);
   });
 }

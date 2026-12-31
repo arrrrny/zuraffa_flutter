@@ -63,6 +63,17 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
   /// ledger state.
   final Map<String, int> _epochs = <String, int>{};
 
+  /// Per-id last epoch the native side accepted as a LIVE registration (mcp:88
+  /// restore target). Set to the new epoch on a successful register and to null
+  /// on a successful cancel/cancelAll (the registration is gone). A failed op
+  /// that still owns the current epoch restores THIS — the last live epoch —
+  /// instead of a captured `previous` that may be a stale tombstone; restoring
+  /// a tombstone over a live registration dropped that registration's outcomes
+  /// (coderabbit finding on #207: overlapping failed cancel + register).
+  /// Seeded from the on-disk epochs on load so a restart keeps the last live
+  /// epoch as its restore baseline.
+  final Map<String, int?> _acceptedEpochs = <String, int?>{};
+
   int _bumpEpoch(String id) {
     final next = (_epochs[id] ?? 0) + 1;
     _epochs[id] = next;
@@ -85,7 +96,12 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         for (final entry in decoded.entries) {
           final key = entry.key;
           final value = entry.value;
-          if (key is String && value is int) _epochs[key] = value;
+          if (key is String && value is int) {
+            _epochs[key] = value;
+            // The last saved epoch is the current live-or-tombstone state; use
+            // it as the restart restore baseline (see _acceptedEpochs).
+            _acceptedEpochs[key] = value;
+          }
         }
       }
     } on FileSystemException {
@@ -136,7 +152,6 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
 
   Future<void> _register(String method, BackgroundScheduleDesc schedule) async {
     final id = schedule.id;
-    final previous = _epochs[id];
     final epoch = _bumpEpoch(id);
     try {
       await _channel.invokeMethod<void>(method, <String, Object?>{
@@ -144,53 +159,71 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         'epoch': epoch,
       });
     } on Object {
-      // Placement failed without changing the native registration: restore
-      // the active epoch so a late report from the old registration is still
+      // Placement failed without changing the native registration: restore the
+      // last epoch native accepted (not a captured `previous` that may be a
+      // stale tombstone) so a late report from the live registration is still
       // accepted — but only when this call still owns the current epoch, so a
-      // newer overlapping registration is not clobbered (coderabbit review on
-      // #140: e598398a).
-      if (_epochs[id] == epoch) _restoreEpoch(id, previous);
+      // newer overlapping registration is not clobbered (coderabbit e598398a
+      // and the #207 overlap: a failed cancel's tombstone must not be restored
+      // over a live registration).
+      if (_epochs[id] == epoch) {
+        final accepted = _acceptedEpochs[id];
+        if (accepted != null) _restoreEpoch(id, accepted);
+        _saveEpochs(); // persist the restored epoch so the file matches memory
+      }
       rethrow;
     }
+    _acceptedEpochs[id] = epoch;
     _saveEpochs();
   }
 
   @override
   Future<void> cancel(String id) async {
-    final previous = _epochs[id];
     final tombstone = _bumpEpoch(id); // tombstone: invalidate late reports
     try {
       await _channel.invokeMethod<void>('cancel', <String, Object?>{'id': id});
     } on Object {
       // Cancellation failed without changing the native registration: restore
-      // the active epoch so its legitimate outcomes are still accepted — but
+      // the last epoch native accepted (not a captured `previous` that may be
+      // a stale tombstone) so its legitimate outcomes are still accepted — but
       // only when this call still owns the current epoch, so a newer overlapping
       // registration is not clobbered (the #159 cancel-overlap fix; same guard
-      // as the register path, coderabbit e598398a).
-      if (_epochs[id] == tombstone) _restoreEpoch(id, previous);
+      // as the register path, coderabbit e598398a and the #207 overlap).
+      if (_epochs[id] == tombstone) {
+        final accepted = _acceptedEpochs[id];
+        if (accepted != null) _restoreEpoch(id, accepted);
+        _saveEpochs(); // persist the restored epoch so the file matches memory
+      }
       rethrow;
     }
+    _acceptedEpochs[id] = null; // the registration is gone
     _saveEpochs();
   }
 
   @override
   Future<void> cancelAll() async {
-    final previous = <String, int?>{};
     final tombstones = <String, int>{};
     for (final id in _epochs.keys.toList()) {
-      previous[id] = _epochs[id];
       tombstones[id] = _bumpEpoch(id); // tombstone every live registration
     }
     try {
       await _channel.invokeMethod<void>('cancelAll', <String, Object?>{});
     } on Object {
-      // Restore only the epochs this call still owns: an entry a newer
-      // registration superseded is left at its new epoch so it is not clobbered
-      // (the #159 cancelAll-overlap fix).
+      // Restore only the epochs this call still owns, to the last epoch native
+      // accepted (not a captured `previous` that may be a stale tombstone) so
+      // a superseded entry is not clobbered and a live one stays live (the
+      // #159 cancelAll-overlap fix and the #207 overlap).
       tombstones.forEach((id, tombstone) {
-        if (_epochs[id] == tombstone) _restoreEpoch(id, previous[id]);
+        if (_epochs[id] == tombstone) {
+          final accepted = _acceptedEpochs[id];
+          if (accepted != null) _restoreEpoch(id, accepted);
+        }
       });
+      _saveEpochs(); // persist the restored epochs so the file matches memory
       rethrow;
+    }
+    for (final id in tombstones.keys) {
+      _acceptedEpochs[id] = null;
     }
     _saveEpochs();
   }
