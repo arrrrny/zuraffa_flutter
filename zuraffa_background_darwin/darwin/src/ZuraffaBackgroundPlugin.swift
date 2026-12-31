@@ -458,13 +458,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var retainedProcessingTasks: [String: BGProcessingTask] = [:]
 
   private func retainPeriodic(task: BGAppRefreshTask, id: String) {
-    // Bound to a non-optional BGTaskExpirationHandler first: the closure
+    // Bound to a non-optional (BGTask) -> Void first: the closure
     // parameter then gets its contextual type from the variable, so inference
     // works — assigning the literal straight into the optional expirationHandler
     // property made the typechecker fail to infer the parameter (and, once
     // annotated in place, crash while diagnosing it). The optional property
     // then takes the trivial promotion.
-    let handler: BGTaskExpirationHandler = { [weak self] delivered in
+    let handler: (BGTask) -> Void = { [weak self] delivered in
       guard let self else { return }
       self.retainedPeriodicTasks[id] = nil
       delivered.setTaskCompleted(success: false)
@@ -474,7 +474,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func retainProcessing(task: BGProcessingTask, id: String) {
-    let handler: BGTaskExpirationHandler = { [weak self] delivered in
+    let handler: (BGTask) -> Void = { [weak self] delivered in
       guard let self else { return }
       self.retainedProcessingTasks[id] = nil
       delivered.setTaskCompleted(success: false)
