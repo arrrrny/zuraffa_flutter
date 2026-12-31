@@ -179,20 +179,14 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
 
   @override
   Future<void> dispose() async {
-    // Cancel OS registrations before detaching the handler so no late wakeup
-    // fires after release; the interface promises dispose cancels OS
-    // registrations. Best-effort: Exceptions are contained so a failed cancel
-    // does not break disposal, Errors propagate, and the handler is detached
-    // in a `finally` so a thrown Error cannot leak it (fix: detach in finally);
-    // idempotent (a second call is a no-op).
-    try {
-      await _channel.invokeMethod<void>('cancelAll');
-    } on Exception {
-      // Best effort: an Exception during disposal must not break it; Errors
-      // propagate. Idempotent (a second call is a no-op).
-    } finally {
-      _channel.setMethodCallHandler(null);
-    }
+    // Release only the Dart/channel seam: detach the handler so no late wakeup
+    // is delivered to Dart. Durable OS registrations are intentionally NOT
+    // cancelled here — they must survive process restarts and supervisor
+    // shutdowns (the per-id epochs in `zuraffa_background_epochs.json` exist
+    // for exactly that, so a late report still carries the live epoch). A
+    // caller that wants to erase every registration calls `cancelAll()`
+    // explicitly.
+    _channel.setMethodCallHandler(null);
   }
 
   Future<Object?> _handleCall(MethodCall call) async {
