@@ -21,6 +21,7 @@ final class ZfaIntentShortcuts<
     required this.bindings,
     required this.child,
     this.context,
+    this.autofocus = false,
   });
 
   final Map<ShortcutActivator, ZorphyIntentBase Function()> bindings;
@@ -28,6 +29,8 @@ final class ZfaIntentShortcuts<
   final Widget child;
 
   final ZfaContext? context;
+
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +47,7 @@ final class ZfaIntentShortcuts<
             );
           },
       },
-      child: Focus(autofocus: true, child: child),
+      child: Focus(autofocus: autofocus, child: child),
     );
   }
 }
