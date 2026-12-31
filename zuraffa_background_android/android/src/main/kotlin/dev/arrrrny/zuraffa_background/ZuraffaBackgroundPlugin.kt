@@ -116,7 +116,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       return if (latch.await(5, TimeUnit.SECONDS)) outcome.get() else null
     }
 
-        /// Reports an outcome on the Android main thread (MethodChannel requires
+    /// Reports an outcome on the Android main thread (MethodChannel requires
     /// the UI thread) and returns an [OutcomeAck] the worker awaits. The latch
     /// is counted down on EVERY terminal reply (success, error, notImplemented,
     /// messenger exception) so the worker never blocks the full 5 seconds; the
