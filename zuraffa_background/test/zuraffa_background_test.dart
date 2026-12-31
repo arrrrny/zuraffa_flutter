@@ -318,5 +318,38 @@ void main() {
           .writeAsStringSync('not json{');
       expect(storage.read(), <String, Object?>{});
     });
+
+    test('20 rapid back-to-back writes leave no temp files and the last reads back', () async {
+      final storage = JsonFileBackgroundStorage(tempDir.path);
+      for (var i = 0; i < 20; i++) {
+        storage.write(<String, Object?>{'seq': i, 'payload': 'x' * 64});
+      }
+      expect(storage.read(), {'seq': 19, 'payload': 'x' * 64});
+      expect(
+        tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+        isEmpty,
+        reason: 'no leftover .tmp files after rapid writes',
+      );
+    });
+
+    test(
+      'a write whose rename fails removes the temp file and rethrows',
+      () async {
+        // _file.path is an existing directory, so the final renameSync over it
+        // cannot succeed: the temp must still be cleaned up and the original
+        // failure rethrown.
+        Directory('${tempDir.path}/zuraffa_background.json').createSync();
+        final storage = JsonFileBackgroundStorage(tempDir.path);
+        expect(
+          () => storage.write(<String, Object?>{'a': 1}),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(
+          tempDir.listSync().where((f) => f.path.endsWith('.tmp')),
+          isEmpty,
+          reason: 'the failed write left a temp file behind',
+        );
+      },
+    );
   });
 }
