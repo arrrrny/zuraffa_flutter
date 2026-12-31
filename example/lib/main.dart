@@ -341,6 +341,7 @@ final class _OverviewTab extends StatelessWidget {
                   const SingleActivator(LogicalKeyboardKey.keyI):
                       IncrementIntent.new,
                 },
+                autofocus: true,
                 child: GestureDetector(
                   onTap: () => unawaited(
                     ControlledWidget.dispatch<CounterController>(
