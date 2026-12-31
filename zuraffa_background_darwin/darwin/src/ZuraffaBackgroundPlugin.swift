@@ -682,6 +682,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         // unacked-failed as before (fix #6).
         let success = Self.completesSuccess(isPeriodic: meta.isPeriodic, outcome: outcome, acked: acked)
         if success {
+          // A one-off that completed success must not leave a pending resubmit
+          // that could re-run the work (review finding @5111422868: foreground
+          // completion cancels the pending request) — and only when this wakeup
+          // still owns the registration, so a superseded one cannot cancel a
+          // newer re-registration. A periodic keeps its cadence.
+          if !meta.isPeriodic, taskEpoch[id] == fireEpoch {
+            cancel(id: id)
+          }
           task.setTaskCompleted(success: true)
         } else {
           if Self.needsResubmit(isPeriodic: meta.isPeriodic, success: false) {

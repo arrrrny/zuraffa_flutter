@@ -284,4 +284,21 @@ void main() {
       reason: 'the macOS one-off completion must follow the computed success',
     );
   });
+
+  test('review @5111422868: a completed one-off cancels its pending resubmit (epoch-guarded)', () {
+    // Foreground/OS completion of a one-off cancels any pending resubmit so
+    // completed work cannot run again, but only when this wakeup still owns
+    // the registration (a superseded one must not cancel a newer
+    // re-registration), and never for a periodic (which keeps its cadence).
+    expect(
+      swift,
+      contains('if !meta.isPeriodic, taskEpoch[id] == fireEpoch {'),
+      reason: 'the one-off success path must cancel only when it still owns the registration',
+    );
+    expect(
+      swift,
+      contains('cancel(id: id)'),
+      reason: 'a completed one-off must cancel the pending resubmit',
+    );
+  });
 }
