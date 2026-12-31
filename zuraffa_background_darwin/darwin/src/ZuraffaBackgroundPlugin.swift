@@ -227,6 +227,17 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+  /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
+  /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
+  /// Dart side did not implement `reportOutcome` — treating that sentinel as
+  /// an ack would drop failed checkpoints and complete a wakeup as success.
+  /// Internal pure so the Darwin test suite pins the exact predicate (the
+  /// file's convention: internal pure helpers are test seams).
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
   /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
   /// result callback on the MAIN queue — Flutter's platform-channel threading
   /// contract; the wakeup handlers run on the OS/task queue — and reports
@@ -241,7 +252,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // (fix #182 — the wakeup handlers run off-main; invoking the channel off
     // main violates the contract). Mirrors the existing `reportOutcome` dispatch.
     DispatchQueue.main.async {
-      guard let target = routingChannel(for: taskId) else { completion(false); return }
+      guard let target = self.routingChannel(for: taskId) else { completion(false); return }
       target.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
         completion(Self.isAckedResult(result))
       }
@@ -308,7 +319,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// UNREGISTERED_ID instead.
   private func registerHandler(for id: String) throws {
     guard registeredHandlers.insert(id).inserted else { return }
-    try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
       guard let self else { return }
       if let processing = task as? BGProcessingTask {
         self.handleProcessing(task: processing, id: id)
@@ -402,19 +413,19 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var retainedProcessingTasks: [String: BGProcessingTask] = [:]
 
   private func retainPeriodic(task: BGAppRefreshTask, id: String) {
-    task.expirationHandler = { [weak self] delivered in
-      guard let self else { return }
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task else { return }
       self.retainedPeriodicTasks[id] = nil
-      delivered.setTaskCompleted(success: false)
+      task.setTaskCompleted(success: false)
     }
     self.retainedPeriodicTasks[id] = task
   }
 
   private func retainProcessing(task: BGProcessingTask, id: String) {
-    task.expirationHandler = { [weak self] delivered in
-      guard let self else { return }
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task else { return }
       self.retainedProcessingTasks[id] = nil
-      delivered.setTaskCompleted(success: false)
+      task.setTaskCompleted(success: false)
     }
     self.retainedProcessingTasks[id] = task
   }
