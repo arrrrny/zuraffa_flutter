@@ -79,3 +79,77 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
     XCTAssertEqual(deferOutcome.rawValue, 1)
   }
 }
+
+#if os(macOS)
+import Darwin
+
+// MARK: - macOS: reschedule must invalidate the prior scheduler (issue #177)
+//
+// `NSBackgroundActivityScheduler` exposes no "isInvalidated" state, so the test
+// observes the real `invalidate` call by swizzling it on the real class (this
+// instruments the REAL invalidate; it does not stub the scheduling logic). It
+// drives the plugin's real placement path through the public `registerPeriodic`
+// channel, so it exercises the fixed code, not a test-local stand-in.
+
+private enum SchedulerInvalidateSpy {
+  static var invalidated: [NSObject] = []
+  private static var originalIMP: IMP?
+
+  /// C trampoline installed in place of `invalidate`: records the target, then
+  /// calls the original implementation (saved before the swap).
+  @convention(c) private static func trampoline(_ target: UnsafeMutableRawPointer, _ sel: Selector) -> Void {
+    invalidated.append(Unmanaged<NSObject>.fromOpaque(target).takeUnretainedValue())
+    if let original = originalIMP {
+      typealias Fn = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
+      let fn = unsafeBitCast(original, to: Fn.self)
+      fn(target, sel)
+    }
+  }
+
+  static func install() {
+    let cls: AnyClass = NSBackgroundActivityScheduler.self
+    let sel = NSSelectorFromString("invalidate")
+    guard let method = class_getInstanceMethod(cls, sel) else { return }
+    originalIMP = method_getImplementation(method)
+    method_setImplementation(method, unsafeBitCast(trampoline, to: IMP.self))
+  }
+
+  static func reset() { invalidated.removeAll() }
+}
+
+final class RescheduleInvalidationTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    SchedulerInvalidateSpy.install()
+    SchedulerInvalidateSpy.reset()
+  }
+
+  func testRescheduleInvalidatesPriorScheduler() {
+    let plugin = ZuraffaBackgroundPlugin()
+    let call = FlutterMethodCall(method: "registerPeriodic", arguments: [
+      "id": "t1",
+      "taskName": "task-a",
+      "intervalMs": 60_000,
+      "initialDelayMs": 0,
+      "requiresCharging": false,
+      "backoffPolicy": 0,
+      "epoch": 0,
+    ])
+    plugin.handle(call, result: { _ in })
+    let s1 = plugin.periodicTasks["t1"]
+    XCTAssertNotNil(s1, "expected a scheduler recorded for t1 after the first registration")
+    let s1Any = s1 as AnyObject
+
+    // Reschedule the same id: the prior scheduler must be invalidated before
+    // the slot is reused (issue #177), and the registry must point at the new one.
+    plugin.handle(call, result: { _ in })
+    let s2Any = plugin.periodicTasks["t1"] as AnyObject
+
+    XCTAssertNotTrue(s2Any === s1Any, "expected a fresh scheduler after reschedule")
+    XCTAssertTrue(
+      SchedulerInvalidateSpy.invalidated.contains { ($0 as AnyObject) === s1Any },
+      "expected the prior scheduler to be invalidated on reschedule"
+    )
+  }
+}
+#endif
