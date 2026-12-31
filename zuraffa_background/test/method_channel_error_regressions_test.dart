@@ -77,6 +77,30 @@ class _GatedOverlapChannel extends MethodChannel {
       incomingHandler = handler;
 }
 
+/// A channel that gates the first `cancel`/`cancelAll` on a completer and then
+/// fails it with an [Error]; every other method (registrations) succeeds. Holds
+/// the native call open so a newer registration can bump an id's epoch after
+/// cancel/cancelAll tombstoned it but before the call fails — the overlap
+/// window where an unconditional rollback would clobber the newer epoch.
+class _GatedFailChannel extends MethodChannel {
+  _GatedFailChannel(super.name);
+  Future<Object?> Function(MethodCall)? incomingHandler;
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
+    if (method == 'cancel' || method == 'cancelAll') {
+      await release.future; // hold until a newer registration has landed
+      throw Error(); // then fail the cancel/cancelAll
+    }
+    return null; // registrations succeed
+  }
+
+  @override
+  void setMethodCallHandler(Future<Object?> Function(MethodCall)? handler) =>
+      incomingHandler = handler;
+}
+
 void main() {
   test(
     'dispose detaches the handler when cancelAll throws an Error (F3)',
@@ -144,4 +168,62 @@ void main() {
       expect(accepted, ['X']);
     },
   );
+
+  test(
+    'a failed overlapping cancel does not clobber the newer registration epoch',
+    () async {
+      final channel = _GatedFailChannel('zuraffa_bg_cancel_overlap');
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      final accepted = <String>[];
+      platform.onRunOutcome = (id, outcome) => accepted.add(id);
+      await platform.initialize();
+
+      await platform.registerOneOff(_desc('X')); // epoch 1
+      final cancelFuture = platform.cancel(
+        'X',
+      ); // tombstone 2, gated in channel
+      await platform.registerOneOff(
+        _desc('X'),
+      ); // epoch 3 lands while cancel held
+      channel.release.complete(); // the held cancel now fails
+      await expectLater(cancelFuture, throwsA(isA<Error>()));
+
+      // X must still be at epoch 3: its report is accepted, the tombstone 2 and
+      // stale 1 are dropped. The old unconditional restore would reset X to 1
+      // and drop epoch 3.
+      await channel.incomingHandler!(
+        MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 3}),
+      );
+      await channel.incomingHandler!(
+        MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 2}),
+      );
+      expect(accepted, ['X']);
+    },
+  );
+
+  test('a failed overlapping cancelAll does not clobber the newer registration epoch', () async {
+    final channel = _GatedFailChannel('zuraffa_bg_cancelall_overlap');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    final accepted = <String>[];
+    platform.onRunOutcome = (id, outcome) => accepted.add(id);
+    await platform.initialize();
+
+    await platform.registerOneOff(_desc('X')); // epoch 1
+    final cancelAllFuture = platform.cancelAll(); // tombstones X to 2, gated
+    await platform.registerOneOff(
+      _desc('X'),
+    ); // epoch 3 lands while cancelAll held
+    channel.release.complete(); // the held cancelAll now fails
+    await expectLater(cancelAllFuture, throwsA(isA<Error>()));
+
+    // X must still be at epoch 3; the old cancelAll restore would reset it to
+    // 1 and drop epoch 3.
+    await channel.incomingHandler!(
+      MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 3}),
+    );
+    await channel.incomingHandler!(
+      MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 2}),
+    );
+    expect(accepted, ['X']);
+  });
 }
