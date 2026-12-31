@@ -227,6 +227,16 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// The Dart acknowledgement predicate (fix #182; restored after #206's
+  /// rewrite dropped the definition but kept this call): the channel acks only
+  /// a non-error result that is not the method-not-implemented sentinel — a
+  /// FlutterError, an NSError, or FlutterMethodNotImplemented means "not
+  /// acknowledged", so the caller retries/defers instead of completing as
+  /// success.
+  static func isAckedResult(_ result: Any?) -> Bool {
+    !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
+  }
+
   /// Ack-aware outcome reporting (fix #6, #182): invokes the channel with a
   /// result callback on the MAIN queue — Flutter's platform-channel threading
   /// contract; the wakeup handlers run on the OS/task queue — and reports
