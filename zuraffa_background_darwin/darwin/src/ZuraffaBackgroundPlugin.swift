@@ -319,7 +319,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// UNREGISTERED_ID instead.
   private func registerHandler(for id: String) throws {
     guard registeredHandlers.insert(id).inserted else { return }
-    try BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
+    BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { [weak self] task in
       guard let self else { return }
       if let processing = task as? BGProcessingTask {
         self.handleProcessing(task: processing, id: id)
