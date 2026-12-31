@@ -885,6 +885,7 @@ void main() {
             bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
               const SingleActivator(LogicalKeyboardKey.keyS): _SpyIntent.new,
             },
+            autofocus: true,
             child: const Text('shortcut-host'),
           ),
         ),

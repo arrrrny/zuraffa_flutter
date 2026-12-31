@@ -2197,6 +2197,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyA): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
@@ -2221,6 +2222,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyB): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
