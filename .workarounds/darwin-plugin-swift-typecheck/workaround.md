@@ -65,3 +65,28 @@ error hid behind the earlier isAckedResult failures #234/#235).
   Local `swiftc` is unavailable on the Linux fleet host (no Apple SDKs — the
   typecheck runs in CI), so the CI re-run is the gate; this single fix addresses
   both listed runs.
+
+## 2026-12-31 — CI XCTest stub `XCTestCase` not open; proper fix applied
+
+`swift typecheck (iOS + macOS)` failed on head `2acfdf3` (run 53011661480, the
+live re-run after the stub landed) at
+`ZuraffaBackgroundPluginRegistrationGateTests.swift:14:13`:
+"cannot inherit from non-open class 'XCTestCase' outside of its defining
+module" (the `Typecheck iOS` step; `Typecheck macOS` passed).
+
+Root cause: `tools/ci/XCTestStub.swift` builds the CI-only `XCTest` module and
+declares `public class XCTestCase`; a class can only be subclassed outside its
+defining module when it is `open`, so the real #174 gate test could not
+subclass it. The stub landed in `2acfdf3` and this is the residual of that
+stub.
+
+- **Proper fix applied (not a bypass):** changed the stub's declaration to
+  `open class XCTestCase` — the one-word change cross-module subclassing
+  requires; the six assertion functions need no access change. Commit
+  `6356d5f` on PR #222 / `fix/issue-185`. Behavior unchanged: the stub is
+  typecheck-only and never executed. No `WORKAROUND` code comment (proper
+  root-cause fix).
+- **Reported:** arrrrny/zuraffa_flutter#241.
+- **Verification:** exact match to the Swift rule (open required for
+  cross-module subclassing). Local `swiftc` is unavailable on this Linux host
+  (no Apple SDKs — the typecheck runs in CI), so the CI re-run is the gate.
