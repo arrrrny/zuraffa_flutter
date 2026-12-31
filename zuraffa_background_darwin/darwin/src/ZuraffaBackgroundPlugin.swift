@@ -435,6 +435,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   private func schedulePeriodicDarwin(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
     let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: true, initialDelayMs: initialDelayMs)
+    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
     let fireEpoch = taskEpoch[id] ?? 0
     // NSBackgroundActivityScheduler's execution/completion protocol (fix: the
@@ -458,7 +459,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
           if acked {
             completion(.finished)
           } else {
-            self.reportOutcome(id, .failedRetryable, fireEpoch)
             completion(.deferred)
           }
         }
@@ -468,6 +468,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
 
   private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
     let scheduler = activityScheduler(id: id, intervalMs: 0, repeats: false, initialDelayMs: initialDelayMs)
+    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: 0, isPeriodic: false)
     let fireEpoch = taskEpoch[id] ?? 0
     scheduler.schedule { [weak self, weak scheduler] completion in
@@ -485,7 +486,6 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
           if acked {
             completion(.finished)
           } else {
-            self.reportOutcome(id, .failedRetryable, fireEpoch)
             completion(.deferred)
           }
         }
