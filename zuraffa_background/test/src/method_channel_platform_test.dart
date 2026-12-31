@@ -114,8 +114,13 @@ void main() {
     () async {
       final channel = _OverlapChannel('zuraffa_bg_overlap');
       final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
-      final accepted = <String>[];
-      platform.onRunOutcome = (id, outcome) => accepted.add(id);
+      // Records the ACCEPTED OUTCOME, not just the id: the live epoch and the
+      // stale tombstone must report distinctly so the assertion pins the live
+      // one. An id-only assertion cannot tell "accepted live epoch 3, dropped
+      // stale 2" from "accepted stale 2, dropped live epoch 3" — the #207
+      // tombstone-restore regression.
+      final accepted = <ZfaBackgroundRunOutcome>[];
+      platform.onRunOutcome = (id, outcome) => accepted.add(outcome);
       await platform.initialize();
 
       await platform.registerOneOff(_desc('X')); // epoch 1 lands (live)
@@ -126,15 +131,17 @@ void main() {
       channel.releaseCancel.complete(); // the held cancel now fails
       await expectLater(cancelFuture, throwsA(isA<Error>()));
 
-      // X must still be at epoch 3: its report is accepted; the tombstone 2 and
-      // stale 1 are dropped (a naive restore would reset X to 1 and drop epoch 3).
+      // X must still be at epoch 3: its completed (wire 0) report is accepted;
+      // the stale tombstone-2 report (checkpointedForForeground, wire 1) is
+      // dropped. A tombstone-restore regression would accept epoch 2 and drop
+      // epoch 3, so the accepted outcome would be checkpointedForForeground.
       await channel.incomingHandler!(
         MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 3}),
       );
       await channel.incomingHandler!(
-        MethodCall('reportOutcome', {'id': 'X', 'outcome': 0, 'epoch': 2}),
+        MethodCall('reportOutcome', {'id': 'X', 'outcome': 1, 'epoch': 2}),
       );
-      expect(accepted, ['X']);
+      expect(accepted, [ZfaBackgroundRunOutcome.completed]);
     },
   );
 
