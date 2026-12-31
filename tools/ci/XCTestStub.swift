@@ -9,7 +9,8 @@
 // typechecks unchanged. Bodies are inert (fatalError) — typecheck only.
 //
 // Surface covered: XCTestCase plus the assertions used by the background-plugin
-// tests (XCTAssertNotNil/Nil/True/False/Equal/ThrowsError) — enough to typecheck
+// tests (XCTAssertNotNil/Nil/True/False/Equal/ThrowsError plus
+// XCTestExpectation/expectation/waitForExpectations) — enough to typecheck
 // both the #174 gate test and the #182/#221 ack test.
 
 open class XCTestCase {
@@ -68,6 +69,22 @@ public func XCTAssertThrowsError<T>(
   file: StaticString = #file,
   line: UInt = #line,
   handler: ((Error) -> Void)? = nil
+) {
+  fatalError("CI XCTest stub — typecheck only, never executed")
+}
+
+open class XCTestExpectation {
+  public init(_ description: String) {}
+  public func fulfill() {}
+}
+
+public func expectation(description: String) -> XCTestExpectation {
+  fatalError("CI XCTest stub — typecheck only, never executed")
+}
+
+public func waitForExpectations(
+  timeout: TimeInterval,
+  handler: (() -> Void)? = nil
 ) {
   fatalError("CI XCTest stub — typecheck only, never executed")
 }

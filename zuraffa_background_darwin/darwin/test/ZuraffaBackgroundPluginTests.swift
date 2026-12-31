@@ -87,7 +87,7 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
     let plugin = ZuraffaBackgroundPlugin()
     var result: Any?
     plugin.handle(
-      FlutterMethodCall(method: "registerPeriodic", arguments: [
+      FlutterMethodCall(methodName: "registerPeriodic", arguments: [
         "id": "", "taskName": "t", "epoch": NSNumber(value: 7),
       ] as [String: Any]),
       result: { result = $0 }
