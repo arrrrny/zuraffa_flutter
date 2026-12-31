@@ -412,19 +412,19 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var retainedProcessingTasks: [String: BGProcessingTask] = [:]
 
   private func retainPeriodic(task: BGAppRefreshTask, id: String) {
-    task.expirationHandler = { [weak self] delivered in
-      guard let self else { return }
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task else { return }
       self.retainedPeriodicTasks[id] = nil
-      delivered.setTaskCompleted(success: false)
+      task.setTaskCompleted(success: false)
     }
     self.retainedPeriodicTasks[id] = task
   }
 
   private func retainProcessing(task: BGProcessingTask, id: String) {
-    task.expirationHandler = { [weak self] delivered in
-      guard let self else { return }
+    task.expirationHandler = { [weak self, weak task] in
+      guard let self, let task else { return }
       self.retainedProcessingTasks[id] = nil
-      delivered.setTaskCompleted(success: false)
+      task.setTaskCompleted(success: false)
     }
     self.retainedProcessingTasks[id] = task
   }
