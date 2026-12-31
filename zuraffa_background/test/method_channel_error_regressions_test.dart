@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_background/zuraffa_background.dart';
@@ -278,4 +279,41 @@ void main() {
       },
     );
   });
+  test('a throwing onRunWork is contained, reported, and answers checkpointedForForeground (#179)', () async {
+    final channel = _ScriptedChannel('zuraffa_background_179');
+    final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+    await platform.initialize(); // installs the handler
+
+    final reported = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) => reported.add(details);
+    addTearDown(() => FlutterError.onError = previous);
+
+    platform.onRunWork = (id, taskName) async => throw ArgumentError('boom');
+
+    final result = await channel.incomingHandler!(
+      MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
+    );
+
+    expect(result, BackgroundRunOutcomeWire.checkpointedForForeground.index);
+    expect(reported, hasLength(1));
+    expect(reported.single.exception, isA<ArgumentError>());
+  });
+
+  test(
+    'a successful onRunWork still returns its outcome (#179 guard)',
+    () async {
+      final channel = _ScriptedChannel('zuraffa_background_179_ok');
+      final platform = MethodChannelZfaBackgroundPlatform(channel: channel);
+      await platform.initialize();
+
+      platform.onRunWork = (id, taskName) async =>
+          BackgroundRunOutcomeWire.completed.index;
+
+      final result = await channel.incomingHandler!(
+        MethodCall('runWork', {'id': 'X', 'taskName': 'sync'}),
+      );
+      expect(result, BackgroundRunOutcomeWire.completed.index);
+    },
+  );
 }

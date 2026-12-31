@@ -46,7 +46,9 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   private var taskEpoch: [String: Int] = [:]
 
   /// The Dart wire enum indices (BackgroundRunOutcomeWire) — keep in sync.
-  private enum Outcome: Int32 {
+  /// Internal so the Darwin test suite asserts against the plugin's real enum
+  /// (fix: no test-local copy that could drift).
+  internal enum Outcome: Int32 {
     case completed = 0
     case checkpointedForForeground = 1
     case requiresUserAuth = 2
@@ -54,17 +56,24 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   /// Gates the single run/report/completion path for a wakeup: expiration and
-  /// the begin-completion must not both run work or complete the task twice.
-  private final class CompletionGate {
+  /// the work completion must not both report or complete the task twice.
+  /// `tryFinish()` is the single atomic arbiter — exactly one caller wins.
+  internal final class CompletionGate {
     private let lock = NSLock()
     private var _finished = false
     var finished: Bool {
       lock.lock(); defer { lock.unlock() }
       return _finished
     }
-    func finish() {
+    /// Atomically marks the gate finished. Returns `true` for the caller that
+    /// wins the race (the one completion path) and `false` if it had already
+    /// finished (expiration or a prior work completion won).
+    @discardableResult
+    func tryFinish() -> Bool {
       lock.lock(); defer { lock.unlock() }
+      if _finished { return false }
       _finished = true
+      return true
     }
   }
 
@@ -190,9 +199,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   /// not recorded. Non-ack => the caller retries/defers rather than completing
   /// as success.
   private func reportOutcomeAcked(_ taskId: String, _ code: Outcome, _ epoch: Int, completion: @escaping (Bool) -> Void) {
-    guard let channel else { completion(false); return }
-    channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
-      completion(!(result is NSError))
+    // Main-queue dispatch: Flutter's platform-channel threading contract (fix:
+    // the old code invoked the channel off-main). `completion(false)` when the
+    // channel is gone, on the main queue like the invoke itself.
+    DispatchQueue.main.async {
+      guard let channel = self.channel else { completion(false); return }
+      channel.invokeMethod("reportOutcome", arguments: ["id": taskId, "outcome": code.rawValue, "epoch": epoch]) { result in
+        completion(!(result is NSError))
+      }
     }
   }
 
@@ -296,10 +310,12 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     let fireEpoch = taskEpoch[id] ?? 0
     // Re-schedule the next occurrence FIRST so a crash mid-work does not lose
     // the cadence; the interval is read fresh from the runtime meta (fix: do
-    // not retain the first registration's interval).
+    // not retain the first registration's interval). Submitted WITHOUT a prior
+    // cancel: submit replaces a same-id request, so a rejected submit leaves
+    // the prior registration intact (no cancel-then-submit window that could
+    // lose the existing request on a rejected submit).
     let next = BGAppRefreshTaskRequest(identifier: id)
     next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
-    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
     do {
       try BGTaskScheduler.shared.submit(next)
       periodicTasks[id] = next
@@ -315,27 +331,25 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       return
     }
 
-    // Run and report ONCE: the launch handler is the execution context (there
-    // is no separate begin step), and expiration is handled by an
-    // expirationHandler installed before the work (fix: the old code ran the
-    // work twice and never invoked expiration).
+    // Run and report ONCE: the expirationHandler and the work completion race
+    // and both funnel through the atomic gate — only the first wins, so a
+    // wakeup can never report twice or complete twice (fix: tryFinish is the
+    // single arbiter; the old code separated the finished read from the finish
+    // write and could double-report). runWork is invoked directly (no obsolete
+    // begin-handler API, which does not exist on BGTask); the task is completed
+    // by whichever path wins the gate.
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
-      guard let self, let task, !gate.finished else { return }
-      gate.finish()
+      guard let self, let task else { return }
+      guard gate.tryFinish() else { return }
       self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
       task.setTaskCompleted(success: true)
     }
-    if gate.finished { task.setTaskCompleted(success: false); return }
-    self.runWork(id: id, taskName: meta.taskName) { [weak self] outcome in
-      guard let self else {
-        task.setTaskCompleted(success: false)
-        return
-      }
-      gate.finish()
+    self.runWork(id: id, taskName: meta.taskName) { outcome in
+      guard gate.tryFinish() else { return }
       self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
         if acked {
-          let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
           task.setTaskCompleted(success: success)
         } else {
           // Ledger not acknowledged (write failed): fail the task so the OS
@@ -356,12 +370,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // its next occurrence with the preserved constraints and the current
     // interval before running work, so the cadence survives (fix: the old guard
     // rejected every periodic processing task and it completed unfinished).
+    // Submitted WITHOUT a prior cancel: submit replaces a same-id request, so a
+    // rejected submit leaves the prior registration intact (no cancel window).
     if meta.isPeriodic, let stored = periodicTasks[id] as? BGProcessingTaskRequest {
       let next = BGProcessingTaskRequest(identifier: id)
       next.requiresNetworkConnectivity = stored.requiresNetworkConnectivity
       next.requiresExternalPower = stored.requiresExternalPower
       next.earliestBeginDate = Self.earliestBeginDate(initialDelayMs: meta.intervalMs, now: Date())
-      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
       do {
         try BGTaskScheduler.shared.submit(next)
         periodicTasks[id] = next
@@ -376,26 +391,21 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
         return
       }
     }
+    // Run and report ONCE through the atomic gate — exactly one of
+    // expirationHandler / work completion reports and completes the task (fix:
+    // tryFinish is the single arbiter; the old code could double-report).
     let gate = CompletionGate()
     task.expirationHandler = { [weak self, weak task] in
-      guard let self, let task, !gate.finished else { return }
-      gate.finish()
+      guard let self, let task else { return }
+      guard gate.tryFinish() else { return }
       self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
       task.setTaskCompleted(success: true)
     }
-    // The launch handler is the execution context: there is no separate begin
-    // step, so run the work and complete via setTaskCompleted; the gate keeps
-    // expiration and completion from double-firing.
-    if gate.finished { task.setTaskCompleted(success: false); return }
-    self.runWork(id: id, taskName: meta.taskName) { [weak self] outcome in
-      guard let self else {
-        task.setTaskCompleted(success: false)
-        return
-      }
-      gate.finish()
+    self.runWork(id: id, taskName: meta.taskName) { outcome in
+      guard gate.tryFinish() else { return }
       self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
+        let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
         if acked {
-          let success = outcome == .completed || outcome == .checkpointedForForeground || outcome == .requiresUserAuth
           task.setTaskCompleted(success: success)
         } else {
           // Ledger not acknowledged (write failed): fail the task so the OS
@@ -413,7 +423,11 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func cancelAll() {
-    BGTaskScheduler.shared.cancelAllTaskRequests()
+    // Scope to this plugin's periodic ids only — a blanket cancel-all would
+    // wipe the host app's own BGTask registrations (fix).
+    for id in periodicTasks.keys {
+      BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
+    }
     periodicTasks.removeAll()
     taskMeta.removeAll()
     taskEpoch.removeAll()
@@ -440,14 +454,12 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func schedulePeriodicDarwin(id: String, taskName: String, intervalMs: Int, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    // Replace by id: invalidate any prior scheduler so it cannot fire after the
+    // new one takes over (fix: the old code leaked the previous
+    // NSBackgroundActivityScheduler and could double-fire).
+    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
     let scheduler = activityScheduler(id: id, intervalMs: intervalMs, repeats: true, initialDelayMs: initialDelayMs)
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: intervalMs, isPeriodic: true)
-    let fireEpoch = taskEpoch[id] ?? 0
-    // NSBackgroundActivityScheduler's execution/completion protocol (fix: the
-    // old code used a non-existent completionHandler and a Bool schedule
-    // block): work runs inside the schedule block, which answers shouldDefer
-    // with completion(.deferred)/completion(.finished) or repeating activity is
-    // not rescheduled.
     scheduler.schedule { [weak self, weak scheduler] completion in
       guard let self, let scheduler else {
         completion(.deferred)
@@ -455,10 +467,14 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       }
       if scheduler.shouldDefer {
         // Defer cleanly: keep the checkpoint, retry on the next opportunity.
-        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        self.reportOutcome(id, .checkpointedForForeground, self.taskEpoch[id] ?? 0)
         completion(.deferred)
         return
       }
+      // Read the LIVE meta/epoch when firing, not the captured first
+      // registration's, so a replacement is honored (fix: stale taskName/fireEpoch).
+      let taskName = self.taskMeta[id]?.taskName ?? taskName
+      let fireEpoch = self.taskEpoch[id] ?? 0
       self.runWork(id: id, taskName: taskName) { outcome in
         self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
           if acked {
@@ -473,23 +489,32 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
   }
 
   private func scheduleOneOffDarwin(id: String, taskName: String, initialDelayMs: Int, requiresCharging: Bool, backoff: Int) throws {
+    // Replace by id: invalidate any prior scheduler so it cannot fire after the
+    // new one takes over (fix: the old code leaked the previous
+    // NSBackgroundActivityScheduler).
+    (periodicTasks[id] as? NSBackgroundActivityScheduler)?.invalidate()
     let scheduler = activityScheduler(id: id, intervalMs: 0, repeats: false, initialDelayMs: initialDelayMs)
     setScheduled(id: id, request: scheduler, taskName: taskName, intervalMs: 0, isPeriodic: false)
-    let fireEpoch = taskEpoch[id] ?? 0
     scheduler.schedule { [weak self, weak scheduler] completion in
       guard let self, let scheduler else {
         completion(.deferred)
         return
       }
       if scheduler.shouldDefer {
-        self.reportOutcome(id, .checkpointedForForeground, fireEpoch)
+        self.reportOutcome(id, .checkpointedForForeground, self.taskEpoch[id] ?? 0)
         completion(.deferred)
         return
       }
+      // Read the LIVE meta/epoch when firing, not the captured first
+      // registration's (fix: stale taskName/fireEpoch).
+      let taskName = self.taskMeta[id]?.taskName ?? taskName
+      let fireEpoch = self.taskEpoch[id] ?? 0
       self.runWork(id: id, taskName: taskName) { outcome in
         self.reportOutcomeAcked(id, outcome, fireEpoch) { acked in
           if acked {
-            completion(.finished)
+            // A retryable outcome must defer, not finish (fix: the old code
+            // called completion(.finished) even when outcome == .failedRetryable).
+            completion(outcome == .failedRetryable ? .deferred : .finished)
           } else {
             self.reportOutcome(id, .failedRetryable, fireEpoch)
             completion(.deferred)

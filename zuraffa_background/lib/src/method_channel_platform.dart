@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
 import 'package:zuraffa_core/durable.dart';
@@ -254,7 +255,23 @@ class MethodChannelZfaBackgroundPlatform implements ZfaBackgroundPlatform {
         // Await the callback so an async onRunWork completes before the native
         // task is reported done (fix: `int Function` returned the outcome
         // before asynchronous work finished).
-        return await handler(id, taskName);
+        try {
+          return await handler(id, taskName);
+        } catch (error, stack) {
+          // #179: an onRunWork failure must not escape the channel handler —
+          // the platform would silently coerce it to the parked outcome with
+          // no error reporting. Contain it, report it, and answer the parked
+          // outcome explicitly so the native side sees the same result while
+          // the failure is visible via FlutterError.reportError.
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              context: ErrorDescription('onRunWork for $id'),
+            ),
+          );
+          return BackgroundRunOutcomeWire.checkpointedForForeground.index;
+        }
       default:
         // An unhandled method: answer null rather than throwing, so a native
         // probe never surfaces as a raw channel error.
