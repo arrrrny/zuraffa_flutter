@@ -326,6 +326,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
       self.reportOutcome(id, .checkpointedForForeground, fireEpoch) // park, checkpoint kept, no retry burned
       task.setTaskCompleted(success: true)
     }
+    if gate.finished { task.setTaskCompleted(success: false); return }
     self.runWork(id: id, taskName: meta.taskName) { [weak self] outcome in
       guard let self else {
         task.setTaskCompleted(success: false)
@@ -385,6 +386,7 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     // The launch handler is the execution context: there is no separate begin
     // step, so run the work and complete via setTaskCompleted; the gate keeps
     // expiration and completion from double-firing.
+    if gate.finished { task.setTaskCompleted(success: false); return }
     self.runWork(id: id, taskName: meta.taskName) { [weak self] outcome in
       guard let self else {
         task.setTaskCompleted(success: false)
