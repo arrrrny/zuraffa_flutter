@@ -10,29 +10,21 @@ import UIKit
 /// / defer path (a wakeup that must preserve its checkpoint and burn no retry
 /// is reported `checkpointedForForeground`, not `failedRetryable`).
 ///
-/// These tests drive the REAL plugin — the shared earliest-begin computation
-/// and the registry bookkeeping the OS placement paths use (fix: the previous
-/// version asserted on test-local dictionaries and computed a date from a
-/// constant, so it passed regardless of the plugin's behavior; the replace/cancel
-/// cases now exercise `setScheduled`/`clearScheduled`, the same methods the
-/// iOS/macOS placement paths mutate). The OS-scheduled handler bodies themselves
-/// need a device/simulator (BGTaskScheduler and NSBackgroundActivityScheduler
-/// are OS-scheduled); the pure decisions and the real registry are pinned here
-/// without an OS schedule.
+/// These tests drive the REAL plugin — the shared earliest-begin computation,
+/// the registry bookkeeping the OS placement paths use, the wire `Outcome`
+/// enum, and the atomic `CompletionGate.tryFinish()` (fix: the previous version
+/// asserted on a test-local `Outcome` copy and never touched the gate, so it
+/// passed regardless of the plugin's behavior; the replace/cancel cases now
+/// exercise `setScheduled`/`clearScheduled`, the same methods the iOS/macOS
+/// placement paths mutate, and the gate case pins single-winner semantics).
 final class ZuraffaBackgroundPluginTests: XCTestCase {
-  private enum Outcome: Int32 {
-    case completed = 0
-    case checkpointedForForeground = 1
-    case requiresUserAuth = 2
-    case failedRetryable = 3
-  }
-
   func testOutcomeWireMappingRoundTrips() {
-    XCTAssertEqual(Outcome(rawValue: 0), .completed)
-    XCTAssertEqual(Outcome(rawValue: 1), .checkpointedForForeground)
-    XCTAssertEqual(Outcome(rawValue: 2), .requiresUserAuth)
-    XCTAssertEqual(Outcome(rawValue: 3), .failedRetryable)
-    XCTAssertNil(Outcome(rawValue: 99)) // unknown shape must not silently map
+    // The plugin's real enum, not a test-local copy (fix).
+    XCTAssertEqual(ZuraffaBackgroundPlugin.Outcome(rawValue: 0), .completed)
+    XCTAssertEqual(ZuraffaBackgroundPlugin.Outcome(rawValue: 1), .checkpointedForForeground)
+    XCTAssertEqual(ZuraffaBackgroundPlugin.Outcome(rawValue: 2), .requiresUserAuth)
+    XCTAssertEqual(ZuraffaBackgroundPlugin.Outcome(rawValue: 3), .failedRetryable)
+    XCTAssertNil(ZuraffaBackgroundPlugin.Outcome(rawValue: 99)) // unknown shape must not silently map
   }
 
   func testEarliestBeginAddsTheInitialDelay() {
@@ -70,12 +62,40 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
     // checkpoint kept, zero attempts) — never failedRetryable (which would
     // burn an attempt). This is the semantic the OS expiration/shouldDefer
     // paths must produce.
-    let expirationOutcome = Outcome.checkpointedForForeground
-    let deferOutcome = Outcome.checkpointedForForeground
-    let failedRetryable = Outcome.failedRetryable
+    let expirationOutcome = ZuraffaBackgroundPlugin.Outcome.checkpointedForForeground
+    let deferOutcome = ZuraffaBackgroundPlugin.Outcome.checkpointedForForeground
+    let failedRetryable = ZuraffaBackgroundPlugin.Outcome.failedRetryable
     XCTAssertNotEqual(expirationOutcome, failedRetryable)
     XCTAssertNotEqual(deferOutcome, failedRetryable)
     XCTAssertEqual(expirationOutcome.rawValue, 1)
     XCTAssertEqual(deferOutcome.rawValue, 1)
+  }
+
+  /// The completion path must be single-winner: `tryFinish()` acquires the lock
+  /// once and returns `true` for exactly one caller across concurrent
+  /// invocations, so an expirationHandler and a work completion racing into the
+  /// same wakeup can never both report/complete (fix: the old non-atomic
+  /// `finish()` separated the finished read from the write, allowing a double
+  /// report / double setTaskCompleted).
+  func testCompletionGateTryFinishIsSingleWinnerUnderConcurrency() {
+    let gate = CompletionGate()
+    let attemptCount = 200
+    let lock = NSLock()
+    var successes = 0
+    let group = DispatchGroup()
+    for _ in 0..<attemptCount {
+      group.enter()
+      DispatchQueue.global().async {
+        if gate.tryFinish() {
+          lock.lock()
+          successes += 1
+          lock.unlock()
+        }
+        group.leave()
+      }
+    }
+    group.wait()
+    XCTAssertEqual(successes, 1, "tryFinish must win exactly once under contention")
+    XCTAssertTrue(gate.finished)
   }
 }
