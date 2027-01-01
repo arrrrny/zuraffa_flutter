@@ -127,7 +127,8 @@ jobs:
           # so invoke the gate entrypoint with its package_config instead of
           # a drifting global activation.
           (cd tool/zfa_self_host_gate && dart pub get)
-          ZFA_ENTRY="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev/zuraffa_codegen-${codegen_version}/bin/zfa.dart"
+          ZFA_ENTRY="$(cd tool/zfa_self_host_gate && dart --version >/dev/null && dart -e 'import "dart:convert";import "dart:io";final pc=json.parse(File(".dart_tool/package_config.json").readAsStringSync());final p=pc["packages"].firstWhere((p)=>p["name"]=="zuraffa_codegen");print(p["rootUri"].replaceFirst("file://","")+"/bin/zfa.dart");')"
+          # resolves the gate's COMMITTED codegen (git-pinned #2683 or hosted dev.NNN), not a re-activated latest
           ZFA_PACKAGES="$PWD/tool/zfa_self_host_gate/.dart_tool/package_config.json"
           zfa() { dart --packages="$ZFA_PACKAGES" "$ZFA_ENTRY" "$@"; }
           zfa proof check
@@ -268,7 +269,8 @@ jobs:
           # compile against zorphy_annotation 3.11.9's query/field.dart Field
           # re-export.
           (cd tool/zfa_self_host_gate && dart pub get)
-          ZFA_ENTRY="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev/zuraffa_codegen-${codegen_version}/bin/zfa.dart"
+          ZFA_ENTRY="$(cd tool/zfa_self_host_gate && dart --version >/dev/null && dart -e 'import "dart:convert";import "dart:io";final pc=json.parse(File(".dart_tool/package_config.json").readAsStringSync());final p=pc["packages"].firstWhere((p)=>p["name"]=="zuraffa_codegen");print(p["rootUri"].replaceFirst("file://","")+"/bin/zfa.dart");')"
+          # resolves the gate's COMMITTED codegen (git-pinned #2683 or hosted dev.NNN), not a re-activated latest
           ZFA_PACKAGES="$PWD/tool/zfa_self_host_gate/.dart_tool/package_config.json"
           zfa() { dart --packages="$ZFA_PACKAGES" "$ZFA_ENTRY" "$@"; }
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
