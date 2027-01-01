@@ -83,6 +83,13 @@ class BackgroundScheduleDesc {
   final bool requiresCharging;
 
   /// The retry curve the OS applies after a retryable failure.
+  ///
+  /// Backoff floor (issue #194): the OS tier decides the actual curve, not
+  /// this enum. On Android (WorkManager) there is no "none" policy and an
+  /// unset backoff defaults to `BackoffPolicy.EXPONENTIAL` at 30s, so
+  /// `ZfaBackgroundBackoffPolicy.none` (index 0) cannot disable backoff — the
+  /// 30s EXPONENTIAL floor applies. iOS/macOS (BGTaskScheduler /
+  /// NSBackgroundActivityScheduler) expose no backoff and ignore this field.
   final ZfaBackgroundBackoffPolicy backoffPolicy;
 
   /// The wire form: milliseconds for the two durations, the enum index for the

@@ -146,14 +146,28 @@ internal class BackgroundWorkScheduler(
    * same name, so cross-kind replacement by id still works. */
   private fun workName(id: String): String = "$WORK_TAG:$id"
 
-  /** Applies the Dart backoff index onto a request builder (fluent). */
+  /**
+   * Applies the Dart backoff index onto a request builder (fluent).
+   *
+   * Backoff floor (issue #194): WorkManager's [BackoffPolicy] offers LINEAR
+   * and EXPONENTIAL only — there is no "none" — and a request that never
+   * calls setBackoffCriteria still carries the WorkManager defaults
+   * `backoffPolicy = EXPONENTIAL` and `backoffDelayDuration =
+   * DEFAULT_BACKOFF_DELAY_MILLIS` (30_000ms). So index 0 ('none') cannot
+   * disable backoff; it leaves the 30s EXPONENTIAL floor in place. This
+   * function therefore never sets an invalid zero-delay exponential: for 0
+   * and any out-of-range index it returns the builder untouched, and the
+   * resulting request still carries the 30s EXPONENTIAL floor — documented
+   * here because the Dart contract's 'none' cannot express "no backoff" on
+   * Android.
+   */
   private fun <B : androidx.work.WorkRequest.Builder<B, *>> B.applyBackoff(policy: Int): B {
     val (backoffPolicy, delaySeconds) = when (policy) {
       1 -> BackoffPolicy.LINEAR to 30L
       2 -> BackoffPolicy.EXPONENTIAL to 30L
-      // none => no backoff criteria: keep the builder default rather than
-      // setting EXPONENTIAL with a 0 delay (fix: the default policy must not
-      // become exponential-with-zero-delay).
+      // 0 ('none') / out-of-range: leave the builder untouched so no
+      // zero-delay exponential is set; the 30s EXPONENTIAL floor still applies
+      // (WorkManager has no "none" policy) — see the KDoc above.
       else -> return this
     }
     return setBackoffCriteria(backoffPolicy, delaySeconds, TimeUnit.SECONDS)
