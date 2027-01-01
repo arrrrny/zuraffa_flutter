@@ -93,8 +93,9 @@ engine change.
   The original's full-job cold exhaustion (facade last after ~14m18s, ~41s
   left) is machine-level (cold/loaded host, the PR #214 condition) and is not
   warm-reproducible: the warm host completes steps 1–10 in ~5–10m, leaving
-  ample budget. The fix (30m) gives the facade ~29m at its warm start point and
-  ~15m+ even at the original's ~14m18s cold start point.
+  ample budget. The fix (30m) gives the facade ~20-25m at its warm start points
+  (facade starts 4m55s-10m02s into the job) and ~15m+ even at the original's
+  ~14m18s cold start point.
 - **Green**: `./scripts/local_ci.sh --job verify` on the 30m budget → 13/13
   steps, job green (`job 1/1 settled: done`), `✓ The facade is 100% generated
   (33.2s)` (not killed), `summary: pass (exit 0) after 5m55s`.
