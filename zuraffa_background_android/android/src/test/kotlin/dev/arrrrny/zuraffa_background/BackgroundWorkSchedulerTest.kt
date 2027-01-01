@@ -43,7 +43,7 @@ class BackgroundWorkSchedulerTest {
 
   @After
   fun tearDown() {
-    workManager.cancelWorkByTag(BackgroundWorkScheduler.WORK_TAG)
+    workManager.cancelAllWorkByTag(BackgroundWorkScheduler.WORK_TAG)
   }
 
   @Test

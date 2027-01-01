@@ -58,12 +58,14 @@ class BackgroundWorkerTest {
       .build()
 
   private fun setChannelRef(channel: MethodChannel?) {
-    // channelRef is a private static field on the OUTER class (not the companion).
+    // channelRef is a private static field on the OUTER class (not the companion)
+    // and is an AtomicReference since #193; install the wrapped handle so the
+    // worker sees the same engine channel (or null when detached).
     val field = ZuraffaBackgroundPlugin::class.java.declaredFields.first {
       it.name == "channelRef" && java.lang.reflect.Modifier.isStatic(it.modifiers)
     }
     field.isAccessible = true
-    field.set(null, channel)
+    field.set(null, java.util.concurrent.atomic.AtomicReference(channel))
   }
 
   /** Drives the plugin's Dart seam: reportOutcome ack (true=success, false=error,
@@ -179,11 +181,23 @@ class BackgroundWorkerTest {
   // ---- negative controls: the fix must not regress these ----
 
   @Test
-  fun `engine-absent still requeues with retry`() {
+  fun `engine-absent without a work hook requeues with retry`() {
+    setChannelRef(null) // no engine -> channelRef null
+    ZuraffaBackgroundPlugin.workHandler = null // nothing ran -> must replay later
+    val (kind, _) = runWorker(worker(), idleMainLooper = false)
+    assertEquals("retry", kind)
+  }
+
+  @Test
+  fun `engine-absent with a completing work hook consumes the outcome instead of requeueing`() {
     setChannelRef(null) // no engine -> channelRef null
     ZuraffaBackgroundPlugin.workHandler = { _, _ -> BackgroundWorkScheduler.OUTCOME_COMPLETED }
     val (kind, _) = runWorker(worker(), idleMainLooper = false)
-    assertEquals("retry", kind)
+    // #176: the headless hook already ran, so consume by outcome instead of
+    // requeueing into a retry loop (fix: #176). The old test expected retry
+    // here, which contradicted #176's consume-by-outcome behavior; the requeue
+    // guarantee is preserved by the no-hook test above.
+    assertEquals("success", kind)
   }
 
   @Test

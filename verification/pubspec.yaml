@@ -28,6 +28,10 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # The X-Ray acceptance proof imports package:material_ui/material_ui.dart
+  # (the replacement for the deprecated material.dart entrypoint). Dev-only —
+  # never added to the root facade pubspec.
+  material_ui: ^1.14.0
   # The public-API golden (`api.txt` at the repo root) is generated and
   # checked with this tool. The root pubspec is emitter-owned and cannot
   # carry `dev_dependencies`, so the pin lives here, in the harness's

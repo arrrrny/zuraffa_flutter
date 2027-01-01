@@ -88,13 +88,16 @@ unprefixed tags here — that convention belongs to `zuraffa_ui`, a different re
 ## Coverage gate
 
 Enabled. `scripts/check_coverage.sh` is the one-line adapter over `zuraffa_ci`'s
-`zci coverage`, `coverage-floor.txt` is the committed floor (60.55), and
+`zci coverage`, `coverage-floor.txt` is the committed floor (70.09), and
 `.github/workflows/ci.yml` runs
 `bash scripts/check_coverage.sh --floor-file coverage-floor.txt`. Measured
 2026-12-21 on the macOS host: 700 / 1156 executable lines = 60.55 %, and
 re-measured the same day on `ubuntu-latest` by CI run 50764183892 (PR #105,
-head `bec2f77`): 700 / 1156 = 60.55 %. The floor is the ubuntu measurement
-truncated to two decimals; raise it, never lower it. The fleet record is
+head `bec2f77`): 700 / 1156 = 60.55 %. After the #201 test migration the floor
+ratchets up: 1362 / 1943 executable lines = 70.0978 %, truncated to two
+decimals = 70.09, measured 2027-01-01 through the gate on this host
+(`zuraffa_ci 1.5.12`). The floor is the ubuntu measurement truncated to two
+decimals; raise it, never lower it. The fleet record is
 `zuraffa_ci/doc/coverage-fleet.md`, and the full rationale lives in `AGENTS.md`,
 section "The line-coverage gate".
 

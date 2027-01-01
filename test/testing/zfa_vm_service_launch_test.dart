@@ -6,7 +6,6 @@
 // path with a tiny fake `flutter` executable and a loopback VM-service
 // WebSocket: the success + close path, the exit-before-URI error, and the
 // timeout/cleanup path.
-// ignore_for_file: deprecated_member_use
 
 import 'dart:async';
 import 'dart:convert';
