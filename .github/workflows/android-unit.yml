@@ -92,11 +92,11 @@ jobs:
               classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0'
             }
           }
-          # The module's sources import io.flutter.* but its build.gradle declares
-          # no Flutter dependency (the Flutter tool supplies it in a real app).
-          # Supply the Flutter Android API jar from the SDK so the module compiles
-          # standalone; plugins.withId limits this to Android-library projects
-          # (the root project has no `implementation` configuration).
+          // The module's sources import io.flutter.* but its build.gradle declares
+          // no Flutter dependency (the Flutter tool supplies it in a real app).
+          // Supply the Flutter Android API jar from the SDK so the module compiles
+          // standalone; plugins.withId limits this to Android-library projects
+          // (the root project has no `implementation` configuration).
           allprojects {
             plugins.withId('com.android.library') {
               dependencies {
