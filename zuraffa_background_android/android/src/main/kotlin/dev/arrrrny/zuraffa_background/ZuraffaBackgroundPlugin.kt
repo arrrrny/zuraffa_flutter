@@ -11,7 +11,9 @@ import androidx.work.Operation
 import androidx.work.WorkManager
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The Android method-channel entry point. Dart places/removes wakeups through
@@ -55,7 +57,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private lateinit var scheduler: BackgroundWorkScheduler
 
   companion object {
-    @Volatile private var channelRef: MethodChannel? = null
+    private var channelRef = AtomicReference<MethodChannel?>(null)
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -109,7 +111,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         seam(method, args, onSuccess, onFailure)
         return
       }
-      val channel = channelRef ?: return onFailure()
+      val channel = channelRef.get() ?: return onFailure()
       mainHandler.post {
         try {
           channel.invokeMethod(method, args, object : MethodChannel.Result {
@@ -158,7 +160,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// generic `invokeMethod<Int>` does not compile and the no-result overload
     /// does not return the Dart reply).
     private fun runWorkOnMain(taskId: String, taskName: String, epoch: Int): Int? {
-      if (dartInvoke == null && channelRef == null) return null // engine absent
+      if (dartInvoke == null && channelRef.get() == null) return null // engine absent
       val outcome = java.util.concurrent.atomic.AtomicInteger(-1)
       val latch = CountDownLatch(1)
       // Set by the worker thread once the 5s window has elapsed; the reply
@@ -232,7 +234,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// acked flag is true only on success. Null when no engine is attached (fix:
     /// the nullable channel call must not be a recorded outcome).
     internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): OutcomeAck? {
-      val channel = channelRef ?: return null
+      val channel = channelRef.get() ?: return null
       val ack = OutcomeAck()
       val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
       mainHandler.post {
@@ -274,19 +276,31 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// and runCatching around the enqueue does not establish successful placement
     /// (fix). Failure propagates as SCHEDULE_FAILED so the Dart adapter can roll
     /// back the operation.
-    private fun awaitOperation(operation: Operation, result: MethodChannel.Result) {
-      operation.getResult().addListener({
+    internal fun awaitOperation(
+      future: ListenableFuture<*>,
+      channel: MethodChannel,
+      result: MethodChannel.Result,
+    ) {
+      future.addListener({
         val success = try {
-          operation.getResult().get()
+          future.get()
           true
         } catch (error: Exception) {
           false
         }
         mainHandler.post {
-          if (success) {
-            result.success(null)
-          } else {
-            result.error("SCHEDULE_FAILED", "background operation failed", null)
+          // Guard (fix: #193): the engine may have detached between scheduling
+          // and completion. Never write a stale result to a dead channel - drop
+          // the callback when the channel is no longer the attached engine.
+          if (channel !== channelRef.get()) return@post
+          try {
+            if (success) {
+              result.success(null)
+            } else {
+              result.error("SCHEDULE_FAILED", "background operation failed", null)
+            }
+          } catch (_: Exception) {
+            // The channel died mid-flight; drop the stale callback.
           }
         }
       }, operationExecutor)
@@ -297,7 +311,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     val messenger: BinaryMessenger = binding.binaryMessenger
     channel = MethodChannel(messenger, "zuraffa_background")
     channel.setMethodCallHandler(this)
-    channelRef = channel
+    channelRef.set(channel)
     val context = binding.applicationContext
     scheduler = BackgroundWorkScheduler(WorkManager.getInstance(context))
     schedulerRef = scheduler
@@ -308,8 +322,7 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     // Clear the shared channelRef only if it still refers to THIS instance's
     // channel, so detaching engine A while engine B is attached does not null
     // out B's channel and strand its workers (fix: channelRef ownership).
-    if (channelRef == channel) {
-      channelRef = null
+    if (channelRef.compareAndSet(channel, null)) {
       if (schedulerRef == scheduler) schedulerRef = null
     }
   }
@@ -354,7 +367,7 @@ intervalMs = intervalMs,
           )
           scheduled
         }.getOrElse { error -> return result.error("SCHEDULE_FAILED", error.message, null) }
-        awaitOperation(operation, result)
+        awaitOperation(operation.getResult(), channel, result)
       }
       "registerOneOff" -> {
         if (args == null) return result.error("BAD_ARGS", "registerOneOff needs a map", null)
@@ -390,17 +403,17 @@ intervalMs = intervalMs,
           )
           scheduled
         }.getOrElse { error -> return result.error("SCHEDULE_FAILED", error.message, null) }
-        awaitOperation(operation, result)
+        awaitOperation(operation.getResult(), channel, result)
       }
       "cancel" -> {
         val id = (args?.get("id") as? String)
         if (id == null) return result.error("BAD_ARGS", "cancel needs an id", null)
         scheduleSpecs.remove(id)
-        awaitOperation(scheduler.cancel(id), result)
+        awaitOperation(scheduler.cancel(id).getResult(), channel, result)
       }
       "cancelAll" -> {
         scheduleSpecs.clear()
-        awaitOperation(scheduler.cancelAll(), result)
+        awaitOperation(scheduler.cancelAll().getResult(), channel, result)
       }
       else -> result.notImplemented()
     }
