@@ -48,10 +48,12 @@ BackgroundScheduleDesc _desc(String id) => BackgroundScheduleDesc(
 void main() {
   late Directory tempDir;
 
-  setUp(
-    () async => tempDir = await Directory.systemTemp.createTemp('zuraffa_bg_'),
-  );
-  tearDown(() => tempDir.deleteSync(recursive: true));
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('zuraffa_bg_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+  });
 
   group('MethodChannelZfaBackgroundPlatform outgoing contract', () {
     test('registerPeriodic sends the desc map on the channel', () async {
