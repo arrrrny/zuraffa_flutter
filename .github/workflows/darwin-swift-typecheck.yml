@@ -154,3 +154,41 @@ jobs:
             -target arm64-apple-ios13.0 \
             zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift \
             zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginRegistrationGateTests.swift
+
+      - name: Test macOS (run ZuraffaBackgroundPluginTests)
+        # Compile AND run ZuraffaBackgroundPluginTests.swift against the REAL
+        # plugin on macOS (issue #199). The test references ZuraffaBackgroundPlugin
+        # with no import — it shares the plugin's module, exactly like the iOS
+        # typecheck compiles the plugin and the #174 gate test in one swiftc
+        # invocation — so the scratch build below compiles both into a single
+        # module and runs the XCTest suite via SwiftPM's runner. The real XCTest
+        # framework is used (tools/ci/XCTestStub.swift is typecheck-only and
+        # never executed). The macOS framework dir comes from the job's
+        # "Locate Flutter frameworks" step (steps.fw.outputs.macos_fw_dir).
+        run: |
+          set -euo pipefail
+          FW_DIR="${{ steps.fw.outputs.macos_fw_dir }}"
+          PKG="$(mktemp -d)"
+          mkdir -p "$PKG/Tests/ZuraffaBackgroundPluginTests"
+          # Scratch SwiftPM package: the plugin and the test compile into ONE
+          # module (the test imports no plugin module), and the prebuilt
+          # FlutterMacOS framework is a binary target so the plugin's
+          # `import FlutterMacOS` and its link resolve exactly as in the typecheck.
+          # Platform target mirrors the typecheck's host-default build (macos-latest
+          # is 14/15); the package itself floors macOS at 10.15 per its podspec.
+          printf '%s\n' \
+            '// swift-tools-version:5.9' \
+            'import PackageDescription' \
+            'let package = Package(' \
+            '  name: "ZuraffaPluginTests",' \
+            '  platforms: [.macOS(.v14)],' \
+            '  targets: [' \
+            '    .binaryTarget(name: "FlutterMacOS", path: "FlutterMacOS.framework"),' \
+            '    .testTarget(name: "ZuraffaBackgroundPluginTests", path: "Tests/ZuraffaBackgroundPluginTests")' \
+            '  ]' \
+            ')' > "$PKG/Package.swift"
+          cp -R "$FW_DIR/FlutterMacOS.framework" "$PKG/FlutterMacOS.framework"
+          cp zuraffa_background_darwin/darwin/src/ZuraffaBackgroundPlugin.swift "$PKG/Tests/ZuraffaBackgroundPluginTests/"
+          cp zuraffa_background_darwin/darwin/test/ZuraffaBackgroundPluginTests.swift "$PKG/Tests/ZuraffaBackgroundPluginTests/"
+          cd "$PKG"
+          swift test
