@@ -58,10 +58,11 @@ class ZuraffaBackgroundPluginDetachTest {
   }
 
   /** Bounded wait for the async answer chain (operationExecutor -> mainHandler)
-   *  to complete, so assertions are deterministic rather than racy. */
-  private fun settleAsync() {
+   *  to land, so assertions are deterministic rather than racy. Returns early
+   *  once the result is answered; the bound is the deadline, not a fixed sleep. */
+  private fun settleAsync(result: RecordingResult) {
     val end = System.currentTimeMillis() + 3000
-    while (System.currentTimeMillis() < end) {
+    while (!result.answered.get() && System.currentTimeMillis() < end) {
       shadowOf(Looper.getMainLooper()).idle()
       Thread.sleep(5)
     }
@@ -81,7 +82,7 @@ class ZuraffaBackgroundPluginDetachTest {
     val result = RecordingResult()
     ZuraffaBackgroundPlugin.awaitOperation(future, channel, result)
     future.set(Unit)
-    settleAsync()
+    settleAsync(result)
     assertTrue("attached engine must receive the result", result.answered.get())
   }
 
@@ -93,7 +94,7 @@ class ZuraffaBackgroundPluginDetachTest {
     val result = RecordingResult()
     ZuraffaBackgroundPlugin.awaitOperation(future, channel, result)
     future.set(Unit)
-    settleAsync()
+    settleAsync(result)
     assertFalse("stale result must not be delivered after detach", result.answered.get())
   }
 
@@ -106,7 +107,7 @@ class ZuraffaBackgroundPluginDetachTest {
     val result = RecordingResult()
     ZuraffaBackgroundPlugin.awaitOperation(future, channel, result)
     future.set(Unit)
-    settleAsync()
+    settleAsync(result)
     assertFalse("stale result must not be delivered to a replaced engine", result.answered.get())
   }
 }
