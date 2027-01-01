@@ -234,9 +234,21 @@ class ZuraffaBackgroundPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     /// acked flag is true only on success. Null when no engine is attached (fix:
     /// the nullable channel call must not be a recorded outcome).
     internal fun reportOutcome(taskId: String, outcomeCode: Int, epoch: Int): OutcomeAck? {
-      val channel = channelRef.get() ?: return null
       val ack = OutcomeAck()
       val message = mapOf("id" to taskId, "outcome" to outcomeCode, "epoch" to epoch)
+      // Engine-less unit-test seam: drive reportOutcome through [dartInvoke] when
+      // set so tests can ack/reject the ledger write without a live FlutterEngine
+      // (fix: #264 — the #183 seam covered runWork but not reportOutcome, so the
+      // NoopMessenger channel never acked and the 5s latch fired in engine-less
+      // tests). Production leaves dartInvoke null and takes the channel path
+      // unchanged, so behavior is identical outside tests.
+      dartInvoke?.let { seam ->
+        seam("reportOutcome", message,
+          { applyReportOutcomeAck(ack, acked = true) },
+          { applyReportOutcomeAck(ack, acked = false) })
+        return ack
+      }
+      val channel = channelRef.get() ?: return null
       mainHandler.post {
         try {
           channel.invokeMethod("reportOutcome", message, object : MethodChannel.Result {
