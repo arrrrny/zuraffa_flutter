@@ -6,9 +6,12 @@ import 'package:zuraffa_background_platform_interface/zuraffa_background_platfor
 /// It owns the platform seam's release: [stop] disposes the platform, so a
 /// supervisor shutdown tears the method-channel seam down instead of leaking
 /// the channel registration (the audit's "dispose the platform in
-/// [ZfaModule.stop]"). Initialization is unchanged — [ZfaBackground.create]
-/// (or the composition) prepares the seam; this module guarantees its release.
-/// [ZfaPlatformPort.dispose] is idempotent and safe after a partial setup.
+/// [ZfaModule.stop]"). Disposing releases the seam without cancelling durable
+/// OS registrations, so a shutdown leaves durable schedules alive; callers
+/// that intend to erase them call `cancelAll` explicitly. Initialization is
+/// unchanged — [ZfaBackground.create] (or the composition) prepares the seam;
+/// this module guarantees its release. [ZfaPlatformPort.dispose] is idempotent
+/// and safe after a partial setup.
 class ZfaBackgroundModule extends ZfaModule {
   /// Creates a module around an already-constructed platform seam.
   ZfaBackgroundModule(this._platform);

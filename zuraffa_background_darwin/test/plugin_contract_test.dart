@@ -34,4 +34,15 @@ void main() {
   test('native unit suite exists', () {
     expect(nativeTest.existsSync(), isTrue);
   });
+
+  test('issue #174: pre-launch hook and UNREGISTERED_ID gate present, lazy register gone', () {
+    final source = pluginSource.readAsStringSync();
+    // The fix exposes the pre-launch registration hook (AppDelegate.didFinishLaunchingWithOptions) ...
+    expect(source, contains('registerTaskIdentifiers'));
+    // ... and the channel returns a typed UNREGISTERED_ID instead of lazily
+    // calling BGTaskScheduler.register after launch (the bug: the old
+    // ensureHandlerRegistered registered on every schedule call).
+    expect(source, contains('UNREGISTERED_ID'));
+    expect(source, isNot(contains('ensureHandlerRegistered')));
+  });
 }
