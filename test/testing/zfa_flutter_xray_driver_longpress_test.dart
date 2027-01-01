@@ -11,7 +11,6 @@
 // this SDK line; this test drives the driver through the MaterialApp/Scaffold
 // harness and material.dart remains the SDK's stable entrypoint here (the same
 // file-level ignore the emitted E2E and verification X-Ray tests use).
-// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';

@@ -12,7 +12,6 @@
 // this Flutter line, but `showDialog` / `showModalBottomSheet` are the Flutter
 // primitives the issue names, and `material_ui` is the UI kit's transitive
 // runtime, not this proof's. Same file-level ignore the emitted E2E test uses.
-// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_ui/dynamic_ui.dart';
