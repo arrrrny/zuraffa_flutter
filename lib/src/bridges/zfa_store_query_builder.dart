@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/widgets.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
@@ -140,6 +141,19 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
     super.dispose();
   }
 
+  void _setSlice(void Function() update) {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(update);
+        }
+      });
+      return;
+    }
+    setState(update);
+  }
+
   void _subscribe() {
     unawaited(_subscription?.cancel());
     _slice = const AsyncSliceLoading();
@@ -150,7 +164,7 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
             if (!mounted) {
               return;
             }
-            setState(() {
+            _setSlice(() {
               _slice = AsyncSlice.ready(data: entities, isRefreshing: false);
             });
           },
@@ -158,10 +172,18 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
             if (!mounted) {
               return;
             }
-            setState(() {
+            _setSlice(() {
               _slice = AsyncSlice.failed(
                 failure: AppFailure.from(error, stack),
               );
+            });
+          },
+          onDone: () {
+            if (!mounted || _slice is! AsyncSliceLoading<List<T>>) {
+              return;
+            }
+            _setSlice(() {
+              _slice = const AsyncSliceIdle();
             });
           },
         );

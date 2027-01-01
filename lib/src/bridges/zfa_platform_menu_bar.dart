@@ -48,15 +48,7 @@ final class ZfaPlatformMenuBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PlatformMenuBar(
-      menus: [
-        for (final entry in entries)
-          PlatformMenu(
-            label: entry.label,
-            menus: entry.items.isEmpty
-                ? [entry.toPlatform()]
-                : [for (final item in entry.items) item.toPlatform()],
-          ),
-      ],
+      menus: [for (final entry in entries) entry.toPlatform()],
       child: child,
     );
   }
