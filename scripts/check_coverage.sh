@@ -30,10 +30,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# 1.5.1 is the floor: the completeness bootstrap only honors `--exempt-file`
+# 1.5.12 is the floor: the completeness bootstrap only honors `--exempt-file`
 # from there, and the fixed Flutter lcov runner (arrrrny/zuraffa_ci#64) is in
 # the same line.
-CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.1}"
+CI_VERSION="${ZURAFFA_CI_VERSION:-^1.5.12}"
 
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -78,7 +78,7 @@ fi
 
 activated="$(dart pub global list 2>/dev/null | awk '$1=="zuraffa_ci"{print $2; exit}')"
 # A caret pin is a RANGE, not an exact version: ask the engine itself whether
-# the active release satisfies it (1.5.2 active under ^1.5.1 must not
+# the active release satisfies it (a 1.5.x release under ^1.5.12 must not
 # re-activate on every run). An engine too old for `--satisfies` fails the
 # check and is re-activated, which is the safe direction.
 if [ -z "$activated" ] || ! dart pub global run zuraffa_ci:zci version --satisfies "$CI_VERSION" >/dev/null 2>&1; then
