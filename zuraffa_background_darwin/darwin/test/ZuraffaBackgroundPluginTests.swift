@@ -106,7 +106,7 @@ final class ZuraffaBackgroundPluginTests: XCTestCase {
   /// `finish()` separated the finished read from the write, allowing a double
   /// report / double setTaskCompleted).
   func testCompletionGateTryFinishIsSingleWinnerUnderConcurrency() {
-    let gate = CompletionGate()
+    let gate = ZuraffaBackgroundPlugin.CompletionGate()
     let attemptCount = 200
     let lock = NSLock()
     var successes = 0
