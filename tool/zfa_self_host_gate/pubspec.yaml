@@ -24,8 +24,4 @@ environment:
   sdk: ^3.13.0
 
 dependencies:
-  # Pinned to dev.71: dev.72 dropped `hide Field` on the zuraffa_core import
-  # in self_host/testing_factory.dart, which collides with code_builder.Field
-  # once zorphy_annotation 3.11.8 exports its own Field (arrrrny/zorphy#1746).
-  # dev.71 is the last emission-compatible release carrying the hide.
-  zuraffa_codegen: 8.0.0-dev.71
+  zuraffa_codegen: ^8.0.0-dev.77
