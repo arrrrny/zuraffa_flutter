@@ -190,7 +190,7 @@ jobs:
             '  targets: [' \
             '    .binaryTarget(name: "FlutterMacOS", path: "FlutterMacOS.xcframework"),' \
             '    .testTarget(name: "ZuraffaBackgroundPluginTests",' \
-            '      dependencies: [.binaryTarget(name: "FlutterMacOS")],' \
+            '      dependencies: ["FlutterMacOS"],' \
             '      path: "Tests/ZuraffaBackgroundPluginTests")' \
             '  ]' \
             ')' > "$PKG/Package.swift"
