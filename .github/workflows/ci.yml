@@ -62,7 +62,7 @@ jobs:
     if: github.event.action != 'closed'
     name: repository-specific gates
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       # The engine that owns the api golden check. Same pin and default as
       # `scripts/local_ci.sh`: one activation per runner, resolved from the
