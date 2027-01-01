@@ -44,9 +44,7 @@ jobs:
       - name: Set up Android SDK (compileSdk 34 / build-tools 34.0.0)
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
-          packages: |
-            platforms;android-34
-            build-tools;34.0.0
+          packages: platforms;android-34 build-tools;34.0.0
           accept-android-sdk-licenses: true
 
       - name: Run Robolectric unit tests
