@@ -9,10 +9,11 @@
 // and `waitFor` through real pointer dispatch, plus the release-mode refusal.
 //
 // The SDK's Material entrypoint is deprecated in favour of `material_ui` on
-// this Flutter line, but `showDialog` / `showModalBottomSheet` are the Flutter
-// primitives the issue names, and `material_ui` is the UI kit's transitive
-// runtime, not this proof's. Same file-level ignore the emitted E2E test uses.
-import 'package:flutter/material.dart';
+// this Flutter line; `showDialog` / `showModalBottomSheet` are the Flutter
+// primitives the issue names and `material_ui` is their replacement here
+// (added as a dev_dependency, so the harness takes it directly as the emitted
+// E2E test does) — no file-level suppression is needed.
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zuraffa_ui/dynamic_ui.dart';
 import 'package:zuraffa_ui/zfa.dart';
