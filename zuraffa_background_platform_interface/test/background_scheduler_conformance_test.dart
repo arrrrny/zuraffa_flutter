@@ -93,7 +93,8 @@ void main() {
         _schedule('persist-me'),
         _liveContext(),
       )).isOk,
-      true,
+      isTrue,
+      reason: 'schedulePeriodic persists the descriptor so a restart sees it',
     );
     first.saveCheckpoint('persist-me', <String, Object?>{
       'step': 'before-kill',
@@ -109,8 +110,13 @@ void main() {
       storage: storage,
     );
     final listed = await restarted.listScheduled(_liveContext());
-    expect(listed.isOk, true);
+    expect(
+      listed.isOk,
+      isTrue,
+      reason: 'listScheduled returns Ok after a restart',
+    );
     expect(listed.valueOrNull!.single.id, 'persist-me');
+    expect(listed.valueOrNull!.single.taskName, 'sync-outbox');
     expect(restarted.checkpointOf('persist-me'), <String, Object?>{
       'step': 'before-kill',
     });
@@ -126,7 +132,8 @@ void main() {
     );
     expect(
       (await subject.schedulePeriodic(_schedule('t1'), _liveContext())).isOk,
-      true,
+      isTrue,
+      reason: 'schedulePeriodic registers t1 before the rejected replacement',
     );
     // The same id with a different taskName: the platform rejects it.
     final rejected = await subject.schedulePeriodic(
@@ -136,7 +143,11 @@ void main() {
     expect(rejected.isErr, true);
     // The registry still shows the ORIGINAL descriptor, and the id is kept.
     final listed = await subject.listScheduled(_liveContext());
-    expect(listed.isOk, true);
+    expect(
+      listed.isOk,
+      isTrue,
+      reason: 'listScheduled returns Ok with the original descriptor after a rejected replacement',
+    );
     expect(listed.valueOrNull!.single.id, 't1');
     expect(listed.valueOrNull!.single.taskName, 'sync-outbox');
   });

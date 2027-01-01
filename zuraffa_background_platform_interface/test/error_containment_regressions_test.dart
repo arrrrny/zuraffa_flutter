@@ -316,13 +316,22 @@ void main() {
             _liveContext(),
           )).isOk,
           isTrue,
+          reason: 'schedulePeriodic registers t1 before the cancel',
         );
         final cancelled = await subject.cancel('t1', _liveContext());
         // The OS cancel landed; the retry must land the durable removal so no
         // spurious Err and no stale id in listScheduled (e3d565c4).
-        expect(cancelled.isOk, isTrue);
+        expect(
+          cancelled.isOk,
+          isTrue,
+          reason: 'cancel returns Ok after the retryable removal blip',
+        );
         final listed = await subject.listScheduled(_liveContext());
-        expect(listed.isOk, isTrue);
+        expect(
+          listed.isOk,
+          isTrue,
+          reason: 'listScheduled returns Ok after the cancel retry',
+        );
         expect(listed.valueOrNull, isEmpty);
       },
     );
@@ -340,7 +349,11 @@ void main() {
       );
       expect(scheduled.isErr, isTrue); // the OS placement failed
       final listed = await subject.listScheduled(_liveContext());
-      expect(listed.isOk, isTrue);
+      expect(
+        listed.isOk,
+        isTrue,
+        reason: 'listScheduled returns Ok after the rollback',
+      );
       // The rollback must drop the registration the failed placement wrote.
       // Under encoder-based equality the reversed key order made the guard
       // skip the rollback and the id survived in storage.
@@ -360,7 +373,11 @@ void main() {
         );
         expect(scheduled.isErr, isTrue);
         final listed = await subject.listScheduled(_liveContext());
-        expect(listed.isOk, isTrue);
+        expect(
+          listed.isOk,
+          isTrue,
+          reason: 'listScheduled returns Ok after the rollback control',
+        );
         expect(listed.valueOrNull, isEmpty);
       },
     );
