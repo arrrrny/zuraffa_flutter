@@ -129,14 +129,17 @@ final class ZfaFlutterXrayDriver {
 
   static String? _contractIdOf(Element element) {
     String? normalizeId(String value) {
-      if (value.startsWith('contract:')) {
-        return value.substring('contract:'.length);
+      if (value.startsWith('zfa.')) {
+        return value; // already-qualified zfa. — preserve verbatim, never double-prefix
       }
       if (value.startsWith('zfa:')) {
         return 'zfa.${value.substring('zfa:'.length)}';
       }
-      if (value.startsWith('zfa.')) {
-        return value;
+      if (value.startsWith('contract:')) {
+        return value.substring('contract:'.length);
+      }
+      if (value.contains('.')) {
+        return value; // bare dotted id — preserve, don't drop
       }
       return null;
     }

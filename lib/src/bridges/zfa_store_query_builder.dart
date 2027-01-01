@@ -39,6 +39,8 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
 
   AsyncSlice<List<T>> _slice = const AsyncSliceLoading();
 
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -141,11 +143,11 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
     super.dispose();
   }
 
-  void _setSlice(void Function() update) {
+  void _setSlice(void Function() update, int generation) {
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && generation == _generation) {
           setState(update);
         }
       });
@@ -156,35 +158,40 @@ final class _ZfaStoreQueryBuilderState<T extends ZorphyEntityBase<Object?>>
 
   void _subscribe() {
     unawaited(_subscription?.cancel());
+    _generation++;
+    final generation = _generation;
     _slice = const AsyncSliceLoading();
     _subscription = widget.adapter
         .watch(where: widget.where)
         .listen(
           (entities) {
-            if (!mounted) {
+            if (!mounted || generation != _generation) {
               return;
             }
             _setSlice(() {
               _slice = AsyncSlice.ready(data: entities, isRefreshing: false);
-            });
+            }, generation);
           },
           onError: (Object error, StackTrace stack) {
-            if (!mounted) {
+            if (!mounted || generation != _generation) {
               return;
             }
             _setSlice(() {
               _slice = AsyncSlice.failed(
                 failure: AppFailure.from(error, stack),
               );
-            });
+            }, generation);
           },
           onDone: () {
-            if (!mounted || _slice is! AsyncSliceLoading<List<T>>) {
+            if (!mounted || generation != _generation) {
               return;
             }
             _setSlice(() {
+              if (_slice is! AsyncSliceLoading<List<T>>) {
+                return;
+              }
               _slice = const AsyncSliceIdle();
-            });
+            }, generation);
           },
         );
   }

@@ -111,9 +111,10 @@ final class ZfaWidgetE2eUi implements ZfaE2eUi {
   }
 
   String? _normalizeContractId(String raw) {
-    if (raw.startsWith('contract:')) return raw.substring('contract:'.length);
+    if (raw.startsWith('zfa.')) return raw; // already-qualified zfa. — preserve verbatim, never double-prefix
     if (raw.startsWith('zfa:')) return 'zfa.${raw.substring('zfa:'.length)}';
-    if (raw.startsWith('zfa.')) return raw;
+    if (raw.startsWith('contract:')) return raw.substring('contract:'.length);
+    if (raw.contains('.')) return raw; // bare dotted id — preserve, don't drop
     return null;
   }
 

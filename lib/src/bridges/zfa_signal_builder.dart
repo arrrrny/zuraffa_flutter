@@ -109,6 +109,11 @@ final class ZfaSignalBuilderState<T> extends State<ZfaSignalBuilder<T>> {
     if (!mounted) {
       return;
     }
+    // Track the source inside the effect so ZfaEffect re-subscribes to it
+    // (issue #2665): the read closure lives on the widget, so read it via
+    // the widget; without this read the effect has no dependencies and
+    // later signal writes leave the widget stale until another rebuild.
+    widget._read();
     _rebuild();
   }
 

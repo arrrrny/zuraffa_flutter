@@ -49,7 +49,12 @@ final class _ZfaReactionListenerState extends State<ZfaReactionListener> {
   @override
   void initState() {
     super.initState();
-    _effect = ZfaEffect(this, _onIntent);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _effect ??= ZfaEffect(this, _onIntent);
   }
 
   @override
