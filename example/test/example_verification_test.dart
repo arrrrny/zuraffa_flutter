@@ -1548,6 +1548,9 @@ final class _FakePhaseRuntime implements ZfaPhaseRuntime {
   final String phaseName;
 
   @override
+  int get attempt => 1;
+
+  @override
   String idempotencyKey([String? suffix]) =>
       suffix == null ? '$taskId:$phaseName' : '$taskId:$phaseName:$suffix';
 
