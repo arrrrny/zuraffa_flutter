@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:zuraffa_core/durable.dart';
 import 'package:zuraffa_core/runtime.dart';
 
@@ -44,6 +42,15 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   Map<String, Object?> _load() => _copyMap(_storage.read());
 
+  /// Reads the durable document, or null when the read failed (unreadable or
+  /// corrupt). A mutation must never write over a document it could not read:
+  /// the write would erase the existing registrations/checkpoint. An absent
+  /// document reads as an empty map (not null) and stays mutable.
+  Map<String, Object?>? _loadOrNull() {
+    final document = _storage.readOrNull();
+    return document == null ? null : _copyMap(document);
+  }
+
   void _save(Map<String, Object?> document) =>
       _storage.write(_copyMap(document));
 
@@ -65,9 +72,28 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     return value;
   }
 
-  /// Deep equality for JSON-ish maps (`Map` `==` is identity).
-  static bool _sameJson(Object? a, Object? b) =>
-      const JsonEncoder().convert(a) == const JsonEncoder().convert(b);
+  /// Structural equality for JSON-ish values: order-independent over `Map` and
+  /// `List`, so a registration read back from disk with identical content in a
+  /// different key order still compares equal (fix #161 — the rollback guard
+  /// must not skip a rollback over an encoder's key order).
+  static bool _sameJson(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_sameJson(a[key], b[key])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameJson(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
 
   Map<String, Object?> _registrations(Map<String, Object?> document) =>
       _copyIdMap(document, 'registrations');
@@ -115,18 +141,60 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
         'backoffPolicy': schedule.backoffPolicy.index,
       };
 
-  static ZfaBackgroundSchedule _scheduleFromJson(Map<String, Object?> json) =>
-      ZfaBackgroundSchedule(
-        id: json['id']! as String,
-        taskName: json['taskName']! as String,
-        interval: Duration(milliseconds: json['intervalMs']! as int),
-        initialDelay: Duration(milliseconds: json['initialDelayMs']! as int),
-        requiresNetwork: json['requiresNetwork']! as bool,
-        requiresUnmetered: json['requiresUnmetered']! as bool,
-        requiresCharging: json['requiresCharging']! as bool,
-        backoffPolicy:
-            ZfaBackgroundBackoffPolicy.values[json['backoffPolicy']! as int],
+  static ZfaBackgroundSchedule _scheduleFromJson(Map<String, Object?> json) {
+    final backoffIndex = _requireInt(json, 'backoffPolicy');
+    if (backoffIndex < 0 ||
+        backoffIndex >= ZfaBackgroundBackoffPolicy.values.length) {
+      throw FormatException(
+        'field "backoffPolicy" must be an index in '
+        '0..${ZfaBackgroundBackoffPolicy.values.length - 1}, '
+        'got $backoffIndex',
       );
+    }
+    return ZfaBackgroundSchedule(
+      id: _requireString(json, 'id'),
+      taskName: _requireString(json, 'taskName'),
+      interval: Duration(milliseconds: _requireInt(json, 'intervalMs')),
+      initialDelay: Duration(milliseconds: _requireInt(json, 'initialDelayMs')),
+      requiresNetwork: _requireBool(json, 'requiresNetwork'),
+      requiresUnmetered: _requireBool(json, 'requiresUnmetered'),
+      requiresCharging: _requireBool(json, 'requiresCharging'),
+      backoffPolicy: ZfaBackgroundBackoffPolicy.values[backoffIndex],
+    );
+  }
+
+  static String _requireString(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! String) {
+      throw FormatException(
+        'field "$key" must be a String, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static int _requireInt(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! int) {
+      throw FormatException(
+        'field "$key" must be an int, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
+
+  static bool _requireBool(Map<String, Object?> json, String key) {
+    final raw = json[key];
+    if (raw is! bool) {
+      throw FormatException(
+        'field "$key" must be a bool, '
+        'got ${raw?.runtimeType.toString() ?? 'null'}',
+      );
+    }
+    return raw;
+  }
 
   BackgroundScheduleDesc _desc(ZfaBackgroundSchedule schedule) =>
       BackgroundScheduleDesc(
@@ -194,11 +262,26 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     final Map<String, Object?> registrations;
     final Map<String, Object?>? previous;
     try {
-      document = _load();
+      final loaded = _loadOrNull();
+      if (loaded == null) {
+        // The read failed (unreadable/corrupt document): writing here would
+        // erase the existing registrations/checkpoint. Fail closed instead.
+        return Err<void, AppFailure>(
+          AppFailure.unexpected(
+            message:
+                'background storage unreadable; refusing to overwrite '
+                'the existing document',
+          ),
+        );
+      }
+      document = loaded;
       registrations = _registrations(document);
       // Keep the previous descriptor so a failed replacement restores it
       // instead of dropping the id (fix: restore the previous registration).
-      previous = registrations[schedule.id] as Map<String, Object?>?;
+      // `_copyIdMap` guarantees every registration value is a map, so this is
+      // the same result as the removed cast, without asserting on it.
+      final previousRaw = registrations[schedule.id];
+      previous = previousRaw is Map<String, Object?> ? previousRaw : null;
       // Atomic replace: an existing id is overwritten, never duplicated.
       registrations[schedule.id] = _scheduleToJson(schedule);
       document['registrations'] = registrations;
@@ -222,19 +305,25 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       // descriptor when the id existed, remove it only when this call created
       // it, and skip the rollback when the id now holds a newer registration.
       try {
-        final fresh = _load();
-        final freshRegistrations = _registrations(fresh);
-        if (_sameJson(
-          freshRegistrations[schedule.id],
-          _scheduleToJson(schedule),
-        )) {
-          if (previous != null) {
-            freshRegistrations[schedule.id] = previous;
-          } else {
-            freshRegistrations.remove(schedule.id);
+        final fresh = _loadOrNull();
+        if (fresh == null) {
+          // Cannot restore safely over a failed read; skipping the rollback
+          // keeps the existing document intact. The placement error is still
+          // reported below.
+        } else {
+          final freshRegistrations = _registrations(fresh);
+          if (_sameJson(
+            freshRegistrations[schedule.id],
+            _scheduleToJson(schedule),
+          )) {
+            if (previous != null) {
+              freshRegistrations[schedule.id] = previous;
+            } else {
+              freshRegistrations.remove(schedule.id);
+            }
+            fresh['registrations'] = freshRegistrations;
+            _save(fresh);
           }
-          fresh['registrations'] = freshRegistrations;
-          _save(fresh);
         }
       } on Object {
         // Placement already failed; a failed rollback must not mask it.
@@ -263,7 +352,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       );
     }
     try {
-      final document = _load();
+      final document = _loadOrNull();
+      if (document == null) {
+        // The read failed: writing here would erase the document. Fail closed.
+        return Err<void, AppFailure>(
+          AppFailure.unexpected(
+            message:
+                'background storage unreadable; refusing to overwrite '
+                'the existing document',
+          ),
+        );
+      }
       final registrations = _registrations(document);
       registrations.remove(taskId);
       document['registrations'] = registrations;
@@ -279,7 +378,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       // cancelling an unknown id is clean — so a persistent failure keeps the
       // Err contract and self-heals on the caller's retry.
       try {
-        final retryDocument = _load();
+        final retryDocument = _loadOrNull();
+        if (retryDocument == null) {
+          // The retry read failed: do not rewrite the document over it.
+          return Err<void, AppFailure>(
+            AppFailure.unexpected(
+              message:
+                  'background storage unreadable; refusing to overwrite '
+                  'the existing document',
+            ),
+          );
+        }
         final retryRegistrations = _registrations(retryDocument);
         retryRegistrations.remove(taskId);
         retryDocument['registrations'] = retryRegistrations;
@@ -337,7 +446,11 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       final registrations = _registrations(document);
       final schedules =
           registrations.values
-              .map((json) => _scheduleFromJson(json as Map<String, Object?>))
+              .map(
+                (json) => _scheduleFromJson(
+                  _requireMapEntry(json, 'registrations entry'),
+                ),
+              )
               .toList()
             ..sort((left, right) => left.id.compareTo(right.id));
       return Ok<List<ZfaBackgroundSchedule>, AppFailure>(
@@ -356,7 +469,13 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   @override
   void saveCheckpoint(String taskId, Map<String, Object?> payload) {
-    final document = _load();
+    final loaded = _loadOrNull();
+    if (loaded == null) {
+      // The read failed: writing would erase the existing document. Skip the
+      // checkpoint write (fail closed) rather than replace the whole document.
+      return;
+    }
+    final document = loaded;
     final ledger = _ledger(document);
     // Deep snapshot: nested maps/lists are copied so a caller mutating the
     // payload afterwards cannot change what the ledger holds.
@@ -389,7 +508,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
 
   @override
   void recordRunOutcome(String taskId, ZfaBackgroundRunOutcome outcome) {
-    final document = _load();
+    final loaded = _loadOrNull();
+    if (loaded == null) {
+      // The read failed: writing would erase the existing document. Fail
+      // closed instead of returning success — the channel surfaces the throw
+      // as a failed reply so native code retries the outcome instead of
+      // acking it (CodeRabbit, PR #231). The no-write guard is unchanged.
+      throw StateError(
+        'background storage unreadable; refusing to record run outcome',
+      );
+    }
+    final document = loaded;
     final ledger = _ledger(document);
     final entry = <String, Object?>{
       'checkpoint': _ledgerCheckpoint(ledger, taskId),
@@ -420,22 +549,31 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
     _save(document);
   }
 
-  static Object? _ledgerCheckpoint(
-    Map<String, Object?> ledger,
-    String taskId,
-  ) => ledger[taskId] is Map<String, Object?>
-      ? (ledger[taskId] as Map<String, Object?>)['checkpoint']
-      : null;
+  static Object? _ledgerCheckpoint(Map<String, Object?> ledger, String taskId) {
+    final entry = ledger[taskId];
+    if (entry is! Map<String, Object?>) return null;
+    return entry['checkpoint'];
+  }
 
   static int _attemptsOf(Map<String, Object?> ledger, String taskId) {
     final entry = ledger[taskId];
     if (entry is! Map<String, Object?>) return 0;
-    return (entry['attempts'] as int?) ?? 0;
+    final raw = entry['attempts'];
+    if (raw == null) return 0;
+    if (raw is int) return raw;
+    throw FormatException(
+      'field "attempts" must be an int, got ${raw.runtimeType}',
+    );
   }
 
   static bool _parkedOf(Map<String, Object?> ledger, String taskId) {
     final entry = ledger[taskId];
     if (entry is! Map<String, Object?>) return false;
-    return (entry['parked'] as bool?) ?? false;
+    final raw = entry['parked'];
+    if (raw == null) return false;
+    if (raw is bool) return raw;
+    throw FormatException(
+      'field "parked" must be a bool, got ${raw.runtimeType}',
+    );
   }
 }

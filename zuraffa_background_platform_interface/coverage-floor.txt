@@ -1,0 +1,11 @@
+# The line-coverage floor for zuraffa_background_platform_interface's own
+# lib/, read by `zci coverage --floor-file coverage-floor.txt` (the fleet
+# gate, via `scripts/check_coverage.sh`).
+#
+# Measured 2026-12-31 through `zci coverage` in the package directory:
+# 228 / 275 executable lines covered = 82.91 % (82.9090...).
+#
+# This sits below the >= 85.0 % the issue assumed for the baseline; the
+# honest measured value is 82.91 %, so the floor pins that (truncated down
+# to two decimals). Raising it waits on real coverage, not on a floor edit.
+82.90

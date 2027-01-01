@@ -8,3 +8,12 @@ analyzer:
     strict-casts: true
     strict-inference: true
     strict-raw-types: true
+
+linter:
+  rules:
+    # Async and resource-lifetime safety, on top of flutter_lints.
+    - unawaited_futures
+    - discarded_futures
+    - cancel_subscriptions
+    - close_sinks
+    - prefer_initializing_formals
