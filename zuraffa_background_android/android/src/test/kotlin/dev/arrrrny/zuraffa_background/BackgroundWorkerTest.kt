@@ -58,12 +58,14 @@ class BackgroundWorkerTest {
       .build()
 
   private fun setChannelRef(channel: MethodChannel?) {
-    // channelRef is a private static field on the OUTER class (not the companion).
+    // channelRef is a private static field on the OUTER class (not the companion)
+    // and is an AtomicReference since #193; install the wrapped handle so the
+    // worker sees the same engine channel (or null when detached).
     val field = ZuraffaBackgroundPlugin::class.java.declaredFields.first {
       it.name == "channelRef" && java.lang.reflect.Modifier.isStatic(it.modifiers)
     }
     field.isAccessible = true
-    field.set(null, channel)
+    field.set(null, java.util.concurrent.atomic.AtomicReference(channel))
   }
 
   /** Drives the plugin's Dart seam: reportOutcome ack (true=success, false=error,
