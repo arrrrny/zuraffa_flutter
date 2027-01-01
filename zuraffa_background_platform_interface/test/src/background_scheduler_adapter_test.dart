@@ -101,11 +101,13 @@ void main() {
       expect(subject.attemptCountOf('t1'), 0);
 
       // A transient failure keeps the checkpoint and burns exactly one attempt,
-      // and clears the parked flag (the task is retryable in the background).
+      // and PRESERVES the parked flag: a retryable failure must not silently
+      // unpark a task parked for the foreground (issue #180 — the ledger clears
+      // the park only on a completing outcome, never on a non-completing one).
       subject.recordRunOutcome('t1', ZfaBackgroundRunOutcome.failedRetryable);
       expect(subject.checkpointOf('t1'), <String, Object?>{'step': 1});
       expect(subject.attemptCountOf('t1'), 1);
-      expect(subject.isParkedForForeground('t1'), isFalse);
+      expect(subject.isParkedForForeground('t1'), isTrue);
     });
   });
 
