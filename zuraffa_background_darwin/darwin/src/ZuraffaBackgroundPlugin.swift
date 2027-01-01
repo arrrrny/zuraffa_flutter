@@ -241,12 +241,13 @@ public final class ZuraffaBackgroundPlugin: NSObject, FlutterPlugin {
     }
   }
 
-/// The Dart acknowledgement predicate (fix #182; restored after #206's
-  /// rewrite dropped the definition but kept this call): the channel acks only
-  /// a non-error result that is not the method-not-implemented sentinel — a
-  /// FlutterError, an NSError, or FlutterMethodNotImplemented means "not
-  /// acknowledged", so the caller retries/defers instead of completing as
-  /// success.
+/// Ack predicate (fix #182): the Dart ledger acknowledges a report with a
+  /// non-error result. `FlutterError` and `NSError` are non-acks, and so is
+  /// the `FlutterMethodNotImplemented` sentinel a channel answers with when the
+  /// Dart side did not implement `reportOutcome` — treating that sentinel as
+  /// an ack would drop failed checkpoints and complete a wakeup as success.
+  /// Internal pure so the Darwin test suite pins the exact predicate (the
+  /// file's convention: internal pure helpers are test seams).
   static func isAckedResult(_ result: Any?) -> Bool {
     !(result is FlutterError) && !(result is NSError) && (result as AnyObject) !== FlutterMethodNotImplemented
   }
