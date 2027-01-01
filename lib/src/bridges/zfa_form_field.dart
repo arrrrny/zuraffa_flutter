@@ -55,9 +55,9 @@ final class ZfaFormField extends StatelessWidget {
 extension ZfaFieldViolationMatch on FieldViolation {
   bool matches(String field) {
     final normalized = path.startsWith('/') ? path.substring(1) : path;
-    return normalized == field ||
-        normalized.startsWith('$field/') ||
-        normalized.startsWith('$field[') ||
-        normalized.endsWith('/$field');
+    final normField = field.startsWith('/') ? field.substring(1) : field;
+    return normalized == normField ||
+        normalized.startsWith('$normField/') ||
+        normalized.startsWith('$normField[');
   }
 }
