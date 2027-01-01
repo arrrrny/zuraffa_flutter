@@ -1,10 +1,9 @@
-# Run zuraffa_background_android's Robolectric JVM unit tests in CI (issue #264).
+# Run zuraffa_background_android's Robolectric JVM unit tests in CI (issue #171).
 # The android/ directory is a library-only Gradle module without a wrapper or
 # settings.gradle, so this job builds it through a scratch runner in
 # $RUNNER_TEMP that includes the module read-only — zuraffa_background_android/
-# android stays clean. This is the "android-unit.yml check" acceptance item
-# from issue #264: `gradle testDebugUnitTest` runs the Robolectric suite green
-# on the module. New workflow — ci.yml/mutation.yml are out of scope.
+# android stays clean. `gradle testDebugUnitTest` runs the Robolectric suite
+# green on the module. New workflow — ci.yml/mutation.yml are out of scope.
 name: android-unit
 
 on:

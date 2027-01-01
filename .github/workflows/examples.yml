@@ -1,0 +1,69 @@
+# Wire the 5 offline example packages into CI so regressions in examples fail
+# the build instead of drifting silently (issue #171).
+# New workflow — deliberately separate from ci.yml (owned by PR #156).
+name: examples
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+
+      - name: zuraffa_background_platform_interface/example (pure Dart)
+        working-directory: zuraffa_background_platform_interface/example
+        run: |
+          dart pub get
+          dart format --output=none --set-exit-if-changed .
+          dart analyze --fatal-infos
+          dart run
+
+      - name: example (zuraffa_flutter)
+        working-directory: example
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --fatal-infos
+          flutter test --concurrency=2
+
+      - name: zuraffa_background/example
+        working-directory: zuraffa_background/example
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --fatal-infos
+          flutter test --concurrency=2
+
+      - name: zuraffa_background_android/example
+        working-directory: zuraffa_background_android/example
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --fatal-infos
+          flutter test --concurrency=2
+
+      - name: zuraffa_background_darwin/example
+        working-directory: zuraffa_background_darwin/example
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --fatal-infos
+          flutter test --concurrency=2
