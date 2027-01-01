@@ -115,7 +115,7 @@ internal class BackgroundWorkScheduler(
   fun cancelAll(): Operation {
     // Cancel only work tagged with this plugin (fix: cancelAllWork would
     // cancel other plugins'/app modules' work in the shared database).
-    return workManager.cancelWorkByTag(WORK_TAG)
+    return workManager.cancelAllWorkByTag(WORK_TAG)
   }
 
   private fun buildConstraints(
