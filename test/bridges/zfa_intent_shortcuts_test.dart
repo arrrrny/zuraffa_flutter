@@ -26,6 +26,7 @@ void main() {
                 const SingleActivator(LogicalKeyboardKey.enter): () =>
                     const _MyIntent(),
               },
+              autofocus: true,
               child: const Text('target'),
             ),
           ),

@@ -142,7 +142,8 @@ final class _ZfaTaskProgressBuilderState extends State<ZfaTaskProgressBuilder> {
       }
       final current = _slice;
       if (current is AsyncSliceReady<ZfaTaskProgress> &&
-          _sameRecords(current.data.records, records)) {
+          _sameRecords(current.data.records, records) &&
+          current.data.nowMillis == widget.clock.nowMillis) {
         return;
       }
       setState(() {
