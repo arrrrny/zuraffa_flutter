@@ -9,8 +9,8 @@
 
 `zuraffa_flutter` is the Flutter facade generated from `zuraffa_core` by
 `zuraffa_codegen`. It re-exports the entire pure-Dart core
-([`zuraffa`](https://pub.dev/packages/zuraffa)), so one import gives you the
-framework plus the Flutter bridge widgets that connect it to a widget tree.
+([`zuraffa_core`](https://pub.dev/packages/zuraffa_core)), so one import gives you
+the framework plus the Flutter bridge widgets that connect it to a widget tree.
 
 The package is on the **8.0.0-dev line** and is published in lockstep with the
 core: every `zuraffa_flutter` release shares the core's version number.
@@ -32,16 +32,23 @@ dependencies:
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
 ```
 
-This package re-exports `zuraffa_core`. Applications that need umbrella-only
-APIs must add `zuraffa` as a separate dependency and import it.
+This package re-exports `zuraffa_core/zuraffa_core.dart`. The retired `zuraffa`
+umbrella package is not needed and should not be added: everything the facade
+provides — the Layer 3 bridges and the Navigator 2.0 router seam — is reachable
+from the single facade import above. The testing barrel is a separate entry
+point (`package:zuraffa_flutter/zuraffa_flutter_testing.dart`); the helpers it
+exports are not re-exported by the main barrel.
 
 ---
 
 ## What the facade provides
 
-The v8 facade is the six Layer 3 bridges below, plus the `zuraffa_core`
-re-export. They are real widgets, not pass-through placeholders: each one
-scopes or observes something for the subtree it mounts.
+The v8 facade is all **21 Layer 3 bridge widgets** under `lib/src/bridges/`,
+plus the `zuraffa_core` re-export and the Navigator 2.0 router seam. They are
+real widgets, not pass-through placeholders: each one scopes or observes something
+for the subtree it mounts. Grouped by responsibility:
+
+### Core UI / DI
 
 | Widget | Purpose |
 | --- | --- |
@@ -49,8 +56,38 @@ scopes or observes something for the subtree it mounts.
 | `ControlledWidget<C>` | Exposes a `ZfaController` through `of` / `dispatch` and rebuilds on its state changes; `.create` owns the controller, `.value` borrows one |
 | `ZfaScope<T>` | A minimal typed `InheritedWidget` (`of` / `maybeOf`) with no `provider` or `get_it` dependency |
 | `ZfaSignalBuilder<T>` | Subscribes to a `ZfaSignal` or `ZfaComputed` and rebuilds only the subtree its builder returns |
-| `ZuraffaAppRunner` | Boots the app: awaits `bootstrap`, mounts the `ZfaContainer` scope, then the router seam or builder |
+| `ZfaStoreQueryBuilder` | Subscribes to `ZfaStoreAdapter.watch` and hands the builder an `AsyncSlice<List<T>>` of the matching entities |
+| `ZfaComputeBuilder` | Runs `work` with `input` on a `ZfaComputePool` and rebuilds the builder with the resulting `AsyncSnapshot` |
+
+### Runtime / Resilience
+
+| Widget | Purpose |
+| --- | --- |
+| `ZuraffaAppRunner` | Boots the app: awaits `bootstrap`, mounts the `ZfaContainer` scope, then the router seam or builder (the file also exports `ZfaXrayUiRegistrar`, the neutral X-Ray UI attach point) |
+| `ZfaAppLifecycleBridge` | Calls `onPause` for paused/detached and handles exit requests; it does not forward resume events to core, so consumers needing resume handling implement it separately |
+| `ZfaAppVersionGate` | Gates the UI on the app's current version against a minimum supported version |
+| `ZfaConnectivityBanner` | Observes connectivity changes and surfaces a banner/builder while offline |
+| `ZfaFlightRecorderTrigger` | Hooks `FlutterError.onError` while mounted and records each Flutter error as a failure; it has no configurable trigger condition |
+| `ZfaReactionListener` | Listens for core reactions and runs a callback / side effect in response |
 | `FlutterUncaughtErrorBridge` | Funnels `FlutterError.onError` and `PlatformDispatcher.onError` into `AppFailure` while mounted, restoring both on teardown |
+| `ZfaFeatureFlagBuilder` | Resolves a feature flag and rebuilds its builder when the flag value changes |
+
+### Data / Sync / Tasks
+
+| Widget | Purpose |
+| --- | --- |
+| `ZfaSyncStatusBuilder` | Rebuilds from the durable sync queue's status snapshot (`ZfaSyncStatus`) |
+| `ZfaTaskProgressBuilder` | Rebuilds from the derived progress of the durable tasks still in flight (`ZfaTaskProgress`) |
+| `ZfaMarketScope` | Scopes the market / session context the data layer reads |
+
+### Desktop / Forms / Diagnostics
+
+| Widget | Purpose |
+| --- | --- |
+| `ZfaFormField` | A form field that resolves the nearest ancestor `ZfaViolationScope` for its field; it does not expose a scope to descendants, and a missing scope can leave the field without a violation |
+| `ZfaIntentShortcuts` | Registers intent shortcuts and dispatches them through the core intent layer |
+| `ZfaPlatformMenuBar` | A declarative platform menu bar (`ZfaMenuEntry` entries, optional submenus) |
+| `ZfaWindowScope` | Scopes window / desktop context for the subtree |
 
 ```dart
 import 'package:flutter/widgets.dart';
@@ -85,6 +122,62 @@ A bridge composes with the others and rebuilds when its inputs change; see
 
 ---
 
+## Navigator 2.0
+
+The facade ships a Navigator 2.0 router seam in `lib/src/navigation/`, exported
+from the main barrel `lib/zuraffa_flutter.dart`:
+
+- `ZfaAppRouter` — wires the route information parser, router delegate, and route
+  information provider into one app-level router.
+- `ZfaRouterDelegate` — the `RouterDelegate` that builds and restores the
+  navigation stack; it mixes in `ChangeNotifier` so `Router` follows it.
+- `ZfaDestination` — a single navigation destination (a page / route binding).
+- `ZfaTabShellNavigator` — a tab shell navigator that accepts `ZfaTabDestination`
+  entries and builds a separate `Navigator` per tab (one back stack each), not
+  multiple `ZfaDestination` shells under one `Navigator`.
+- `ZfaDeepLinkBuffer` — buffers deep-link route information and replays it once
+  the router is mounted.
+
+```dart
+import 'package:zuraffa_flutter/zuraffa_flutter.dart';
+```
+
+---
+
+## Testing barrel
+
+`package:zuraffa_flutter/zuraffa_flutter_testing.dart` is the dedicated test
+entry point (generated, not hand-edited). It exports the testing helpers under
+`lib/src/testing/`:
+
+- `HydrateFacet` — builds a durable facet-refresh task (persisted, retried,
+  resumable by the task runner); it is not a facade-instance helper — await it
+  via `ZfaE2eDriver.waitForTaskIdle(taskName: 'HydrateFacet')`
+- `ZfaE2eDriver` — end-to-end driver interface
+- `ZfaFlutterXrayDriver` — X-Ray driver
+- `ZfaVmServiceE2eDriver` — VM-service end-to-end driver
+- `ZfaWidgetE2eDriver` — widget end-to-end driver
+
+```dart
+import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
+```
+
+---
+
+## Background work: the `zuraffa_background*` workspace
+
+The OS background scheduler is a federated workspace of four packages, all
+versioned in lockstep with the facade:
+
+| Package | Role |
+| --- | --- |
+| `zuraffa_background` | App-facing federated plugin for OS background wakeups (Android WorkManager, iOS BGTaskScheduler, macOS NSBackgroundActivityScheduler), implementing the `zuraffa_core` `ZfaBackgroundSchedulerPort` and `ZfaBackgroundCheckpointLedger`. Opt-in: apps that do not schedule background work add no manifest entries. |
+| `zuraffa_background_android` | Android WorkManager implementation of the port |
+| `zuraffa_background_darwin` | iOS (BGTaskScheduler) and macOS (NSBackgroundActivityScheduler) implementation of the port |
+| `zuraffa_background_platform_interface` | Dart-side contract and adapter for the port; depends on `zuraffa_core` only (no Flutter, no third-party platform SDK) |
+
+---
+
 ## Code generation
 
 The `zfa` CLI lives in
@@ -115,15 +208,19 @@ This repository is the facade, so most changes are a re-emit rather than a
 hand edit. The gates:
 
 ```bash
-flutter pub get
+flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib verification
 flutter analyze --fatal-infos
-(cd verification && flutter pub get --enforce-lockfile && flutter test --concurrency=2)
-dart pub global activate zuraffa_ci '^1.2.0'   # provides zci; add ~/.pub-cache/bin to PATH
+(cd verification && flutter test --concurrency=2)
+dart pub global activate zuraffa_ci '^1.5.12'   # provides zci; add ~/.pub-cache/bin to PATH
 (cd verification && zci api-golden check --package-path ..)
 ./tools/flutter_smoke_gate.sh --verify-guard   # zero-override consumer gate
 ./scripts/local_ci.sh                         # the whole CI workflow, locally
 ```
+
+`verification/` is a workspace member (`resolution: workspace`): it takes the
+facade by path and the root `pubspec.lock` is the single lockfile for the whole
+workspace, so it runs `flutter test` without its own `--enforce-lockfile` step.
 
 `api.txt` is the committed public-API golden. Regenerate it in the same PR
 whenever an exported declaration changes:
@@ -151,7 +248,7 @@ Thanks to ZikZak AI for sponsoring this project!
 ## Learn more
 
 - [`zuraffa_flutter` on pub.dev](https://pub.dev/packages/zuraffa_flutter)
-- [Core `zuraffa` README](https://pub.dev/packages/zuraffa)
+- [Core `zuraffa_core` README](https://pub.dev/packages/zuraffa_core)
 - [zuraffa docs](https://arrrrny.github.io/zuraffa/)
 - `AGENTS.md` and `PUBLISH.md` in this repository
 
