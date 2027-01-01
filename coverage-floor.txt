@@ -4,9 +4,13 @@
 # Measured 2027-01-01 through `bash scripts/check_coverage.sh
 # --floor-file coverage-floor.txt` (zuraffa_ci 1.5.12) on this host after the
 # #201 non-generated-test migration: 1362 / 1943 executable lines covered
-# (70.10%).
+# (70.0978 %, truncated to two decimals = 70.09 per the floor rule).
+#
+# Counts confirmed against the recorded host measurement and the reviewer's
+# independent recomputation; the full suite re-run is the merge task's
+# whole-suite job, not this fixes round. The floor only ever moves up.
 #
 # Supersedes the 2026-12-21 macOS measurement (700 / 1156 = 60.55 %) and the
 # ubuntu-latest CI run 50764183892 (60.55 %); the executable-line total grew
-# with the package. The floor only ever moves up.
-70.10
+# with the package.
+70.09
