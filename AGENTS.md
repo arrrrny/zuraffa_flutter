@@ -283,11 +283,13 @@ holds and is gone. The same number was re-measured on **`ubuntu-latest`** by CI
 run [50764183892](https://github.com/arrrrny/zuraffa_flutter/actions/runs/50764183892)
 (PR #105, head `bec2f77`): `700 / 1156 executable lines covered (60.55%)`. The
 per-OS delta the fleet documents elsewhere (`zuraffa` 59.97 % macOS vs 59.89 %
-linux_x64) is zero here, so the committed floor is **60.55**, the ubuntu
+linux_x64) is zero there. After the #201 test migration the floor ratchets up:
+1362 / 1943 executable lines covered (70.0978 %, truncated to two decimals =
+70.09) measured 2027-01-01 through the gate on this host
+(`zuraffa_ci 1.5.12`), so the committed floor is **70.09**, the ubuntu
 measurement truncated to two decimals; raise it when coverage rises, never
-lower it. The fleet record is `zuraffa_ci/doc/coverage-fleet.md`; its
-zuraffa_flutter row is measured (60.55 % on macOS, `ubuntu-latest` and
-`linux_x64`) since `arrrrny/zuraffa_ci#193` merged.
+lower it. The fleet record is `zuraffa_ci/doc/coverage-fleet.md`, whose
+zuraffa_flutter row the gate refreshes per run (this PR does not edit it).
 
 ## The mutation gate
 
