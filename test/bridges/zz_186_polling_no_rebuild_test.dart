@@ -72,4 +72,41 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'ZfaTaskProgressBuilder does not rebuild when the polled value is unchanged',
+    (tester) async {
+      var builds = 0;
+      Widget app() => Directionality(
+            textDirection: TextDirection.ltr,
+            child: ZfaTaskProgressBuilder(
+              storage: InMemoryTaskStorage(),
+              clock: ZfaVirtualClock.atEpoch(DateTime.utc(2027, 1, 2, 12, 0, 0)),
+              interval: const Duration(milliseconds: 100),
+              builder: (context, value) {
+                builds++;
+                return const SizedBox.shrink();
+              },
+            ),
+          );
+
+      await tester.pumpWidget(app());
+      await tester.pump(); // let the initial read/settle settle
+      final buildsAfterInitial = builds;
+      expect(buildsAfterInitial, greaterThan(0));
+
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(); // flush the async _refresh microtask + frame
+      }
+
+      expect(
+        builds,
+        buildsAfterInitial,
+        reason: 'rebuilt $builds times total (${builds - buildsAfterInitial} '
+            'extra) across 5 unchanged ticks; the equality guard must suppress '
+            'rebuilds when the task snapshot is unchanged',
+      );
+    },
+  );
 }
