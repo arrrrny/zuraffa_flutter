@@ -211,9 +211,13 @@ void main() {
       expect(find.text('invalid'), findsOneWidget);
     });
 
-    testWidgets('matches a path ending in the field (/field)', (tester) async {
+    testWidgets('does not match a path that only ends in the field (/x/email)', (
+      tester,
+    ) async {
+      // #2104: a leaf field must not false-attach a nested path that merely
+      // ends in it; matching is prefix-only (ZfaFieldViolationMatch.matches).
       await _pumpViolation(tester, '/x/email', 'email');
-      expect(find.text('invalid'), findsOneWidget);
+      expect(find.text('ok'), findsOneWidget);
     });
 
     testWidgets('does not match an unrelated path', (tester) async {
