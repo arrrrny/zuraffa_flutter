@@ -58,7 +58,7 @@ void main() {
   });
 
   group('main Flutter isolate discovery', () {
-    test('prefers main, then ext.zuraffa, then ext.flutter', () {
+    test('prefers ext.zuraffa, then main, then ext.flutter', () {
       const isolates = <ZfaVmIsolate>[
         ZfaVmIsolate(id: 'isolates/1', name: 'kernel-worker'),
         ZfaVmIsolate(id: 'isolates/2', name: 'app'),
@@ -73,12 +73,16 @@ void main() {
           extensionRPCs: <String>['ext.zuraffa.describe'],
         ),
       ];
-      expect(selectMainFlutterIsolate(isolates), 'isolates/3');
+      // ext.zuraffa wins over the main-named isolate (matches the function's
+      // documented order: ext.zuraffa, then main, then ext.flutter).
+      expect(selectMainFlutterIsolate(isolates), 'isolates/4');
+      // with ext.zuraffa absent, the main-named isolate wins over ext.flutter.
       expect(
         selectMainFlutterIsolate(
-          isolates.where((isolate) => isolate.name != 'main'),
+          isolates.where((isolate) =>
+              !isolate.extensionRPCs.any((name) => name.startsWith('ext.zuraffa.'))),
         ),
-        'isolates/4',
+        'isolates/3',
       );
     });
 
