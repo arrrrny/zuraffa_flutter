@@ -79,8 +79,11 @@ void main() {
       // with ext.zuraffa absent, the main-named isolate wins over ext.flutter.
       expect(
         selectMainFlutterIsolate(
-          isolates.where((isolate) =>
-              !isolate.extensionRPCs.any((name) => name.startsWith('ext.zuraffa.'))),
+          isolates.where(
+            (isolate) => !isolate.extensionRPCs.any(
+              (name) => name.startsWith('ext.zuraffa.'),
+            ),
+          ),
         ),
         'isolates/3',
       );
