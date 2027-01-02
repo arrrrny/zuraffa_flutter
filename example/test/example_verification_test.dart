@@ -857,7 +857,11 @@ void main() {
           violations: violations,
           child: Column(
             children: <Widget>[
-              for (final field in const <String>['city', 'cityCode', 'items'])
+              for (final field in const <String>[
+                '/address/city',
+                'cityCode',
+                'items',
+              ])
                 ZfaFormField(
                   field: field,
                   builder: (_, violation) {
@@ -869,10 +873,12 @@ void main() {
           ),
         ),
       );
-      expect(seen['city']?.path, '/address/city');
+      // Fields are addressed by full path (matching is prefix-only per #2104),
+      // so an unrelated leaf field must not false-attach a nested violation.
+      expect(seen['/address/city']?.path, '/address/city');
       expect(seen['cityCode'], isNull);
       expect(seen['items']?.path, '/items[2]');
-      expect(violations.first.matches('city'), isTrue);
+      expect(violations.first.matches('/address/city'), isTrue);
       expect(violations.first.matches('cityCode'), isFalse);
 
       // ZfaIntentShortcuts
@@ -885,6 +891,7 @@ void main() {
             bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
               const SingleActivator(LogicalKeyboardKey.keyS): _SpyIntent.new,
             },
+            autofocus: true,
             child: const Text('shortcut-host'),
           ),
         ),
@@ -1148,6 +1155,7 @@ void main() {
     expect(task.extractIdentity(request), <String, Object?>{
       'facetId': 'price',
       'configVersion': 2,
+      'refreshKey': 'manual-1',
     });
 
     final phase = task.phases.first;
@@ -1406,7 +1414,9 @@ void main() {
       ),
       ZfaVmIsolate(id: 'isolates/2', name: 'main'),
     ];
-    expect(selectMainFlutterIsolate(isolates), 'isolates/2');
+    // The generated contract selects the ext.zuraffa-registered isolate as the
+    // main isolate, ahead of a main-named one.
+    expect(selectMainFlutterIsolate(isolates), 'isolates/1');
     expect(
       selectMainFlutterIsolate(isolates.where((i) => i.name != 'main')),
       'isolates/1',
