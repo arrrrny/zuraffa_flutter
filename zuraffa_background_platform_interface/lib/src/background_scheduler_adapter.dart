@@ -483,13 +483,17 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       entry['checkpoint'] = null;
       entry['attempts'] = 0;
       entry['parked'] = false;
-    } else if (outcome.consumesRetryBudget) {
-      entry['attempts'] = _attemptsOf(ledger, taskId) + 1;
-    }
-    if (outcome.parksForForeground) {
-      entry['parked'] = true;
     } else {
-      entry['parked'] = false;
+      // Preserving the checkpoint (failedRetryable, checkpointedForForeground,
+      // requiresUserAuth): burn the retry budget when the outcome consumes it,
+      // and PRESERVE the park — only `completed` releases it. A retryable
+      // failure that arrives while the task is parked keeps it parked
+      // (fix #180, #895); a foreground request parks it; an auth pause keeps
+      // it parked without burning an attempt.
+      if (outcome.consumesRetryBudget) {
+        entry['attempts'] = _attemptsOf(ledger, taskId) + 1;
+      }
+      entry['parked'] = outcome.parksForForeground || _parkedOf(ledger, taskId);
     }
     ledger[taskId] = entry;
     document['ledger'] = ledger;
