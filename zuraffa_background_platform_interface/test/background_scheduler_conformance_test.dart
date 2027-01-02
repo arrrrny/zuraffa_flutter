@@ -81,6 +81,45 @@ void main() {
     subject: subject,
   ).run();
 
+  // Explicit regression for the corrected parked ledger (fix #180, #895):
+  // a retryable failure that arrives AFTER a park must PRESERVE the park and
+  // the checkpoint while burning exactly one attempt. The conformance suite
+  // above carries the same contract through the core suite; this pins it at
+  // the adapter boundary in this repository.
+  test(
+    'corrected contract (fix #180, #895): failedRetryable after a park '
+    'preserves parked==true and the checkpoint, burning one attempt',
+    () async {
+      final storage = InMemoryBackgroundStorage();
+      final subject = BackgroundSchedulerAdapter(
+        platform: _InMemoryBackgroundPlatform(),
+        storage: storage,
+      );
+      await subject.schedulePeriodic(_schedule('parked-task'), _liveContext());
+      subject.saveCheckpoint('parked-task', <String, Object?>{
+        'step': 'resume',
+      });
+      subject.recordRunOutcome(
+        'parked-task',
+        ZfaBackgroundRunOutcome.checkpointedForForeground,
+      );
+      expect(subject.isParkedForForeground('parked-task'), isTrue);
+      subject.recordRunOutcome(
+        'parked-task',
+        ZfaBackgroundRunOutcome.failedRetryable,
+      );
+      expect(
+        subject.isParkedForForeground('parked-task'),
+        isTrue,
+        reason: 'failedRetryable must preserve the park (fix #180, #895)',
+      );
+      expect(subject.attemptCountOf('parked-task'), 1);
+      expect(subject.checkpointOf('parked-task'), <String, Object?>{
+        'step': 'resume',
+      });
+    },
+  );
+
   test('the adapter survives a process restart: a new adapter over the same '
       'durable document sees the registrations and the ledger', () async {
     final storage = InMemoryBackgroundStorage();
