@@ -15,9 +15,10 @@ void main() {
   testWidgets(
     'ZfaAppLifecycleBridge mounts, calls onPause on paused and disposes cleanly',
     (tester) async {
-      final tempDir = await Directory.systemTemp.createTemp('lifecycle_');
-      addTearDown(() => tempDir.delete(recursive: true));
+      late final Directory tempDir;
       final bootstrapped = await tester.runAsync(() async {
+        tempDir = await Directory.systemTemp.createTemp('lifecycle_');
+        addTearDown(() => tempDir.delete(recursive: true));
         final bootstrapped = await ZuraffaBootstrap.run(
           descriptors: const [],
           persistence: ZfaPersistenceDescriptor.fileWal(
