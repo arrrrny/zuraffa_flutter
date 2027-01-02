@@ -65,14 +65,6 @@
     <file>lib/src/navigation/zfa_navigation_router.dart</file>
     <file>lib/src/navigation/zfa_navigation_router_two.dart</file>
     <file>lib/src/navigation/zfa_navigation_shell.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_channel.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_errors.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_model.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_store.dart</file>
-    <file>lib/src/testing/zfa_vm_service_e2e_driver.dart</file>
-    <file>lib/src/testing/hydrate_facet.dart</file>
-    <file>lib/src/testing/zfa_flutter_xray_driver.dart</file>
   </files>
   <commands>
     <!--
