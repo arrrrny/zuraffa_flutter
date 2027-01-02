@@ -1683,6 +1683,7 @@ void main() {
             child: Column(
               children: [
                 _FieldProbe(field: 'email'),
+                _FieldProbe(field: 'name'),
                 _FieldProbe(field: 'last'),
                 _FieldProbe(field: 'phone'),
               ],
@@ -1692,9 +1693,14 @@ void main() {
 
         expect(_FieldProbe.seenByField['email']?.path, '/email');
         expect(
-          _FieldProbe.seenByField['last']?.path,
+          _FieldProbe.seenByField['name']?.path,
           '/name/last',
-          reason: 'a nested path addresses its trailing field',
+          reason: 'a field that prefixes a nested path resolves it',
+        );
+        expect(
+          _FieldProbe.seenByField['last'],
+          isNull,
+          reason: 'a leaf field does not false-attach a nested path (#2104)',
         );
         expect(_FieldProbe.seenByField['phone'], isNull);
       });
@@ -1723,11 +1729,15 @@ void main() {
         );
 
         expect(_FieldProbe.seenByField['items']?.path, '/items[2]');
-        expect(_FieldProbe.seenByField['email']?.path, '/user/email');
+        expect(
+          _FieldProbe.seenByField['email'],
+          isNull,
+          reason: 'a leaf field does not false-attach a nested path (#2104)',
+        );
         expect(
           _FieldProbe.seenByField['user']?.path,
           '/user/email',
-          reason: 'a path beneath the field addresses the field',
+          reason: 'a field that prefixes a nested path resolves it',
         );
       });
 
@@ -2231,6 +2241,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyA): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
@@ -2255,6 +2266,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyB): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
