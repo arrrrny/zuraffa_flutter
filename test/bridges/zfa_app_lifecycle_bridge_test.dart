@@ -15,8 +15,10 @@ void main() {
   testWidgets(
     'ZfaAppLifecycleBridge mounts, calls onPause on paused and disposes cleanly',
     (tester) async {
-      final bootstrap = await tester.runAsync(() async {
-        final tempDir = await Directory.systemTemp.createTemp('lifecycle_');
+      late final Directory tempDir;
+      final bootstrapped = await tester.runAsync(() async {
+        tempDir = await Directory.systemTemp.createTemp('lifecycle_');
+        addTearDown(() => tempDir.delete(recursive: true));
         final bootstrapped = await ZuraffaBootstrap.run(
           descriptors: const [],
           persistence: ZfaPersistenceDescriptor.fileWal(
@@ -26,14 +28,16 @@ void main() {
         expect(bootstrapped.errorOrNull, isNull);
         return bootstrapped.valueOrNull;
       });
-      expect(bootstrap, isNotNull);
+      expect(bootstrapped, isNotNull);
+      late final ZuraffaBootstrap bootstrap = bootstrapped!;
+      addTearDown(() => bootstrap.dispose());
 
       var pauseCalls = 0;
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
           child: ZfaAppLifecycleBridge(
-            bootstrap: bootstrap!,
+            bootstrap: bootstrap,
             onPause: () async {
               pauseCalls++;
             },
@@ -49,8 +53,6 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       expect(pauseCalls, 1, reason: 'unmount must not re-fire onPause');
-
-      await tester.runAsync(() => bootstrap.dispose());
     },
   );
 }

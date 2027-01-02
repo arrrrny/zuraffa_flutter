@@ -2368,16 +2368,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
   ZfaCallbackFailureClassifier (class<F extends Object> extends Object implements ZfaFailureClassifier<F>, final):
     new (const constructor: ZfaCallbackFailureClassifier<F> Function(F? Function(Object, StackTrace?)))
     classify (method: F? Function(Object, StackTrace?))
-  ZfaCapabilityDescriptor (enum):
-    clock (enum constant: ZfaCapabilityDescriptor)
-    cryptoHash (enum constant: ZfaCapabilityDescriptor)
-    i18n (enum constant: ZfaCapabilityDescriptor)
-    idempotencyOwner (enum constant: ZfaCapabilityDescriptor)
-    keyValueStore (enum constant: ZfaCapabilityDescriptor)
-    randomId (enum constant: ZfaCapabilityDescriptor)
-    scheduler (enum constant: ZfaCapabilityDescriptor)
-    session (enum constant: ZfaCapabilityDescriptor)
-    values (static const getter: List<ZfaCapabilityDescriptor>)
   ZfaChainedFailureClassifier (class<F extends Object> extends Object implements ZfaFailureClassifier<F>, final):
     new (constructor: ZfaChainedFailureClassifier<F> Function(Iterable<ZfaFailureClassifier<F>>))
     classifiers (getter: List<ZfaFailureClassifier<F>>)
@@ -2533,26 +2523,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     redirect (getter: Future<String?> Function(ZfaRouteState, ZfaContext)?)
     tabShellBuilder (getter: Widget Function(ZfaTabShellNavigator)?)
     tabs (getter: List<ZfaTabDestination>)
-  ZfaDiBootstrapDescriptor (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
-    descriptor (static const getter: ZorphyValueDescriptor<ZfaDiBootstrapDescriptor>)
-    entrypointPointer (static const getter: String = '/entrypoint')
-    lenses (static const getter: ZfaDiBootstrapDescriptorLenses = ZfaDiBootstrapDescriptorLenses())
-    recoveryPolicyPointer (static const getter: String = '/recoveryPolicy')
-    singletonPolicyPointer (static const getter: String = '/singletonPolicy')
-    fromJson (static method: ZorphyBoundaryResult<ZfaDiBootstrapDescriptor> Function(Map<String, dynamic>))
-    fromWire (static method: ZorphyBoundaryResult<ZfaDiBootstrapDescriptor> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
-    resolvePath (static method: ZorphyLens<ZfaDiBootstrapDescriptor, Object?>? Function(String))
-    new (const constructor: ZfaDiBootstrapDescriptor Function({required String entrypoint, required ZfaRecoveryPolicy recoveryPolicy, required ZfaSingletonPolicy singletonPolicy}))
-    fromTrusted (const constructor: ZfaDiBootstrapDescriptor Function({required String entrypoint, required ZfaRecoveryPolicy recoveryPolicy, required ZfaSingletonPolicy singletonPolicy}))
-    copyWith (getter: ZfaDiBootstrapDescriptorCopyWith)
-    entrypoint (getter: String)
-    hashCode (getter: int)
-    recoveryPolicy (getter: ZfaRecoveryPolicy)
-    singletonPolicy (getter: ZfaSingletonPolicy)
-    == (method: bool Function(Object))
-    toJson (method: Map<String, dynamic> Function())
-    toString (method: String Function())
-    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
   ZfaDiBootstrapDescriptorCopyWith (class extends Object, abstract, interface):
     call (method: ZfaDiBootstrapDescriptor Function({String? entrypoint, ZfaRecoveryPolicy? recoveryPolicy, ZfaSingletonPolicy? singletonPolicy}))
   ZfaDiBootstrapDescriptorFields (class extends Object, abstract, final):
@@ -2967,7 +2937,8 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     register (method: void Function<I extends ZorphyIntentBase>({required I Function(Map<String, Object?>) decode, required String intentName}))
     rehydrate (method: Result<ZorphyIntentBase, AppFailure> Function(String, Map<String, Object?>))
   ZfaIntentShortcuts (class<C extends ZfaController<Object, ZorphyIntentBase, Object>> extends StatelessWidget, final):
-    new (const constructor: ZfaIntentShortcuts<C> Function({required Map<ShortcutActivator, ZorphyIntentBase Function()> bindings, required Widget child, ZfaContext? context, Key? key}))
+    new (const constructor: ZfaIntentShortcuts<C> Function({bool autofocus = false, required Map<ShortcutActivator, ZorphyIntentBase Function()> bindings, required Widget child, ZfaContext? context, Key? key}))
+    autofocus (getter: bool)
     bindings (getter: Map<ShortcutActivator, ZorphyIntentBase Function()>)
     child (getter: Widget)
     context (getter: ZfaContext?)
@@ -3081,11 +3052,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     close (method: Future<void> Function())
     receive (method: void Function(Object?))
     send (method: Future<void> Function(ZorphyPatch<T>))
-  ZfaLinkDescriptor (enum):
-    inProcess (enum constant: ZfaLinkDescriptor)
-    isolate (enum constant: ZfaLinkDescriptor)
-    socket (enum constant: ZfaLinkDescriptor)
-    values (static const getter: List<ZfaLinkDescriptor>)
   ZfaMarketContext (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
     countryCodePointer (static const getter: String = '/countryCode')
     currencyCodePointer (static const getter: String = '/currencyCode')
@@ -4462,24 +4428,6 @@ package:zuraffa_flutter/zuraffa_flutter.dart:
     isDisposed (getter: bool)
     value (getter: T)
     dispose (method: void Function())
-  ZfaWidgetBridgeDescriptor (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
-    descriptor (static const getter: ZorphyValueDescriptor<ZfaWidgetBridgeDescriptor>)
-    hotReloadPointer (static const getter: String = '/hotReload')
-    lenses (static const getter: ZfaWidgetBridgeDescriptorLenses = ZfaWidgetBridgeDescriptorLenses())
-    mountPointPointer (static const getter: String = '/mountPoint')
-    fromJson (static method: ZorphyBoundaryResult<ZfaWidgetBridgeDescriptor> Function(Map<String, dynamic>))
-    fromWire (static method: ZorphyBoundaryResult<ZfaWidgetBridgeDescriptor> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
-    resolvePath (static method: ZorphyLens<ZfaWidgetBridgeDescriptor, Object?>? Function(String))
-    new (const constructor: ZfaWidgetBridgeDescriptor Function({bool hotReload = true, required String mountPoint}))
-    fromTrusted (const constructor: ZfaWidgetBridgeDescriptor Function({bool hotReload = true, required String mountPoint}))
-    copyWith (getter: ZfaWidgetBridgeDescriptorCopyWith)
-    hashCode (getter: int)
-    hotReload (getter: bool)
-    mountPoint (getter: String)
-    == (method: bool Function(Object))
-    toJson (method: Map<String, dynamic> Function())
-    toString (method: String Function())
-    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
   ZfaWidgetBridgeDescriptorCopyWith (class extends Object, abstract, interface):
     call (method: ZfaWidgetBridgeDescriptor Function({bool? hotReload, String? mountPoint}))
   ZfaWidgetBridgeDescriptorFields (class extends Object, abstract, final):
@@ -5346,7 +5294,7 @@ package:zuraffa_flutter/zuraffa_flutter_testing.dart:
     toString (method: String Function())
     toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
   ZfaE2eNodeCopyWith (class extends Object, abstract, interface):
-    call (method: ZfaE2eNode Function({ZfaE2eRect? bounds, List<ZfaE2eNode>? children, String? contractId, bool? enabled, String? text, Object? value, bool? visible}))
+    call (method: ZfaE2eNode Function({Object? bounds, List<ZfaE2eNode>? children, String? contractId, bool? enabled, Object? text, Object? value, bool? visible}))
   ZfaE2eNodeFields (class extends Object, abstract, final):
     all (static getter: List<ZorphyField<ZfaE2eNode, Object?>>)
     bounds (static const getter: ZorphyField<ZfaE2eNode, ZfaE2eRect?>)
@@ -5599,7 +5547,7 @@ package:flutter/src/widgets/router.dart ({sdk: flutter}):
   RouterDelegate (referenced)
 package:flutter/src/widgets/shortcuts.dart ({sdk: flutter}):
   ShortcutActivator (referenced)
-package:flutter_test/src/widget_tester.dart ({sdk: flutter}):
+package:flutter_test/src/widget_tester.dart:
   WidgetTester (referenced)
 package:listen/src/listen.dart:
   ChangeNotifier (referenced)
@@ -5632,7 +5580,7 @@ package:meta/meta.dart:
   UseResult (see above)
 package:sqlite3/src/ffi/api.dart:
   Database (referenced)
-package:vm_service/src/vm_service.dart (^15.4.0):
+package:vm_service/src/vm_service.dart:
   VmService (referenced)
 package:zorphy_annotation/src/archetype_bases.dart (^3.11.8):
   zorphyWireMaxDepth (see above)
@@ -6376,8 +6324,8 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart (^8.0.0-dev.72):
   SqlitePersistenceDescriptorFields (see above)
   SqlitePersistenceDescriptorLenses (see above)
   SqlitePersistenceDescriptorMockData (see above)
-  ZfaCapabilityDescriptor (see above)
-  ZfaDiBootstrapDescriptor (see above)
+  ZfaCapabilityDescriptor (referenced)
+  ZfaDiBootstrapDescriptor (referenced)
   ZfaDiBootstrapDescriptorCopyWith (see above)
   ZfaDiBootstrapDescriptorFields (see above)
   ZfaDiBootstrapDescriptorLenses (see above)
@@ -6387,7 +6335,7 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart (^8.0.0-dev.72):
   ZfaLayerSpecFields (see above)
   ZfaLayerSpecLenses (see above)
   ZfaLayerSpecMockData (see above)
-  ZfaLinkDescriptor (see above)
+  ZfaLinkDescriptor (referenced)
   ZfaMisuseError (see above)
   ZfaPersistenceDescriptor (see above)
   ZfaPersistenceDescriptorMockData (see above)
@@ -6408,7 +6356,7 @@ package:zuraffa_core/src/runtime/spec/zfa_layer_spec.dart (^8.0.0-dev.72):
   ZfaTestingContractFields (see above)
   ZfaTestingContractLenses (see above)
   ZfaTestingContractMockData (see above)
-  ZfaWidgetBridgeDescriptor (see above)
+  ZfaWidgetBridgeDescriptor (referenced)
   ZfaWidgetBridgeDescriptorCopyWith (see above)
   ZfaWidgetBridgeDescriptorFields (see above)
   ZfaWidgetBridgeDescriptorLenses (see above)
@@ -6462,3 +6410,52 @@ package:zuraffa_core/src/runtime/zfa_pool.dart (^8.0.0-dev.72):
   ZfaPoolStatsLenses (see above)
 package:zuraffa_core/src/runtime/zfa_task_retry_policy.dart (^8.0.0-dev.72):
   ZfaTaskRetryPolicy (see above)
+package:zuraffa_flutter_testing/src/testing/hydrate_facet.dart (^8.0.0-dev.72):
+  HydrateFacet (see above)
+  HydrateFacetRequest (see above)
+  HydrateFacetSummary (see above)
+  HydrateFacetRefresher (see above)
+package:zuraffa_flutter_testing/src/testing/zfa_e2e_driver.dart (^8.0.0-dev.72):
+  $ZfaE2eNode (see above)
+  $ZfaE2eRect (see above)
+  $ZfaE2eTreeDiff (see above)
+  ZfaE2eChannelDriver (see above)
+  ZfaE2eDriver (see above)
+  ZfaE2eExtensionUi (see above)
+  ZfaE2eFailure (see above)
+  ZfaE2eNode (see above)
+  ZfaE2eNodeCopyWith (see above)
+  ZfaE2eNodeFields (see above)
+  ZfaE2eNodeLenses (see above)
+  ZfaE2eNodeMockData (see above)
+  ZfaE2eProtocolError (see above)
+  ZfaE2eRect (see above)
+  ZfaE2eRectCopyWith (see above)
+  ZfaE2eRectFields (see above)
+  ZfaE2eRectLenses (see above)
+  ZfaE2eRectMockData (see above)
+  ZfaE2eStore (see above)
+  ZfaE2eTimeout (see above)
+  ZfaE2eTreeDiff (see above)
+  ZfaE2eTreeDiffCopyWith (see above)
+  ZfaE2eTreeDiffFields (see above)
+  ZfaE2eTreeDiffLenses (see above)
+  ZfaE2eTreeDiffMockData (see above)
+  ZfaE2eUi (see above)
+  ZfaE2eUnavailable (see above)
+  ZfaE2eWireCodec (see above)
+  ZfaE2eNodeFlattened (see above)
+package:zuraffa_flutter_testing/src/testing/zfa_flutter_xray_driver.dart (^8.0.0-dev.72):
+  ZfaFlutterXrayDriver (see above)
+package:zuraffa_flutter_testing/src/testing/zfa_vm_service_e2e_driver.dart (^8.0.0-dev.72):
+  selectMainFlutterIsolate (see above)
+  zfaVmServiceUriFromFlutterRunOutput (see above)
+  zfaVmServiceWebSocketUri (see above)
+  LiveVmServiceClient (see above)
+  ZfaVmIsolate (see above)
+  ZfaVmServiceClient (see above)
+  ZfaVmServiceE2eDriver (see above)
+package:zuraffa_flutter_testing/src/testing/zfa_widget_e2e_driver.dart (^8.0.0-dev.72):
+  ZfaWidgetE2eDriver (see above)
+  ZfaWidgetE2eUi (see above)
+  ZfaE2eProbe (see above)

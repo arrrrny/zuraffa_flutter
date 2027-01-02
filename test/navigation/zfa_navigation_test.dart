@@ -1040,14 +1040,16 @@ void main() {
       tester
           .widget<ZfaTabShellNavigator>(find.byType(ZfaTabShellNavigator))
           .select(1);
-      await tester.pump();
+      // The re-emitted navigation applies tab switches asynchronously; await
+      // settling so the switch (and the surviving tab state) is observable.
+      await tester.pumpAndSettle();
       expect(delegate.currentTab, 1);
       expect(tester.widget<IndexedStack>(find.byType(IndexedStack)).index, 1);
 
       tester
           .widget<ZfaTabShellNavigator>(find.byType(ZfaTabShellNavigator))
           .select(0);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('profile:1'), findsOneWidget);
     });
 
