@@ -18,7 +18,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  zuraffa_core: 8.0.0-dev.72
+  zuraffa_core: ^8.0.0-dev.70
   zuraffa_background_platform_interface:
     path: ../zuraffa_background_platform_interface
   zuraffa_background_android:

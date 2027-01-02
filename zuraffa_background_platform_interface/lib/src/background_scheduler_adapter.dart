@@ -128,74 +128,25 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
   }
 
   // -- schedule (de)serialization -------------------------------------------
+  // The wire codec is [BackgroundScheduleDesc]'s (zfa_background_platform.dart):
+  // the durable document and the OS placement share the exact same form, so
+  // the adapter reuses toMap()/fromMap() instead of keeping a second copy of
+  // the 8-field codec (#192 dedup).
 
-  static Map<String, Object?> _scheduleToJson(ZfaBackgroundSchedule schedule) =>
-      <String, Object?>{
-        'id': schedule.id,
-        'taskName': schedule.taskName,
-        'intervalMs': schedule.interval.inMilliseconds,
-        'initialDelayMs': schedule.initialDelay.inMilliseconds,
-        'requiresNetwork': schedule.requiresNetwork,
-        'requiresUnmetered': schedule.requiresUnmetered,
-        'requiresCharging': schedule.requiresCharging,
-        'backoffPolicy': schedule.backoffPolicy.index,
-      };
-
-  static ZfaBackgroundSchedule _scheduleFromJson(Map<String, Object?> json) {
-    final backoffIndex = _requireInt(json, 'backoffPolicy');
-    if (backoffIndex < 0 ||
-        backoffIndex >= ZfaBackgroundBackoffPolicy.values.length) {
-      throw FormatException(
-        'field "backoffPolicy" must be an index in '
-        '0..${ZfaBackgroundBackoffPolicy.values.length - 1}, '
-        'got $backoffIndex',
+  static ZfaBackgroundSchedule _scheduleFromDesc(BackgroundScheduleDesc desc) =>
+      ZfaBackgroundSchedule(
+        id: desc.id,
+        taskName: desc.taskName,
+        interval: desc.interval,
+        initialDelay: desc.initialDelay,
+        requiresNetwork: desc.requiresNetwork,
+        requiresUnmetered: desc.requiresUnmetered,
+        requiresCharging: desc.requiresCharging,
+        backoffPolicy: desc.backoffPolicy,
       );
-    }
-    return ZfaBackgroundSchedule(
-      id: _requireString(json, 'id'),
-      taskName: _requireString(json, 'taskName'),
-      interval: Duration(milliseconds: _requireInt(json, 'intervalMs')),
-      initialDelay: Duration(milliseconds: _requireInt(json, 'initialDelayMs')),
-      requiresNetwork: _requireBool(json, 'requiresNetwork'),
-      requiresUnmetered: _requireBool(json, 'requiresUnmetered'),
-      requiresCharging: _requireBool(json, 'requiresCharging'),
-      backoffPolicy: ZfaBackgroundBackoffPolicy.values[backoffIndex],
-    );
-  }
 
-  static String _requireString(Map<String, Object?> json, String key) {
-    final raw = json[key];
-    if (raw is! String) {
-      throw FormatException(
-        'field "$key" must be a String, '
-        'got ${raw?.runtimeType.toString() ?? 'null'}',
-      );
-    }
-    return raw;
-  }
-
-  static int _requireInt(Map<String, Object?> json, String key) {
-    final raw = json[key];
-    if (raw is! int) {
-      throw FormatException(
-        'field "$key" must be an int, '
-        'got ${raw?.runtimeType.toString() ?? 'null'}',
-      );
-    }
-    return raw;
-  }
-
-  static bool _requireBool(Map<String, Object?> json, String key) {
-    final raw = json[key];
-    if (raw is! bool) {
-      throw FormatException(
-        'field "$key" must be a bool, '
-        'got ${raw?.runtimeType.toString() ?? 'null'}',
-      );
-    }
-    return raw;
-  }
-
+  // Domain -> desc half of the codec pair (the fromMap half is
+  // _scheduleFromDesc; the wire form is BackgroundScheduleDesc's own).
   BackgroundScheduleDesc _desc(ZfaBackgroundSchedule schedule) =>
       BackgroundScheduleDesc(
         id: schedule.id,
@@ -283,7 +234,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       final previousRaw = registrations[schedule.id];
       previous = previousRaw is Map<String, Object?> ? previousRaw : null;
       // Atomic replace: an existing id is overwritten, never duplicated.
-      registrations[schedule.id] = _scheduleToJson(schedule);
+      registrations[schedule.id] = _desc(schedule).toMap();
       document['registrations'] = registrations;
       _save(document);
     } on Object catch (error) {
@@ -314,7 +265,7 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
           final freshRegistrations = _registrations(fresh);
           if (_sameJson(
             freshRegistrations[schedule.id],
-            _scheduleToJson(schedule),
+            _desc(schedule).toMap(),
           )) {
             if (previous != null) {
               freshRegistrations[schedule.id] = previous;
@@ -447,8 +398,10 @@ class BackgroundSchedulerAdapter implements ZfaBackgroundSchedulerSubject {
       final schedules =
           registrations.values
               .map(
-                (json) => _scheduleFromJson(
-                  _requireMapEntry(json, 'registrations entry'),
+                (json) => _scheduleFromDesc(
+                  BackgroundScheduleDesc.fromMap(
+                    _requireMapEntry(json, 'registrations entry'),
+                  ),
                 ),
               )
               .toList()

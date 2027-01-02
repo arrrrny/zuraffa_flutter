@@ -181,11 +181,23 @@ class BackgroundWorkerTest {
   // ---- negative controls: the fix must not regress these ----
 
   @Test
-  fun `engine-absent still requeues with retry`() {
+  fun `engine-absent without a work hook requeues with retry`() {
+    setChannelRef(null) // no engine -> channelRef null
+    ZuraffaBackgroundPlugin.workHandler = null // nothing ran -> must replay later
+    val (kind, _) = runWorker(worker(), idleMainLooper = false)
+    assertEquals("retry", kind)
+  }
+
+  @Test
+  fun `engine-absent with a completing work hook consumes the outcome instead of requeueing`() {
     setChannelRef(null) // no engine -> channelRef null
     ZuraffaBackgroundPlugin.workHandler = { _, _ -> BackgroundWorkScheduler.OUTCOME_COMPLETED }
     val (kind, _) = runWorker(worker(), idleMainLooper = false)
-    assertEquals("retry", kind)
+    // #176: the headless hook already ran, so consume by outcome instead of
+    // requeueing into a retry loop (fix: #176). The old test expected retry
+    // here, which contradicted #176's consume-by-outcome behavior; the requeue
+    // guarantee is preserved by the no-hook test above.
+    assertEquals("success", kind)
   }
 
   @Test

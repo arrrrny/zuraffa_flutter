@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "dev.arrrrny.zuraffa_background"
-version = "0.1.0"
+version = "8.0.0-dev.72"
 
 base { archivesName = "zuraffa_background_android" }
 

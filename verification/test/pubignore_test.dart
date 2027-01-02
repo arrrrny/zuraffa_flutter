@@ -63,6 +63,15 @@ void main() {
       '/.github/',
       '/AGENTS.md',
       '/PUBLISH.md',
+      '/tool/',
+      '/api.txt',
+      '/mutation-scope.xml',
+      '/coverage-floor.txt',
+      '/EXAMPLE_PLAN.md',
+      '/zuraffa_background/',
+      '/zuraffa_background_platform_interface/',
+      '/zuraffa_background_android/',
+      '/zuraffa_background_darwin/',
     ]) {
       expect(
         pubignore,

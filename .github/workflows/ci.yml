@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   # Standardized Flutter gate (analyze + test) from the fleet engine, pinned to
-  # the zuraffa_ci ^1.5.7 caret (resolves 1.5.8 in the lock). The caller declares zuraffa_ci ^1.5.7 in
+  # the zuraffa_ci ^1.5.12 caret. The caller declares zuraffa_ci ^1.5.12 in
   # dev_dependencies (issue #119); the analyze job runs
   # `zci manifest-check --profile ecosystem-flutter` and the test job runs
   # `flutter test --concurrency=2`. This is the fleet-standard gate the repo
@@ -53,7 +53,7 @@ jobs:
   # public-API golden, widget tests, zero-override smoke gate, and the
   # 100%-generated self-host check. The standardized format/analyze/root-test
   # steps moved to the `standardized` job (the reusable workflow). The engine
-  # for the api-golden/assert steps is activated at ^1.5.7 (was ^1.5.1) because
+  # for the api-golden/assert steps is activated at ^1.5.12 because
   # `zci api-golden` must run from the `verification/` cwd with the engine on
   # PATH (--package-path .. resolves the root facade); the standardized
   # manifest-check itself runs from the dev_dependencies pin via the reusable
@@ -117,8 +117,31 @@ jobs:
         run: |
           set -euo pipefail
           codegen_version=$(awk '/^  zuraffa_codegen:/{found=1} found&&/^    version:/{gsub(/"/,"",$2); print $2; exit}' tool/zfa_self_host_gate/pubspec.lock)
-          dart pub global activate zuraffa_codegen "$codegen_version"
-          export PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
+          # Run zfa from the self-host gate's COMMITTED lock (dev.72 /
+          # core dev.72 / zorphy_annotation 3.11.8). `dart pub global
+          # activate` re-resolves the CLI's transitives to LATEST
+          # (zuraffa_core dev.74 / zorphy_annotation 3.11.9), and codegen
+          # dev.72/dev.74 do not compile against zorphy_annotation 3.11.9's
+          # query/field.dart Field re-export (ambiguous with code_builder's
+          # Field). The gate lock compiles and matches the facade byte-lock,
+          # so invoke the gate entrypoint with its package_config instead of
+          # a drifting global activation.
+          (cd tool/zfa_self_host_gate && dart pub get)
+          _zfa_entry_dir="$(mktemp -d)"
+          cat > "$_zfa_entry_dir/zfa_entry.dart" <<'ZFA_EOF'
+          import "dart:convert";
+          import "dart:io";
+          void main() {
+          final Map<String, dynamic> pc = jsonDecode(File(".dart_tool/package_config.json").readAsStringSync());
+          final Map<String, dynamic> entry = pc["packages"].firstWhere((pkg) => pkg["name"] == "zuraffa_codegen");
+          final String root = entry["rootUri"] as String;
+          print(root.replaceFirst("file://", "") + "/bin/zfa.dart");
+          }
+          ZFA_EOF
+          ZFA_ENTRY="$(cd tool/zfa_self_host_gate && dart --version >/dev/null && dart "$_zfa_entry_dir/zfa_entry.dart")"
+          # resolves the gate's COMMITTED codegen (git-pinned #2683 or hosted dev.NNN), not a re-activated latest
+          ZFA_PACKAGES="$PWD/tool/zfa_self_host_gate/.dart_tool/package_config.json"
+          zfa() { dart --packages="$ZFA_PACKAGES" "$ZFA_ENTRY" "$@"; }
           zfa proof check
           # On a push, origin/master already contains the pushed commit, so
           # --branch's default base (origin/master) selects an EMPTY range.
@@ -164,8 +187,8 @@ jobs:
       - name: Activate zuraffa_ci
         # The api-golden step runs from `verification/` with the engine on PATH
         # (`--package-path ..` resolves the root facade); this is the
-        # pre-existing structure of that step. Pin corrected to ^1.5.7 (was
-        # ^1.5.1) to match the standardized engine (issue #119). The
+        # pre-existing structure of that step. Pin corrected to ^1.5.12 to
+        # match the standardized engine (issue #119). The
         # `standardized` job resolves the same pin from dev_dependencies via
         # `dart run zuraffa_ci:zci manifest-check`.
         run: |
@@ -249,17 +272,39 @@ jobs:
           # constraint activates the newest matching release, which can be
           # later than the release this tree was verified against.
           codegen_version=$(awk '/^  zuraffa_codegen:/{found=1} found&&/^    version:/{gsub(/"/,"",$2); print $2; exit}' tool/zfa_self_host_gate/pubspec.lock)
-          dart pub global activate zuraffa_codegen "$codegen_version"
+          # Same locked-graph invocation as the proof-chain step: run zfa from the
+          # self-host gate's COMMITTED lock (dev.72 / core dev.72 /
+          # zorphy_annotation 3.11.8) instead of `dart pub global activate`,
+          # which re-resolves the transitives to latest (core dev.74 /
+          # zorphy_annotation 3.11.9) and codegen dev.72/dev.74 then fails to
+          # compile against zorphy_annotation 3.11.9's query/field.dart Field
+          # re-export.
+          (cd tool/zfa_self_host_gate && dart pub get)
+          _zfa_entry_dir="$(mktemp -d)"
+          cat > "$_zfa_entry_dir/zfa_entry.dart" <<'ZFA_EOF'
+          import "dart:convert";
+          import "dart:io";
+          void main() {
+          final Map<String, dynamic> pc = jsonDecode(File(".dart_tool/package_config.json").readAsStringSync());
+          final Map<String, dynamic> entry = pc["packages"].firstWhere((pkg) => pkg["name"] == "zuraffa_codegen");
+          final String root = entry["rootUri"] as String;
+          print(root.replaceFirst("file://", "") + "/bin/zfa.dart");
+          }
+          ZFA_EOF
+          ZFA_ENTRY="$(cd tool/zfa_self_host_gate && dart --version >/dev/null && dart "$_zfa_entry_dir/zfa_entry.dart")"
+          # resolves the gate's COMMITTED codegen (git-pinned #2683 or hosted dev.NNN), not a re-activated latest
+          ZFA_PACKAGES="$PWD/tool/zfa_self_host_gate/.dart_tool/package_config.json"
+          zfa() { dart --packages="$ZFA_PACKAGES" "$ZFA_ENTRY" "$@"; }
           core_version=$(awk '/^  zuraffa_core:/{found=1} found&&/version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
           core_barrel="$HOME/.pub-cache/hosted/pub.dev/zuraffa_core-$core_version/lib/zuraffa_core.dart"
           scratch=$(mktemp -d)
           target="$scratch/checkout"
           mkdir -p "$target"
           git archive HEAD | tar -x -C "$target"
-          dart pub global run zuraffa_codegen:zfa self-host emit \
+          zfa self-host emit \
             --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
-          dart pub global run zuraffa_codegen:zfa self-host verify --strict \
+          zfa self-host verify --strict \
             --zuraffa "$scratch/zuraffa" --zuraffa-flutter "$target" \
             --core-barrel "$core_barrel"
           # The emitter must not have touched the real checkout.

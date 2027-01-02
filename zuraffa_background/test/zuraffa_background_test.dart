@@ -48,10 +48,12 @@ BackgroundScheduleDesc _desc(String id) => BackgroundScheduleDesc(
 void main() {
   late Directory tempDir;
 
-  setUp(
-    () async => tempDir = await Directory.systemTemp.createTemp('zuraffa_bg_'),
-  );
-  tearDown(() => tempDir.deleteSync(recursive: true));
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('zuraffa_bg_');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+  });
 
   group('MethodChannelZfaBackgroundPlatform outgoing contract', () {
     test('registerPeriodic sends the desc map on the channel', () async {
@@ -277,8 +279,14 @@ void main() {
         ),
       );
       final listed = await second.listScheduled(ZfaContext.root());
-      expect(listed.isOk, true);
+      expect(
+        listed.isOk,
+        isTrue,
+        reason:
+            'listScheduled returns Ok after a restart over the same directory',
+      );
       expect(listed.valueOrNull!.single.id, 'persist');
+      expect(listed.valueOrNull!.single.taskName, 'sync-outbox');
       expect(second.checkpointOf('persist'), {'step': 'before-kill'});
     });
 

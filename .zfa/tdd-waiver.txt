@@ -1,0 +1,8 @@
+# Test-after waivers for `zfa tdd verify --branch` (repo-tracked; grammar:
+# "<path-or-glob> <reason>", see `zfa tdd --help`). One row per lib file from
+# commit eaaa2ba (re-emit zuraffa_flutter #1975 acceptance follow-up) that is
+# GENERATED output (zuraffa_codegen) and shipped without a paired test; the
+# fix belongs in zuraffa_codegen, not here, so the test-after is waived.
+lib/src/navigation/zfa_navigation_router.dart  accepted test-after: eaaa2ba re-emit added generated file, no paired test
+lib/src/navigation/zfa_navigation_router_two.dart  accepted test-after: eaaa2ba re-emit added generated file, no paired test
+lib/src/navigation/zfa_navigation_shell.dart  accepted test-after: eaaa2ba re-emit added generated file, no paired test

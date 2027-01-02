@@ -65,14 +65,15 @@
     <file>lib/src/navigation/zfa_navigation_router.dart</file>
     <file>lib/src/navigation/zfa_navigation_router_two.dart</file>
     <file>lib/src/navigation/zfa_navigation_shell.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_channel.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_errors.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_model.dart</file>
-    <file>lib/src/testing/zfa_e2e_driver_store.dart</file>
-    <file>lib/src/testing/zfa_vm_service_e2e_driver.dart</file>
-    <file>lib/src/testing/hydrate_facet.dart</file>
-    <file>lib/src/testing/zfa_flutter_xray_driver.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/hydrate_facet.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_e2e_driver.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_e2e_driver_channel.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_e2e_driver_errors.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_e2e_driver_model.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_e2e_driver_store.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_flutter_xray_driver.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_vm_service_e2e_driver.dart</file>
+    <file>zuraffa_flutter_testing/lib/src/testing/zfa_widget_e2e_driver.dart</file>
   </files>
   <commands>
     <!--
@@ -83,6 +84,17 @@
     -->
     <command group="test" expected-return="0" timeout="600">flutter test --concurrency=2</command>
   </commands>
+  <!--
+    The E2E drivers moved out of the facade's lib/src/testing/ into the
+    zuraffa_flutter_testing companion (the facade copies were stale duplicates
+    removed by the re-emit). Listing them under the facade root would sweep
+    them with the facade's test/ tree, which does not exercise them; route
+    them to the companion package so the daily sweep mutates them against the
+    companion's own tests.
+  -->
+  <packages>
+    <package root="zuraffa_flutter_testing" test-command="flutter test --concurrency=2"/>
+  </packages>
   <!-- failure="100": the tool itself fails the run below a 100% kill rate. -->
   <threshold failure="100">
     <rating over="99" name="A"/>

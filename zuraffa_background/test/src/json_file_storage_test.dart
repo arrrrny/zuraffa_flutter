@@ -5,6 +5,13 @@ import 'package:zuraffa_background/zuraffa_background.dart';
 import 'package:zuraffa_background_platform_interface/zuraffa_background_platform_interface.dart';
 import 'package:zuraffa_core/runtime.dart';
 
+/// The read()-permission regression needs a non-root POSIX user to produce a
+/// real [FileSystemException]; as root (or on Windows) `chmod` cannot block
+/// reads, so the test would pass vacuously there — skip it instead of masking.
+/// Mirrors the convention in zuraffa_background_test.dart.
+final bool _posixNonRoot =
+    !Platform.isWindows && Process.runSync('id', ['-u']).stdout.trim() != '0';
+
 /// Direct 1:1 mirrored unit tests for the handwritten
 /// `zuraffa_background/lib/src/json_file_storage.dart`
 /// (`JsonFileBackgroundStorage`), per issue #196.
@@ -157,24 +164,32 @@ void main() {
       },
     );
 
-    test('an unreadable (permissions) document: scheduling returns Err and '
-        'does not rewrite it', () async {
-      // Root bypasses file permissions, so the unreadable case cannot be
-      // simulated there — skip rather than ship a false red/green.
-      if (Process.runSync('id', ['-u']).stdout.trim() == '0') return;
+    test(
+      'an unreadable (permissions) document: scheduling returns Err and '
+      'does not rewrite it',
+      // A permission FileSystemException needs a non-root POSIX user; as root
+      // or on Windows chmod cannot block reads, so the test would pass
+      // vacuously — skip it instead of masking (CodeRabbit, PR #231).
+      skip: _posixNonRoot
+          ? null
+          : 'POSIX non-root required to produce the error',
+      () async {
+        await seed();
+        final before = docFile().readAsStringSync();
 
-      await seed();
-      final before = docFile().readAsStringSync();
+        await Process.run('chmod', ['000', docFile().path]);
 
-      await Process.run('chmod', ['000', docFile().path]);
+        final result = await adapter.scheduleOneOff(
+          schedule('second'),
+          context,
+        );
 
-      final result = await adapter.scheduleOneOff(schedule('second'), context);
-
-      expect(result.isErr, isTrue);
-      // Restore readability and prove the bytes were not replaced.
-      await Process.run('chmod', ['600', docFile().path]);
-      expect(docFile().readAsStringSync(), before);
-    });
+        expect(result.isErr, isTrue);
+        // Restore readability and prove the bytes were not replaced.
+        await Process.run('chmod', ['600', docFile().path]);
+        expect(docFile().readAsStringSync(), before);
+      },
+    );
 
     test(
       'a corrupt document: cancelling returns Err and does not rewrite it',

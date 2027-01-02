@@ -19,9 +19,9 @@ Future<void> _eventually(
   bool Function() condition, {
   Duration timeout = const Duration(seconds: 5),
 }) async {
-  final deadline = DateTime.now().add(timeout);
+  final sw = Stopwatch()..start();
   while (!condition()) {
-    if (DateTime.now().isAfter(deadline)) {
+    if (sw.elapsed >= timeout) {
       fail('condition did not become true within $timeout');
     }
     await Future<void>.delayed(const Duration(milliseconds: 25));

@@ -79,7 +79,7 @@ final class ZuraffaBackgroundPluginAckTests: XCTestCase {
     // Drive the real method from a background queue — the wakeup-handler
     // context — and let the fix's DispatchQueue.main.async carry the invoke.
     DispatchQueue.global().async {
-      plugin.reportOutcomeAcked("task-1", .completed, 1) { _ in }
+      self.plugin.reportOutcomeAcked("task-1", .completed, 1) { _ in }
     }
 
     waitForExpectations(timeout: 5)
@@ -89,15 +89,35 @@ final class ZuraffaBackgroundPluginAckTests: XCTestCase {
 /// A `FlutterBinaryMessenger` that records where each channel send happened and
 /// can be told to observe the sending thread. It replies with nothing here —
 /// the dispatch assertion only needs the send's thread, not the reply decoding
-/// (which would need FlutterMethodChannel's reply encoding). Only the protocol's
-/// required requirement is implemented; the Obj-C `@optional` requirements are
-/// optional in a Swift conformance and are omitted.
+/// (which would need FlutterMethodChannel's reply encoding). Implements every
+/// @required method of the `FlutterBinaryMessenger` protocol — both
+/// `sendOnChannel` overloads (`send(onChannel:message:)` and
+/// `send(onChannel:message:binaryReply:)`), `setMessageHandlerOnChannel:
+/// binaryMessageHandler:` and `cleanUpConnection:` — using the Swift names the
+/// Flutter framework imports them with; the header lists four @required methods,
+/// not one (the old comment claiming a single requirement was wrong).
 private final class RecordingMessenger: NSObject, FlutterBinaryMessenger {
   /// Set by the test; invoked on whichever thread the send landed on.
   var onSend: ((String, Data?) -> Void)?
 
-  // The single required method of the FlutterBinaryMessenger protocol.
-  func send(on channel: String, message: Data?, binaryReply: ((Data?) -> Void)?) {
+  func send(onChannel channel: String, message: Data?) {
     onSend?(channel, message)
   }
+
+  func send(
+    onChannel channel: String,
+    message: Data?,
+    binaryReply callback: FlutterBinaryReply?
+  ) {
+    onSend?(channel, message)
+  }
+
+  func setMessageHandlerOnChannel(
+    _ channel: String,
+    binaryMessageHandler handler: FlutterBinaryMessageHandler?
+  ) -> FlutterBinaryMessengerConnection {
+    return 0
+  }
+
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
 }

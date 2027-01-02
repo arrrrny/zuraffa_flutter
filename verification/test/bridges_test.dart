@@ -513,7 +513,12 @@ void main() {
         AppFailure.notFound(message: 'missing'),
       );
 
-      expect(ok.isOk, isTrue);
+      expect(ok.isOk, isTrue, reason: 'the barrel re-exports Result.ok');
+      expect(
+        ok.valueOrNull,
+        30,
+        reason: 'the ok payload survives the barrel re-export',
+      );
       expect(err.isErr, isTrue);
       expect(err.errorOrNull?.message, 'missing');
     });
@@ -1678,6 +1683,7 @@ void main() {
             child: Column(
               children: [
                 _FieldProbe(field: 'email'),
+                _FieldProbe(field: 'name'),
                 _FieldProbe(field: 'last'),
                 _FieldProbe(field: 'phone'),
               ],
@@ -1687,9 +1693,14 @@ void main() {
 
         expect(_FieldProbe.seenByField['email']?.path, '/email');
         expect(
-          _FieldProbe.seenByField['last']?.path,
+          _FieldProbe.seenByField['name']?.path,
           '/name/last',
-          reason: 'a nested path addresses its trailing field',
+          reason: 'a field that prefixes a nested path resolves it',
+        );
+        expect(
+          _FieldProbe.seenByField['last'],
+          isNull,
+          reason: 'a leaf field does not false-attach a nested path (#2104)',
         );
         expect(_FieldProbe.seenByField['phone'], isNull);
       });
@@ -1718,11 +1729,15 @@ void main() {
         );
 
         expect(_FieldProbe.seenByField['items']?.path, '/items[2]');
-        expect(_FieldProbe.seenByField['email']?.path, '/user/email');
+        expect(
+          _FieldProbe.seenByField['email'],
+          isNull,
+          reason: 'a leaf field does not false-attach a nested path (#2104)',
+        );
         expect(
           _FieldProbe.seenByField['user']?.path,
           '/user/email',
-          reason: 'a path beneath the field addresses the field',
+          reason: 'a field that prefixes a nested path resolves it',
         );
       });
 
@@ -1787,7 +1802,22 @@ void main() {
         );
 
         expect(find.byType(PlatformMenuBar), findsOneWidget);
-        expect(find.byType(SizedBox), findsWidgets);
+        // Issue #198 (anti-mask): scope the finder to the menu bar so the
+        // assertion cannot pass via an unrelated SizedBox. The empty/no-child
+        // bar renders a single box that fills the bar — measured on this
+        // commit the box, the bar and the 800x600 test surface are all equal
+        // (not Size.zero, which a first reading assumed), so pin that exactly
+        // one scoped box fills the bar: a dropped box, a second box, or a box
+        // that stops filling it fails here.
+        final menuBox = find.descendant(
+          of: find.byType(PlatformMenuBar),
+          matching: find.byType(SizedBox),
+        );
+        expect(menuBox, findsOneWidget);
+        expect(
+          tester.getSize(menuBox),
+          tester.getSize(find.byType(PlatformMenuBar)),
+        );
       });
 
       test('converts a leaf entry to a PlatformMenuItem', () {
@@ -2012,8 +2042,17 @@ void main() {
 
         expect(handled, <Object?>['first']);
         expect(runs, hasLength(1));
-        expect(runs.single.isOk, isTrue);
+        expect(
+          runs.single.isOk,
+          isTrue,
+          reason: 'the bus runs the reaction to completion',
+        );
         expect(runs.single.valueOrNull?.fired, hasLength(1));
+        expect(
+          runs.single.valueOrNull?.fired.single.intent,
+          'first',
+          reason: 'the fired hop carries the handled intent',
+        );
 
         intents.value = 'second';
         await tester.pump();
@@ -2045,6 +2084,11 @@ void main() {
         await tester.pump();
 
         expect(outcome?.isOk, isTrue, reason: 'the bus reports a failed run');
+        expect(
+          outcome?.valueOrNull?.failedIntent,
+          'go',
+          reason: 'the reported run names the failed intent',
+        );
         expect(outcome?.valueOrNull?.hasFailure, isTrue);
         expect(outcome?.valueOrNull?.failure?.message, 'no handler');
       });
@@ -2197,6 +2241,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyA): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
@@ -2221,6 +2266,7 @@ void main() {
               bindings: <ShortcutActivator, ZorphyIntentBase Function()>{
                 const SingleActivator(LogicalKeyboardKey.keyB): _StubIntent.new,
               },
+              autofocus: true,
               child: const Text('shortcuts'),
             ),
           ),
