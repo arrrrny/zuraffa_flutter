@@ -122,6 +122,18 @@ sed -i.bak -E "s/^version: .*/version: $VERSION/" pubspec.yaml && rm -f pubspec.
 sed -i.bak -E "s|^(  zuraffa_core: '>=)[0-9A-Za-z.-]+( <9\.0\.0')|\1$VERSION\2|" pubspec.yaml && rm -f pubspec.yaml.bak
 grep -qF "  zuraffa_core: '>=$VERSION <9.0.0'" pubspec.yaml \
     || { echo "publish: root zuraffa_core floor rewrite failed: expected '>=$VERSION <9.0.0'" >&2; exit 1; }
+# The companion is a regular dependency of the facade (issue #2598); bump its
+# pin in the root and the companion package itself (version + zuraffa_core
+# range floor) so a root release moves the companion with it, and publish the
+# companion before the facade in Step 5.
+sed -i.bak -E "s|^(  zuraffa_flutter_testing: \^)[0-9A-Za-z.-]+|\1$VERSION|" pubspec.yaml && rm -f pubspec.yaml.bak
+grep -qF "  zuraffa_flutter_testing: ^$VERSION" pubspec.yaml \
+    || { echo "publish: root companion pin rewrite failed: expected '^$VERSION'" >&2; exit 1; }
+f=zuraffa_flutter_testing/pubspec.yaml
+sed -i.bak -E "s/^version: .*/version: $VERSION/" "$f" && rm -f "$f.bak"
+sed -i.bak -E "s|^(  zuraffa_core: '>=)[0-9A-Za-z.-]+( <9\.0\.0')|\1$VERSION\2|" "$f" && rm -f "$f.bak"
+grep -qF "  zuraffa_core: '>=$VERSION <9.0.0'" "$f" \
+    || { echo "publish: companion zuraffa_core floor rewrite failed: expected '>=$VERSION <9.0.0'" >&2; exit 1; }
 # The facade now depends on `zuraffa_core` directly (issue #1959), so the
 # emitted pubspec carries the kernel range pin; the emitter owns that line.
 # Also bump the federated background packages and their zuraffa_core pins so a
@@ -274,6 +286,9 @@ fi
 # Step 5: publish (only after the gate passed).
 # ---------------------------------------------------------------
 if $DRY_RUN; then
+    echo "== dart pub publish --dry-run (companion first) =="
+    ( cd zuraffa_flutter_testing && dart pub publish --dry-run )
+    echo "companion: $VERSION dry-run done"
     echo "== dart pub publish --dry-run =="
     dart pub publish --dry-run
     echo "publish: $VERSION dry-run done (the release refs are rolled back)"
@@ -283,6 +298,9 @@ else
         read -r answer
         case "$answer" in y|Y|yes|YES) ;; *) echo "publish: aborted"; exit 1 ;; esac
     fi
+    echo "== publish zuraffa_flutter_testing $VERSION (companion, before the facade) =="
+    ( cd zuraffa_flutter_testing && dart pub publish --force )
+    echo "companion: $VERSION released"
     echo "== dart pub publish =="
     dart pub publish --force
     echo "publish: $VERSION released"
