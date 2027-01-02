@@ -8,7 +8,7 @@ environment:
 dependencies:
   zuraffa_background_platform_interface:
     path: ../
-  zuraffa_core: ^8.0.0-dev.70
+  zuraffa_core: 8.0.0-dev.80
 
 dev_dependencies:
   lints: ^6.1.0
