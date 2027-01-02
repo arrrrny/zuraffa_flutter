@@ -18,3 +18,4 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   vm_service: ^15.4.0
   zorphy_annotation: ^3.11.4
+  zuraffa_flutter_testing: ^8.0.0-dev.72

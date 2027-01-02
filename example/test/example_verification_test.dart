@@ -6,7 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vm_service/vm_service.dart' as vm;
 import 'package:zuraffa_flutter/zuraffa_flutter.dart';
-import 'package:zuraffa_flutter/zuraffa_flutter_testing.dart';
+import 'package:zuraffa_flutter_testing/zuraffa_flutter_testing.dart';
 import 'package:zuraffa_flutter_example/main.dart' as showcase;
 
 Future<void> _pump(WidgetTester tester, Widget child) {
